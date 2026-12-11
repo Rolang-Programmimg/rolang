@@ -24205,11 +24205,13 @@ static void lsp_emit_completion(StrBuf *sb, const char *label, int kind,
 }
 
 static int lsp_doc_imports(const char *txt, const char *name) {
-    char needle[128];
+    char needle[160];
     snprintf(needle, sizeof needle, "rolang::import::< %s", name);
     /* tolerate the usual no-space spelling too */
     if (strstr(txt, needle)) return 1;
     snprintf(needle, sizeof needle, "rolang::import::<%s", name);
+    if (strstr(txt, needle)) return 1;
+    snprintf(needle, sizeof needle, "rolang::mod::<%s", name);
     return strstr(txt, needle) != NULL;
 }
 
@@ -24230,20 +24232,30 @@ static void lsp_emit_completions(StrBuf *sb, const char *txt) {
     for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++)
         lsp_emit_completion(sb, types[i], 25, "type", &first);
 
-    struct { const char *import; const char *names[7]; } builtins[] = {
-        {"quickprt", {"prt_", "prt", NULL}},
-        {"errors", {"eprt_", "eprt", NULL}},
-        {"io", {"readln", "read_file", "read_text", "write_file", NULL}},
-        {"linux", {"ex_cmd", "ex_cmd_", "ex_lang", NULL}},
-        {"filesys", {"create_file", "write_file_newline", "delete_file", "copy_file", "file_exists", "file_size", NULL}},
-        {"socket", {"set_client", "set_server", "hostname", NULL}},
-        {"wifi", {"name_and_start_wifi", NULL}},
-        {"blues", {"name_and_start_blues", NULL}},
+    struct { const char *import; int kind; const char *names[10]; } builtins[] = {
+        {"quickprt", 3, {"prt_", "prt", NULL}},
+        {"errors", 3, {"eprt_", "eprt", NULL}},
+        {"io", 3, {"readln", "read_file", "read_text", "write_file", "file_exists", "parse_i64", "parse_f64", NULL}},
+        {"linux", 3, {"ex_cmd", "ex_cmd_", "ex_lang", NULL}},
+        {"CLI", 14, {"cli", NULL}},
+        {"GUI", 14, {"window", NULL}},
+        {"socket", 3, {"set_client", "set_server", "hostname", NULL}},
+        {"filesys", 3, {"create_file", "open_file", "write_file_newline", "close_file", "delete_file", "copy_file", "move_file", "rename_file", "list_files", NULL}},
+        {"hashit", 14, {"hash", "start hash", "add to", "hex of", "digest of", NULL}},
+        {"json", 14, {"to json", "from json", "read json file", "write json file", NULL}},
+        {"thread/multiproc/asyncio", 14, {"start thread", "start process", "start task", "wait for", "gather jobs", NULL}},
+        {"time", 14, {"now", "monotonic", "performance counter", "process time", "thread time", "format time", "parse time", "readable time", NULL}},
+        {"wifi", 3, {"name_and_start_wifi", NULL}},
+        {"blues", 3, {"name_and_start_blues", NULL}},
+        {"esp32", 14, {"pin", "led", "serial", "i2c", "spi", "wifi", "bluetooth", NULL}},
+        {"arduino", 14, {"pin", "led", "serial", "i2c", "spi", "pwm", "adc", NULL}},
+        {"raspberrypi", 14, {"pin", "led", "serial", "i2c", "spi", "gpio", NULL}},
+        {"flipper", 14, {"flipper", "subghz", "rfid", "nfc", "infrared", NULL}},
     };
     for (size_t b = 0; b < sizeof(builtins) / sizeof(builtins[0]); b++) {
         if (txt && !lsp_doc_imports(txt, builtins[b].import)) continue;
         for (int i = 0; builtins[b].names[i]; i++)
-            lsp_emit_completion(sb, builtins[b].names[i], 3, builtins[b].import, &first);
+            lsp_emit_completion(sb, builtins[b].names[i], builtins[b].kind, builtins[b].import, &first);
     }
 
     /* Symbols declared in this document (top-level, depth zero). */
@@ -24426,6 +24438,10 @@ static void lsp_emit_signature_help(StrBuf *sb, const char *txt, size_t cursor) 
         {"readln", "readln() -> str", {NULL}},
         {"name_and_start_wifi", "name_and_start_wifi(name: str) -> bool", {"name: str", NULL}},
         {"name_and_start_blues", "name_and_start_blues(name: str) -> bool", {"name: str", NULL}},
+        {"hostname", "hostname() -> string", {NULL}},
+        {"parse_i64", "parse_i64(s: str) -> Result[i64,parse]", {"s: str", NULL}},
+        {"parse_f64", "parse_f64(s: str) -> Result[f64,parse]", {"s: str", NULL}},
+        {"ex_cmd", "ex_cmd(cmd: str) -> i64", {"cmd: str", NULL}},
         {"ex_cmd", "ex_cmd?(cmd: str)", {"cmd: str", NULL}},
     };
     for (size_t k = 0; k < sizeof(known) / sizeof(known[0]); k++) {
