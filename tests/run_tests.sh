@@ -3475,6 +3475,133 @@ else
     pass "D: LSP initialize/diagnostics/shutdown (skipped: no python3)"
 fi
 
+# --- LSP semantic resolution (D) -------------------------------------------
+if command -v python3 >/dev/null 2>&1; then
+python3 - "$BIN" <<'PYEOF'
+import subprocess, json, sys, tempfile, os
+binpath = sys.argv[1]
+tmp = tempfile.mkdtemp(prefix="rolang-lsp-sem-")
+lib = ('pub build-> helper(x: i64, y: i64) -> i64 { return x + y; }}\n'
+       'pub let flavor := "vanilla";\n'
+       'let secret := 1;\n'
+       'build-> lib_main() -> i64 { return secret; }}\n')
+main = ('rolang::import::<./lib>\n'
+        'rolang::import::<quickprt>\n'
+        'let total := 1;\n'
+        'build->calc() -> i64 {\n'
+        '    let total := 2;\n'
+        '    let local_only := 3;\n'
+        '    let helper := |x: i64| -> i64 { return x; };\n'
+        '    return total + helper(total) + local_only;\n'
+        '}\n'
+        'build->other() -> i64 {\n'
+        '    let other_local := 9;\n'
+        '    return total + other_local;\n'
+        '}\n'
+        'stack->main() { prt_("{} {} {}", total, calc(), helper(1, 2) + helper(3, 4)); }}\n')
+open(os.path.join(tmp, "lib.ro"), "w").write(lib)
+open(os.path.join(tmp, "main.ro"), "w").write(main)
+main_uri = "file://" + os.path.join(tmp, "main.ro")
+lib_uri = "file://" + os.path.join(tmp, "lib.ro")
+p = subprocess.Popen([binpath, 'lsp'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+def send(obj):
+    body = json.dumps(obj).encode()
+    p.stdin.write(b'Content-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body); p.stdin.flush()
+def readmsg():
+    headers = {}
+    while True:
+        line = p.stdout.readline()
+        if not line: return None
+        line = line.strip()
+        if not line: break
+        k, v = line.decode().split(':', 1); headers[k.strip()] = v.strip()
+    return json.loads(p.stdout.read(int(headers['Content-Length'])))
+_next = [10]
+def req(method, params):
+    _next[0] += 1
+    rid = _next[0]
+    send({"jsonrpc":"2.0","id":rid,"method":method,"params":params})
+    while True:
+        m = readmsg()
+        if m is None or m.get('id') == rid: return m
+def pos_of(text, needle, occurrence=1, skip=0):
+    i = -1
+    for _ in range(occurrence): i = text.index(needle, i + 1)
+    i += skip
+    return {"line": text[:i].count('\n'), "character": i - (text.rindex('\n', 0, i) + 1)}
+ok = True
+def check(cond):
+    global ok
+    ok = ok and bool(cond)
+send({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file://" + tmp}})
+readmsg()
+send({"jsonrpc":"2.0","method":"initialized","params":{}})
+send({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":lib_uri,"languageId":"rolang","version":1,"text":lib}}})
+readmsg()
+send({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":main_uri,"languageId":"rolang","version":1,"text":main}}})
+readmsg()
+def result(method, params):
+    r = req(method, params)
+    return r.get('result') if r else None
+# scope-aware definition (shadowing respected)
+res = result("textDocument/definition", {"textDocument":{"uri":main_uri},"position":pos_of(main, "return total", 1, 7)})
+check(res and res['uri'] == main_uri and res['range']['start']['line'] == 4)
+res = result("textDocument/definition", {"textDocument":{"uri":main_uri},"position":pos_of(main, "return total", 2, 7)})
+check(res and res['range']['start']['line'] == 2)
+res = result("textDocument/definition", {"textDocument":{"uri":main_uri},"position":pos_of(main, "helper(total)", 1)})
+check(res and res['range']['start']['line'] == 6)
+# cross-file definition into the pub module declaration
+res = result("textDocument/definition", {"textDocument":{"uri":main_uri},"position":pos_of(main, "helper(1, 2)", 1)})
+check(res and res['uri'] == lib_uri and res['range']['start']['line'] == 0)
+# private (non-pub) module names do not resolve cross-file
+main2 = main.replace('calc(), helper(1, 2)', 'calc(), secret + helper(1, 2)')
+send({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":main_uri,"version":2},"contentChanges":[{"text":main2}]}})
+readmsg()
+res = result("textDocument/definition", {"textDocument":{"uri":main_uri},"position":pos_of(main2, "secret", 1)})
+check(res is None)
+send({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":main_uri,"version":3},"contentChanges":[{"text":main}]}})
+readmsg()
+# scope-aware references: outer total excludes the shadowing inner ones
+res = result("textDocument/references", {"textDocument":{"uri":main_uri},"position":pos_of(main, "return total", 2, 7),"context":{"includeDeclaration":True}}) or []
+check(sorted(x['range']['start']['line'] for x in res) == [2, 11, 13])
+res = result("textDocument/references", {"textDocument":{"uri":main_uri},"position":pos_of(main, "return total", 1, 7),"context":{"includeDeclaration":True}}) or []
+check(sorted(x['range']['start']['line'] for x in res) == [4, 7, 7])
+# cross-file references: lib decl + both main() uses, local shadow excluded
+res = result("textDocument/references", {"textDocument":{"uri":main_uri},"position":pos_of(main, "helper(1, 2)", 1),"context":{"includeDeclaration":True}}) or []
+check(len(res) == 3 and any(x['uri'] == lib_uri for x in res))
+# completion: in-scope locals and pub imports offered; sibling locals and
+# private module names are not
+pos = pos_of(main, "return total", 1)
+res = result("textDocument/completion", {"textDocument":{"uri":main_uri},"position":{"line":pos['line'],"character":4}}) or []
+labels = [x['label'] for x in res]
+check("local_only" in labels and "flavor" in labels and "calc" in labels)
+check("secret" not in labels and "other_local" not in labels)
+# signature help: local lambda shadows the module function
+p7 = pos_of(main, "helper(total)", 1)
+res = result("textDocument/signatureHelp", {"textDocument":{"uri":main_uri},"position":{"line":p7['line'],"character":p7['character']+11}}) or {}
+sig = (res.get('signatures') or [{}])[0]
+check("|x: i64|" in sig.get('label', ''))
+# signature help: module function, second parameter active
+p13 = pos_of(main, "helper(3, 4)", 1)
+res = result("textDocument/signatureHelp", {"textDocument":{"uri":main_uri},"position":{"line":p13['line'],"character":p13['character']+10}}) or {}
+sig = (res.get('signatures') or [{}])[0]
+check("helper(x: i64, y: i64)" in sig.get('label', '') and res.get('activeParameter') == 1)
+send({"jsonrpc":"2.0","id":99,"method":"shutdown"})
+req("shutdown", {}) if False else None
+while True:
+    m = readmsg()
+    if m is None or m.get('id') == 99: break
+send({"jsonrpc":"2.0","method":"exit"})
+rc = p.wait(timeout=10)
+ok = ok and rc == 0
+print("ok   - D: LSP semantic definition/references/completion/signature" if ok else "FAIL - D: LSP semantic definition/references/completion/signature")
+sys.exit(0 if ok else 1)
+PYEOF
+    if [ "$?" = "0" ]; then :; else bad "D: LSP semantic (see above)"; fi
+else
+    pass "D: LSP semantic (skipped: no python3)"
+fi
+
 # --- project infrastructure (E) ----------------------------------------------
 "$BIN" new "$TMP/myapp" >/dev/null 2>&1
 if [ -f "$TMP/myapp/README.md" ] && [ -f "$TMP/myapp/.gitignore" ] \

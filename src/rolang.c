@@ -315,7 +315,7 @@ static int win32_munmap(void *addr, size_t len) {
 #define munmap win32_munmap
 #endif
 
-#define ROLANG_VERSION "1.0.0"
+#define ROLANG_VERSION "1.0.1"
 
 /* REPL interrupt flag: SIGINT sets it; exec_stmt converts it into a
  * trapped "interrupted" error so the REPL can recover. */
@@ -25226,7 +25226,7 @@ static int lsp_doc_imports(const char *txt, const char *name) {
     return strstr(txt, needle) != NULL;
 }
 
-static void lsp_emit_completions(StrBuf *sb, const char *txt) {
+static void lsp_emit_completions(StrBuf *sb, const char *txt, int *first_io) {
     static const char *keywords[] = {
         "let", "mut", "return", "if", "else", "while", "for", "in",
         "break", "continue", "defer", "pub", "class", "enum", "interface",
@@ -25237,11 +25237,10 @@ static void lsp_emit_completions(StrBuf *sb, const char *txt) {
         "int", "f32", "f64", "float", "bool", "string", "str", "char",
         "void", "unit", "Result",
     };
-    int first = 1;
     for (size_t i = 0; i < sizeof(keywords) / sizeof(keywords[0]); i++)
-        lsp_emit_completion(sb, keywords[i], 14, "keyword", &first);
+        lsp_emit_completion(sb, keywords[i], 14, "keyword", first_io);
     for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++)
-        lsp_emit_completion(sb, types[i], 25, "type", &first);
+        lsp_emit_completion(sb, types[i], 25, "type", first_io);
 
     struct { const char *import; int kind; const char *names[10]; } builtins[] = {
         {"quickprt", 3, {"prt_", "prt", NULL}},
@@ -25266,7 +25265,7 @@ static void lsp_emit_completions(StrBuf *sb, const char *txt) {
     for (size_t b = 0; b < sizeof(builtins) / sizeof(builtins[0]); b++) {
         if (txt && !lsp_doc_imports(txt, builtins[b].import)) continue;
         for (int i = 0; builtins[b].names[i]; i++)
-            lsp_emit_completion(sb, builtins[b].names[i], builtins[b].kind, builtins[b].import, &first);
+            lsp_emit_completion(sb, builtins[b].names[i], builtins[b].kind, builtins[b].import, first_io);
     }
 
     /* Symbols declared in this document (top-level, depth zero). */
@@ -25305,7 +25304,7 @@ static void lsp_emit_completions(StrBuf *sb, const char *txt) {
                 size_t nlen = 0;
                 if (kind && namep && namep < line_end
                     && lsp_read_ident(namep, namebuf, sizeof namebuf, &nlen))
-                    lsp_emit_completion(sb, namebuf, kind, "in this file", &first);
+                    lsp_emit_completion(sb, namebuf, kind, "in this file", first_io);
             }
             char c = txt[i];
             if (in_block_comment) {
@@ -26132,6 +26131,759 @@ static int lsp_resolve_decl(const LspDecl *decls, int ndecls, const char *name,
     return best;
 }
 
+/* ---- semantic (scope-aware, cross-file) resolution ------------------
+ * Definition/references/completion/signature-help resolve through the
+ * token/decl machinery above (lsp_collect_decls + lsp_resolve_decl),
+ * extended across module imports: modules merge into one flat
+ * namespace, and only `pub` top-level declarations are visible to
+ * importers. The older textual searches remain as fallbacks. */
+
+typedef struct {
+    char *uri;   /* owning */
+    char *text;  /* owning copy, or NULL to use the requester's text */
+    size_t offset;
+    int kind;    /* LspDecl kind */
+    int same_doc;
+} LspTarget;
+
+static void lsp_target_free(LspTarget *t) {
+    free(t->uri);
+    free(t->text);
+    t->uri = NULL;
+    t->text = NULL;
+}
+
+/* Lexically clean a path (makes it absolute, resolves `.`/`..`). */
+static char *lsp_clean_path(const char *path) {
+    if (!path || !*path) return xstrdup("");
+    StrBuf abs = {0};
+    if (path[0] != '/') {
+        char *cwd = getcwd(NULL, 0);
+        if (cwd) {
+            sb_puts(&abs, cwd);
+            free(cwd);
+            sb_putc(&abs, '/');
+        }
+    }
+    sb_puts(&abs, path);
+    char *full = abs.buf ? abs.buf : xstrdup(path);
+    char **parts = NULL;
+    int nparts = 0, capparts = 0;
+    const char *p = full;
+    while (*p) {
+        while (*p == '/') p++;
+        if (!*p) break;
+        const char *seg = p;
+        while (*p && *p != '/') p++;
+        size_t len = (size_t)(p - seg);
+        if (len == 1 && seg[0] == '.') continue;
+        if (len == 2 && seg[0] == '.' && seg[1] == '.') {
+            if (nparts > 0) free(parts[--nparts]);
+            continue;
+        }
+        if (nparts >= capparts) {
+            capparts = capparts ? capparts * 2 : 8;
+            parts = realloc(parts, sizeof(char *) * (size_t)capparts);
+            if (!parts) exit(1);
+        }
+        parts[nparts++] = xstrndup(seg, len);
+    }
+    StrBuf out = {0};
+    sb_putc(&out, '/');
+    for (int i = 0; i < nparts; i++) {
+        if (i) sb_putc(&out, '/');
+        sb_puts(&out, parts[i]);
+        free(parts[i]);
+    }
+    free(parts);
+    free(full);
+    return out.buf ? out.buf : xstrdup("/");
+}
+
+static char *lsp_uri_clean_path(const char *uri) {
+    char *raw = lsp_uri_to_path(uri);
+    char *clean = lsp_clean_path(raw);
+    free(raw);
+    return clean;
+}
+
+static int lsp_path_in_list(char **list, int n, const char *path) {
+    for (int i = 0; i < n; i++)
+        if (strcmp(list[i], path) == 0) return 1;
+    return 0;
+}
+
+static void lsp_path_list_add(char ***list, int *n, int *cap, const char *path) {
+    if (*n >= *cap) {
+        *cap = *cap ? *cap * 2 : 8;
+        *list = realloc(*list, sizeof(char *) * (size_t)*cap);
+        if (!*list) exit(1);
+    }
+    (*list)[(*n)++] = xstrdup(path);
+}
+
+static void lsp_path_list_free(char **list, int n) {
+    for (int i = 0; i < n; i++) free(list[i]);
+    free(list);
+}
+
+static char *lsp_dir_of(const char *path) {
+    const char *slash = strrchr(path, '/');
+    if (!slash) return xstrdup("/");
+    if (slash == path) return xstrdup("/");
+    return xstrndup(path, (size_t)(slash - path));
+}
+
+static char *lsp_resolve_module_rel(const char *from_path, const char *rel) {
+    char *dir = lsp_dir_of(from_path);
+    StrBuf joined = {0};
+    sb_puts(&joined, dir);
+    free(dir);
+    if (joined.buf && joined.len == 0) sb_putc(&joined, '/');
+    else sb_putc(&joined, '/');
+    sb_puts(&joined, rel);
+    char *clean = lsp_clean_path(joined.buf ? joined.buf : rel);
+    free(joined.buf);
+    const char *base = strrchr(clean, '/');
+    base = base ? base + 1 : clean;
+    if (!strchr(base, '.')) {
+        StrBuf with_ext = {0};
+        sb_puts(&with_ext, clean);
+        sb_puts(&with_ext, ".ro");
+        free(clean);
+        clean = with_ext.buf ? with_ext.buf : xstrdup(clean);
+    }
+    return clean;
+}
+
+/* Text and URI for a filesystem path; an open editor buffer wins over
+ * disk. Returns borrowed text (owned buffer returned via owned_out). */
+static const char *lsp_text_for_path(const char *path, char **owned_out, char **uri_out) {
+    *owned_out = NULL;
+    *uri_out = NULL;
+    char *want = lsp_clean_path(path);
+    for (int i = 0; i < g_lsp_doc_count; i++) {
+        char *dp = lsp_uri_clean_path(g_lsp_docs[i].uri);
+        int match = strcmp(dp, want) == 0;
+        free(dp);
+        if (match) {
+            *uri_out = xstrdup(g_lsp_docs[i].uri);
+            free(want);
+            return g_lsp_docs[i].text;
+        }
+    }
+    char *text = lsp_read_whole_file(path);
+    if (!text) {
+        free(want);
+        return NULL;
+    }
+    StrBuf ub = {0};
+    lsp_path_to_uri(&ub, want);
+    *uri_out = ub.buf ? ub.buf : xstrdup("");
+    *owned_out = text;
+    free(want);
+    return text;
+}
+
+static int lsp_decl_tok_index(const LspTok *toks, int ntok, size_t name_off) {
+    for (int i = 0; i < ntok; i++)
+        if (toks[i].is_word && toks[i].start == name_off) return i;
+    return -1;
+}
+
+/* Token index of the keyword introducing the declaration whose name
+ * token is at name_off (`build`/`stack` for build->/stack->, the
+ * class/enum/interface/let token otherwise), or -1. */
+static int lsp_decl_keyword_index(const LspTok *toks, int ntok, size_t name_off) {
+    int idx = lsp_decl_tok_index(toks, ntok, name_off);
+    if (idx < 0) return -1;
+    if (idx >= 1 && !toks[idx - 1].is_word && strcmp(toks[idx - 1].text, ">") == 0) {
+        int k = idx - 3;
+        return (k >= 0) ? k : -1;
+    }
+    int k = idx - 1;
+    if (k >= 1 && toks[k].is_word && strcmp(toks[k].text, "mut") == 0) k--;
+    return (k >= 0) ? k : -1;
+}
+
+static int lsp_decl_is_pub(const LspTok *toks, int ntok, size_t name_off) {
+    int k = lsp_decl_keyword_index(toks, ntok, name_off);
+    return k >= 1 && toks[k - 1].is_word && strcmp(toks[k - 1].text, "pub") == 0;
+}
+
+static int lsp_decl_lsp_kind(const LspTok *toks, int ntok, size_t name_off, int decl_kind) {
+    int idx = lsp_decl_tok_index(toks, ntok, name_off);
+    if (idx > 0) {
+        if (!toks[idx - 1].is_word && strcmp(toks[idx - 1].text, ">") == 0) return 3;
+        const char *w = toks[idx - 1].is_word ? toks[idx - 1].text : "";
+        if (strcmp(w, "class") == 0) return 7;
+        if (strcmp(w, "enum") == 0) return 13;
+        if (strcmp(w, "interface") == 0) return 8;
+    }
+    return decl_kind == 0 ? 3 : 6;
+}
+
+/* Top-level for cross-file purposes: not inside any brace block.
+ * (A let's own scope_start is its declaration offset, so the enclosing
+ * brace scope has to be consulted instead.) */
+static int lsp_is_file_scope(const LspBrace *pairs, int npairs, size_t size,
+                             const LspDecl *d) {
+    if (d->kind == 2) return 0;
+    size_t ss, se;
+    lsp_scope_for(pairs, npairs, d->offset, size, &ss, &se);
+    return ss == 0;
+}
+
+/* Module import paths (`rolang::import::<./path>`) rebuilt from tokens.
+ * Builtin import names (quickprt, io, ...) are not module paths. */
+static int lsp_module_import_paths(const LspTok *toks, int ntok, char ***out) {
+    char **list = NULL;
+    int n = 0, cap = 0;
+    for (int i = 0; i + 6 < ntok; i++) {
+        if (!toks[i].is_word || strcmp(toks[i].text, "rolang") != 0) continue;
+        if (toks[i + 1].is_word || strcmp(toks[i + 1].text, ":") != 0) continue;
+        if (toks[i + 2].is_word || strcmp(toks[i + 2].text, ":") != 0) continue;
+        if (!toks[i + 3].is_word || strcmp(toks[i + 3].text, "import") != 0) continue;
+        if (toks[i + 4].is_word || strcmp(toks[i + 4].text, ":") != 0) continue;
+        if (toks[i + 5].is_word || strcmp(toks[i + 5].text, ":") != 0) continue;
+        if (toks[i + 6].is_word || strcmp(toks[i + 6].text, "<") != 0) continue;
+        StrBuf rel = {0};
+        int j = i + 7;
+        for (; j < ntok; j++) {
+            if (!toks[j].is_word && strcmp(toks[j].text, ">") == 0) break;
+            sb_puts(&rel, toks[j].text);
+        }
+        if (j >= ntok) {
+            free(rel.buf);
+            break;
+        }
+        const char *r = rel.buf ? rel.buf : "";
+        size_t rl = strlen(r);
+        if (r[0] == '.' || strchr(r, '/') || (rl > 3 && strcmp(r + rl - 3, ".ro") == 0))
+            lsp_path_list_add(&list, &n, &cap, r);
+        free(rel.buf);
+        i = j;
+    }
+    *out = list;
+    return n;
+}
+
+static int lsp_resolve_same_doc(const char *txt, const char *name, size_t occ,
+                                size_t *off_out, int *kind_out) {
+    LspTok *toks = NULL;
+    int ntok = lsp_tokenize(txt, &toks);
+    LspBrace *pairs = NULL;
+    int npairs = lsp_brace_pairs(toks, ntok, &pairs);
+    LspDecl *decls = NULL;
+    int ndecls = lsp_collect_decls(txt, toks, ntok, pairs, npairs, &decls);
+    int idx = lsp_resolve_decl(decls, ndecls, name, occ, strlen(txt));
+    int ok = idx >= 0;
+    if (ok) {
+        *off_out = decls[idx].offset;
+        *kind_out = decls[idx].kind;
+    }
+    for (int i = 0; i < ndecls; i++) free(decls[i].name);
+    free(decls);
+    free(pairs);
+    lsp_free_tokens(toks, ntok);
+    return ok;
+}
+
+static int lsp_find_module_decl_rec(const char *from_path, const char *from_text,
+                                    const char *word, LspTarget *out,
+                                    char **visited, int *nvis, int *capvis, int depth) {
+    if (depth > 8) return 0;
+    LspTok *toks = NULL;
+    int ntok = lsp_tokenize(from_text, &toks);
+    char **imports = NULL;
+    int nimports = lsp_module_import_paths(toks, ntok, &imports);
+    lsp_free_tokens(toks, ntok);
+    int found = 0;
+    for (int i = 0; i < nimports && !found; i++) {
+        char *mpath = lsp_resolve_module_rel(from_path, imports[i]);
+        if (lsp_path_in_list(visited, *nvis, mpath)) {
+            free(mpath);
+            continue;
+        }
+        lsp_path_list_add(&visited, nvis, capvis, mpath);
+        char *owned = NULL, *muri = NULL;
+        const char *mtext = lsp_text_for_path(mpath, &owned, &muri);
+        if (!mtext) {
+            free(mpath);
+            continue;
+        }
+        LspTok *mtoks = NULL;
+        int mntok = lsp_tokenize(mtext, &mtoks);
+        LspBrace *mpairs = NULL;
+        int nmpairs = lsp_brace_pairs(mtoks, mntok, &mpairs);
+        LspDecl *mdecls = NULL;
+        int nmdecls = lsp_collect_decls(mtext, mtoks, mntok, mpairs, nmpairs, &mdecls);
+        for (int di = 0; di < nmdecls; di++) {
+            if (strcmp(mdecls[di].name, word) != 0) continue;
+            if (!lsp_is_file_scope(mpairs, nmpairs, strlen(mtext), &mdecls[di])) continue;
+            if (!lsp_decl_is_pub(mtoks, mntok, mdecls[di].offset)) continue;
+            out->uri = muri;
+            muri = NULL;
+            out->text = xstrdup(mtext);
+            out->offset = mdecls[di].offset;
+            out->kind = mdecls[di].kind;
+            out->same_doc = 0;
+            found = 1;
+            break;
+        }
+        for (int di = 0; di < nmdecls; di++) free(mdecls[di].name);
+        free(mdecls);
+        free(mpairs);
+        lsp_free_tokens(mtoks, mntok);
+        if (!found)
+            found = lsp_find_module_decl_rec(mpath, mtext, word, out,
+                                             visited, nvis, capvis, depth + 1);
+        free(owned);
+        free(muri);
+        free(mpath);
+    }
+    lsp_path_list_free(imports, nimports);
+    return found;
+}
+
+static int lsp_find_module_decl(const char *from_path, const char *from_text,
+                                const char *word, LspTarget *out) {
+    char **visited = NULL;
+    int nvis = 0, capvis = 0;
+    if (from_path && *from_path)
+        lsp_path_list_add(&visited, &nvis, &capvis, from_path);
+    int ok = lsp_find_module_decl_rec(from_path ? from_path : "", from_text,
+                                      word, out, visited, &nvis, &capvis, 0);
+    lsp_path_list_free(visited, nvis);
+    return ok;
+}
+
+/* Resolves `word` used at offset `occ` in document (uri, txt) to its
+ * declaration: same-document scope-aware first, then `pub` declarations
+ * in (transitively) imported modules. Returns 1 on success. */
+static int lsp_resolve_target(const char *uri, const char *txt, const char *word,
+                              size_t occ, LspTarget *out) {
+    memset(out, 0, sizeof *out);
+    size_t off = 0;
+    int kind = 0;
+    if (lsp_resolve_same_doc(txt, word, occ, &off, &kind)) {
+        out->uri = xstrdup(uri);
+        out->text = NULL;
+        out->offset = off;
+        out->kind = kind;
+        out->same_doc = 1;
+        return 1;
+    }
+    char *path = lsp_uri_clean_path(uri);
+    int ok = path[0] ? lsp_find_module_decl(path, txt, word, out) : 0;
+    free(path);
+    return ok;
+}
+
+static char *lsp_decl_line(const char *txt, size_t off) {
+    const char *ls = txt + off;
+    while (ls > txt && ls[-1] != '\n') ls--;
+    const char *nl = strchr(ls, '\n');
+    size_t len = nl ? (size_t)(nl - ls) : strlen(ls);
+    return xstrndup(ls, len);
+}
+
+static char *lsp_semantic_decl_line(const char *uri, const char *txt,
+                                    const char *word, size_t occ) {
+    LspTarget t;
+    if (!lsp_resolve_target(uri, txt, word, occ, &t)) return NULL;
+    const char *use = t.same_doc ? txt : t.text;
+    char *line = use ? lsp_decl_line(use, t.offset) : NULL;
+    lsp_target_free(&t);
+    return line;
+}
+
+/* ---- semantic references ---- */
+
+static void lsp_emit_refs_for_file(StrBuf *sb, const char *path, const char *uri,
+                                   const char *txt, const char *word,
+                                   const char *target_path, size_t target_off,
+                                   int include_decl, int *emitted, int budget) {
+    LspTok *toks = NULL;
+    int ntok = lsp_tokenize(txt, &toks);
+    LspBrace *pairs = NULL;
+    int npairs = lsp_brace_pairs(toks, ntok, &pairs);
+    LspDecl *decls = NULL;
+    int ndecls = lsp_collect_decls(txt, toks, ntok, pairs, npairs, &decls);
+    LspTarget cross;
+    memset(&cross, 0, sizeof cross);
+    int cross_tried = 0, cross_ok = 0;
+    char *cross_path = NULL;
+    for (int ti = 0; ti < ntok && *emitted < budget; ti++) {
+        if (!toks[ti].is_word || strcmp(toks[ti].text, word) != 0) continue;
+        if (ti > 0 && !toks[ti - 1].is_word && strcmp(toks[ti - 1].text, ".") == 0)
+            continue; /* member access, not a name reference */
+        size_t occ = toks[ti].start;
+        const char *ident_path = NULL;
+        size_t ident_off = 0;
+        int ri = lsp_resolve_decl(decls, ndecls, word, occ, strlen(txt));
+        if (ri >= 0) {
+            ident_path = path;
+            ident_off = decls[ri].offset;
+        } else {
+            if (!cross_tried) {
+                cross_tried = 1;
+                cross_ok = path[0] ? lsp_find_module_decl(path, txt, word, &cross) : 0;
+                if (cross_ok) cross_path = lsp_uri_clean_path(cross.uri);
+            }
+            if (cross_ok) {
+                ident_path = cross_path;
+                ident_off = cross.offset;
+            }
+        }
+        if (!ident_path) continue;
+        if (strcmp(ident_path, target_path) != 0 || ident_off != target_off) continue;
+        if (occ == target_off && strcmp(path, target_path) == 0 && !include_decl)
+            continue;
+        if (*emitted) sb_putc(sb, ',');
+        (*emitted)++;
+        lsp_emit_location(sb, uri, txt, occ, toks[ti].end);
+    }
+    lsp_target_free(&cross);
+    free(cross_path);
+    for (int i = 0; i < ndecls; i++) free(decls[i].name);
+    free(decls);
+    free(pairs);
+    lsp_free_tokens(toks, ntok);
+}
+
+static void lsp_collect_ro_files(const char *dir, int depth,
+                                 char ***list, int *n, int *cap) {
+    if (depth > 12 || *n >= 500) return;
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL && *n < 500) {
+        const char *name = ent->d_name;
+        if (name[0] == '.') continue;
+        size_t need = strlen(dir) + 1 + strlen(name) + 1;
+        char *full = xmalloc(need);
+        snprintf(full, need, "%s/%s", dir, name);
+        struct stat st;
+        if (stat(full, &st) != 0) {
+            free(full);
+            continue;
+        }
+        if (S_ISDIR(st.st_mode)) {
+            if (strcmp(name, "build") != 0 && strcmp(name, "target") != 0
+                && strcmp(name, "node_modules") != 0)
+                lsp_collect_ro_files(full, depth + 1, list, n, cap);
+        } else if (S_ISREG(st.st_mode)) {
+            size_t nlen = strlen(name);
+            if (nlen > 3 && strcmp(name + nlen - 3, ".ro") == 0) {
+                char *clean = lsp_clean_path(full);
+                lsp_path_list_add(list, n, cap, clean);
+                free(clean);
+            }
+        }
+        free(full);
+    }
+    closedir(d);
+}
+
+/* Returns 1 when the name at `occ` resolves semantically (references
+ * emitted into sb); 0 lets the caller fall back to the lexical scan. */
+static int lsp_emit_semantic_references(StrBuf *sb, const char *uri, const char *txt,
+                                        const char *word, size_t occ, int include_decl) {
+    LspTarget t;
+    if (!lsp_resolve_target(uri, txt, word, occ, &t)) return 0;
+    char *doc_path = lsp_uri_clean_path(uri);
+    char *target_path;
+    if (t.same_doc) {
+        target_path = xstrdup(doc_path);
+    } else {
+        target_path = lsp_uri_clean_path(t.uri);
+    }
+    const size_t target_off = t.offset;
+    lsp_target_free(&t);
+    const int budget = 500;
+    int emitted = 0;
+    char **seen = NULL;
+    int nseen = 0, capseen = 0;
+    lsp_emit_refs_for_file(sb, doc_path, uri, txt, word, target_path, target_off,
+                           include_decl, &emitted, budget);
+    lsp_path_list_add(&seen, &nseen, &capseen, doc_path);
+    if (strcmp(target_path, doc_path) != 0 && emitted < budget) {
+        char *owned = NULL, *u2 = NULL;
+        const char *text2 = lsp_text_for_path(target_path, &owned, &u2);
+        if (text2) {
+            lsp_emit_refs_for_file(sb, target_path, u2, text2, word, target_path,
+                                   target_off, include_decl, &emitted, budget);
+            lsp_path_list_add(&seen, &nseen, &capseen, target_path);
+        }
+        free(owned);
+        free(u2);
+    }
+    for (int i = 0; i < g_lsp_doc_count && emitted < budget; i++) {
+        char *path = lsp_uri_clean_path(g_lsp_docs[i].uri);
+        if (!lsp_path_in_list(seen, nseen, path)) {
+            lsp_emit_refs_for_file(sb, path, g_lsp_docs[i].uri, g_lsp_docs[i].text,
+                                   word, target_path, target_off, include_decl,
+                                   &emitted, budget);
+            lsp_path_list_add(&seen, &nseen, &capseen, path);
+        }
+        free(path);
+    }
+    if (g_lsp_root_path && *g_lsp_root_path && emitted < budget) {
+        char **files = NULL;
+        int nfiles = 0, capfiles = 0;
+        char *root = lsp_clean_path(g_lsp_root_path);
+        lsp_collect_ro_files(root, 0, &files, &nfiles, &capfiles);
+        free(root);
+        for (int i = 0; i < nfiles && emitted < budget; i++) {
+            if (lsp_path_in_list(seen, nseen, files[i])) continue;
+            char *owned = NULL, *u2 = NULL;
+            const char *text2 = lsp_text_for_path(files[i], &owned, &u2);
+            if (text2)
+                lsp_emit_refs_for_file(sb, files[i], u2, text2, word, target_path,
+                                       target_off, include_decl, &emitted, budget);
+            free(owned);
+            free(u2);
+            lsp_path_list_add(&seen, &nseen, &capseen, files[i]);
+        }
+        lsp_path_list_free(files, nfiles);
+    }
+    lsp_path_list_free(seen, nseen);
+    free(doc_path);
+    free(target_path);
+    return 1;
+}
+
+/* ---- semantic completions ---- */
+
+typedef struct {
+    char *name;
+    int lsp_kind;
+    char *detail;
+} LspCand;
+
+static void lsp_collect_module_symbols_rec(const char *from_path, const char *from_text,
+                                           char **visited, int *nvis, int *capvis,
+                                           int depth, LspCand **list, int *nlist,
+                                           int *caplist) {
+    if (depth > 8) return;
+    LspTok *toks = NULL;
+    int ntok = lsp_tokenize(from_text, &toks);
+    char **imports = NULL;
+    int nimports = lsp_module_import_paths(toks, ntok, &imports);
+    lsp_free_tokens(toks, ntok);
+    for (int i = 0; i < nimports; i++) {
+        char *mpath = lsp_resolve_module_rel(from_path, imports[i]);
+        if (lsp_path_in_list(visited, *nvis, mpath)) {
+            free(mpath);
+            continue;
+        }
+        lsp_path_list_add(&visited, nvis, capvis, mpath);
+        char *owned = NULL, *muri = NULL;
+        const char *mtext = lsp_text_for_path(mpath, &owned, &muri);
+        if (!mtext) {
+            free(mpath);
+            continue;
+        }
+        LspTok *mtoks = NULL;
+        int mntok = lsp_tokenize(mtext, &mtoks);
+        LspBrace *mpairs = NULL;
+        int nmpairs = lsp_brace_pairs(mtoks, mntok, &mpairs);
+        LspDecl *mdecls = NULL;
+        int nmdecls = lsp_collect_decls(mtext, mtoks, mntok, mpairs, nmpairs, &mdecls);
+        const char *base = strrchr(mpath, '/');
+        base = base ? base + 1 : mpath;
+        for (int di = 0; di < nmdecls; di++) {
+            if (!lsp_is_file_scope(mpairs, nmpairs, strlen(mtext), &mdecls[di])) continue;
+            if (!lsp_decl_is_pub(mtoks, mntok, mdecls[di].offset)) continue;
+            if (*nlist >= *caplist) {
+                *caplist = *caplist ? *caplist * 2 : 16;
+                *list = realloc(*list, sizeof(LspCand) * (size_t)*caplist);
+                if (!*list) exit(1);
+            }
+            (*list)[*nlist].name = xstrdup(mdecls[di].name);
+            (*list)[*nlist].lsp_kind =
+                lsp_decl_lsp_kind(mtoks, mntok, mdecls[di].offset, mdecls[di].kind);
+            (*list)[*nlist].detail = xstrdup(base);
+            (*nlist)++;
+        }
+        for (int di = 0; di < nmdecls; di++) free(mdecls[di].name);
+        free(mdecls);
+        free(mpairs);
+        lsp_free_tokens(mtoks, mntok);
+        lsp_collect_module_symbols_rec(mpath, mtext, visited, nvis, capvis,
+                                       depth + 1, list, nlist, caplist);
+        free(owned);
+        free(muri);
+        free(mpath);
+    }
+    lsp_path_list_free(imports, nimports);
+}
+
+static void lsp_emit_semantic_completions(StrBuf *sb, const char *uri, const char *txt,
+                                          size_t cursor, int *first) {
+    LspTok *toks = NULL;
+    int ntok = lsp_tokenize(txt, &toks);
+    LspBrace *pairs = NULL;
+    int npairs = lsp_brace_pairs(toks, ntok, &pairs);
+    LspDecl *decls = NULL;
+    int ndecls = lsp_collect_decls(txt, toks, ntok, pairs, npairs, &decls);
+    char **emitted = NULL;
+    int nemitted = 0, capemitted = 0;
+    /* Locals and parameters visible at the cursor. */
+    for (int i = 0; i < ndecls; i++) {
+        const LspDecl *d = &decls[i];
+        if (d->kind == 0) continue;
+        if (d->kind == 1) {
+            size_t ss0, se0;
+            lsp_scope_for(pairs, npairs, d->offset, strlen(txt), &ss0, &se0);
+            if (ss0 == 0) continue; /* file-scope: emitted above */
+        }
+        if (d->offset > cursor) continue;
+        if (cursor < d->scope_start || cursor > d->scope_end) continue;
+        if (lsp_path_in_list(emitted, nemitted, d->name)) continue;
+        lsp_path_list_add(&emitted, &nemitted, &capemitted, d->name);
+        lsp_emit_completion(sb, d->name, 6, "local", first);
+    }
+    /* `pub` top-level symbols from (transitively) imported modules. */
+    char *doc_path = lsp_uri_clean_path(uri);
+    if (doc_path[0]) {
+        char **visited = NULL;
+        int nvis = 0, capvis = 0;
+        lsp_path_list_add(&visited, &nvis, &capvis, doc_path);
+        LspCand *list = NULL;
+        int nlist = 0, caplist = 0;
+        lsp_collect_module_symbols_rec(doc_path, txt, visited, &nvis, &capvis,
+                                       0, &list, &nlist, &caplist);
+        lsp_path_list_free(visited, nvis);
+        for (int i = 0; i < nlist; i++) {
+            if (!lsp_path_in_list(emitted, nemitted, list[i].name)) {
+                lsp_path_list_add(&emitted, &nemitted, &capemitted, list[i].name);
+                lsp_emit_completion(sb, list[i].name, list[i].lsp_kind,
+                                    list[i].detail, first);
+            }
+            free(list[i].name);
+            free(list[i].detail);
+        }
+        free(list);
+    }
+    free(doc_path);
+    lsp_path_list_free(emitted, nemitted);
+    for (int i = 0; i < ndecls; i++) free(decls[i].name);
+    free(decls);
+    free(pairs);
+    lsp_free_tokens(toks, ntok);
+}
+
+/* ---- semantic signature help ---- */
+
+/* Emits a signature whose parameters are the top-level comma segments
+ * between the label's first '(' and its match (or first '|' pair for
+ * lambdas). Returns 1 when a parameter list was found and emitted. */
+static int lsp_emit_signature_from_label(StrBuf *sb, const char *label, int active) {
+    const char *openp = strchr(label, '(');
+    const char *closep = NULL;
+    if (openp) {
+        int depth = 0;
+        for (const char *q = openp; *q; q++) {
+            if (*q == '(') depth++;
+            else if (*q == ')' && --depth == 0) {
+                closep = q;
+                break;
+            }
+        }
+    }
+    if (!openp) {
+        const char *b1 = strchr(label, '|');
+        if (b1) {
+            const char *b2 = strchr(b1 + 1, '|');
+            if (b2) {
+                openp = b1;
+                closep = b2;
+            }
+        }
+    }
+    if (!openp || !closep) return 0;
+    sb_puts(sb, "{\"signatures\":[{\"label\":\"");
+    sb_json_escape(sb, label);
+    sb_puts(sb, "\",\"parameters\":[");
+    int np = 0;
+    {
+        const char *seg = openp + 1;
+        int pdepth = 0;
+        const char *q = seg;
+        int firstp = 1;
+        while (q <= closep) {
+            char c = *q;
+            if (c == '(' || c == '[' || c == '<') pdepth++;
+            else if (c == ')' || c == ']' || c == '>') { if (pdepth > 0) pdepth--; }
+            if ((c == ',' && pdepth == 0) || q == closep) {
+                const char *s0 = seg;
+                while (s0 < q && (*s0 == ' ' || *s0 == '\t')) s0++;
+                const char *e0 = q;
+                while (e0 > s0 && (e0[-1] == ' ' || e0[-1] == '\t')) e0--;
+                if (e0 > s0) {
+                    if (!firstp) sb_putc(sb, ',');
+                    firstp = 0;
+                    char buf[96];
+                    snprintf(buf, sizeof buf, "{\"label\":[%d,%d]}",
+                             lsp_utf16_len(label, (size_t)(s0 - label)),
+                             lsp_utf16_len(label, (size_t)(e0 - label)));
+                    sb_puts(sb, buf);
+                    np++;
+                }
+                seg = q + 1;
+            }
+            q++;
+        }
+    }
+    if (np > 0 && active >= np) active = np - 1;
+    if (np == 0) active = 0;
+    char buf[80];
+    snprintf(buf, sizeof buf, "]}],\"activeSignature\":0,\"activeParameter\":%d}", active);
+    sb_puts(sb, buf);
+    return 1;
+}
+
+/* Resolves the callee at the call enclosing `cursor` semantically
+ * (locals shadow top-level, `pub` module functions included) and
+ * emits its signature. Returns 0 when no callable declaration
+ * resolves, leaving the caller to fall back to builtins/text search. */
+static int lsp_emit_semantic_signature(StrBuf *sb, const char *uri, const char *txt,
+                                       size_t cursor) {
+    char callee[128];
+    size_t open_at = 0;
+    int active = 0;
+    if (!lsp_enclosing_call(txt, cursor, callee, sizeof callee, &open_at, &active)
+        || !callee[0])
+        return 0;
+    size_t e = open_at;
+    while (e > 0 && (txt[e - 1] == ' ' || txt[e - 1] == '\t')) e--;
+    size_t s = e;
+    while (s > 0 && lsp_is_word_char(txt[s - 1])) s--;
+    LspTarget t;
+    if (!lsp_resolve_target(uri, txt, callee, s, &t)) return 0;
+    const char *use = t.same_doc ? txt : t.text;
+    int emitted = 0;
+    if (use) {
+        char *line = lsp_decl_line(use, t.offset);
+        if (line) {
+            char *brace = strchr(line, '{');
+            if (brace) *brace = '\0';
+            char *trim = line;
+            while (*trim == ' ' || *trim == '\t') trim++;
+            size_t tlen = strlen(trim);
+            while (tlen > 0 && (trim[tlen - 1] == ' ' || trim[tlen - 1] == '\t'))
+                trim[--tlen] = '\0';
+            if (strstr(trim, "build->") || strstr(trim, "stack->") || strchr(trim, '|'))
+                emitted = lsp_emit_signature_from_label(sb, trim, active);
+            free(line);
+        }
+    }
+    lsp_target_free(&t);
+    return emitted;
+}
+
 static int do_lsp(void) {
     int shutdown = 0;
     for (;;) {
@@ -26299,7 +27051,9 @@ static int do_lsp(void) {
                         }
                     }
                     char *word = xstrndup(txt + bs, be - bs);
-                    /* search definition lines in this document */
+                    /* semantic declaration line first (scope-aware,
+                     * cross-file); textual search below is the fallback */
+                    def_line = lsp_semantic_decl_line(d->uri, txt, word, bs);
                     char needles[6][256];
                     snprintf(needles[0], sizeof needles[0], "build-> %s(", word);
                     snprintf(needles[1], sizeof needles[1], "build-> %s<", word);
@@ -26359,24 +27113,35 @@ static int do_lsp(void) {
             sb_puts(&sb, "{\"jsonrpc\":\"2.0\",\"id\":");
             sb_puts(&sb, id);
             LspDoc *d = (nu && hline >= 0 && hchar >= 0) ? lsp_doc_find(nu) : NULL;
-            long def_off = -1;
-            size_t def_len = 0;
+            int emitted = 0;
             if (d) {
                 size_t off = lsp_pos_to_offset(d->text, hline, hchar);
                 size_t bs, be;
                 if (lsp_word_at(d->text, off, &bs, &be)) {
                     char *word = xstrndup(d->text + bs, be - bs);
-                    def_off = lsp_find_definition(d->text, word);
-                    if (def_off >= 0) def_len = strlen(word);
+                    LspTarget target;
+                    if (lsp_resolve_target(d->uri, d->text, word, bs, &target)) {
+                        const char *use = target.same_doc ? d->text : target.text;
+                        sb_puts(&sb, ",\"result\":");
+                        lsp_emit_location(&sb, target.uri, use, target.offset,
+                                          target.offset + strlen(word));
+                        sb_puts(&sb, "}\n");
+                        emitted = 1;
+                        lsp_target_free(&target);
+                    } else {
+                        long def_off = lsp_find_definition(d->text, word);
+                        if (def_off >= 0) {
+                            sb_puts(&sb, ",\"result\":");
+                            lsp_emit_location(&sb, d->uri, d->text, (size_t)def_off,
+                                              (size_t)def_off + strlen(word));
+                            sb_puts(&sb, "}\n");
+                            emitted = 1;
+                        }
+                    }
                     free(word);
                 }
             }
-            if (d && def_off >= 0) {
-                sb_puts(&sb, ",\"result\":");
-                lsp_emit_location(&sb, d->uri, d->text, (size_t)def_off,
-                                  (size_t)def_off + def_len);
-                sb_puts(&sb, "}\n");
-            } else {
+            if (!emitted) {
                 sb_puts(&sb, ",\"result\":null}\n");
             }
             lsp_send(sb.buf ? sb.buf : "{}");
@@ -26403,8 +27168,11 @@ static int do_lsp(void) {
                 size_t bs, be;
                 if (lsp_word_at(d->text, off, &bs, &be)) {
                     char *word = xstrndup(d->text + bs, be - bs);
-                    long def_off = lsp_find_definition(d->text, word);
-                    lsp_collect_references(&sb, d->uri, d->text, word, include_decl, def_off);
+                    if (!lsp_emit_semantic_references(&sb, d->uri, d->text, word, bs,
+                                                       include_decl)) {
+                        long def_off = lsp_find_definition(d->text, word);
+                        lsp_collect_references(&sb, d->uri, d->text, word, include_decl, def_off);
+                    }
                     free(word);
                 }
             }
@@ -26426,12 +27194,22 @@ static int do_lsp(void) {
             free(nu);
         } else if (method && strcmp(method, "textDocument/completion") == 0 && id) {
             char *nu = json_get_string(body, "uri");
+            const char *posp = strstr(body, "\"position\"");
+            int hline = posp ? json_get_int_from(posp, "line") : -1;
+            int hchar = posp ? json_get_int_from(posp, "character") : -1;
             StrBuf sb = {0};
             sb_puts(&sb, "{\"jsonrpc\":\"2.0\",\"id\":");
             sb_puts(&sb, id);
             sb_puts(&sb, ",\"result\":[");
             LspDoc *d = nu ? lsp_doc_find(nu) : NULL;
-            lsp_emit_completions(&sb, d ? d->text : NULL);
+            int first = 1;
+            lsp_emit_completions(&sb, d ? d->text : NULL, &first);
+            if (d) {
+                size_t cursor = (hline >= 0 && hchar >= 0)
+                                    ? lsp_pos_to_offset(d->text, hline, hchar)
+                                    : strlen(d->text);
+                lsp_emit_semantic_completions(&sb, d->uri, d->text, cursor, &first);
+            }
             sb_puts(&sb, "]}\n");
             lsp_send(sb.buf ? sb.buf : "{}");
             free(sb.buf);
@@ -26448,7 +27226,8 @@ static int do_lsp(void) {
             LspDoc *d = (nu && hline >= 0 && hchar >= 0) ? lsp_doc_find(nu) : NULL;
             if (d) {
                 size_t off = lsp_pos_to_offset(d->text, hline, hchar);
-                lsp_emit_signature_help(&sb, d->text, off);
+                if (!lsp_emit_semantic_signature(&sb, d->uri, d->text, off))
+                    lsp_emit_signature_help(&sb, d->text, off);
             } else {
                 sb_puts(&sb, "null");
             }

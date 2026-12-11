@@ -734,11 +734,15 @@ carry the same recursion-depth guard as the interpreter.
 - ~~Project infrastructure (§E)~~ (done in 1.0 — project-dir
   resolution for run/check/compile, `build -o/--stdout`, richer
   scaffolds, `make dist`, CI on Linux/macOS/tmpfile-fallback)
+~~Semantic LSP resolution~~ (done in 1.0.1 — scope-aware
+  definition/references/completion/signature help, cross-file over `pub`
+  module declarations)
 - Smaller tooling polish next: incremental LSP sync, REPL ergonomics
 - ~~A native code generator (compile `.ro` to a standalone binary instead
   of interpreting)~~ (done in 0.5.0 — `rolang compile`, via C transpilation)
-- More imports — maybe, later: so far there are exactly seven (`quickprt`,
-  `errors`, `io`, `linux`, `CLI`, `GUI`, `socket`), and each import stays small and focused.
+~~More imports~~ (done — seventeen imports and five mods now, each small
+  and focused; see above)
+- More imports — maybe, later: each new import stays small and focused.
   prt_ may grow more formatting helpers instead.
 
 ## License
