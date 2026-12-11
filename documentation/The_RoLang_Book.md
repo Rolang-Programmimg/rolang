@@ -4910,6 +4910,10 @@ rolang init <name>          create <name>.ro (hello world)
 rolang repl                 interactive REPL with persistent state
 rolang lsp                  language server over stdio
 rolang debug <file.ro>      run under the RoStudio debugger protocol
+                            (breakpoints/step/eval; env:
+                             ROSTUDIO_DEBUG_BREAKPOINTS,
+                             ROSTUDIO_DEBUG_STOP_ON_ENTRY=1,
+                             ROSTUDIO_DEBUG_BREAK_ON_ERROR=1)
 rolang --version            print the version (1.0.0)
 rolang --help               the built-in help, including the import list
 ```

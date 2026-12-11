@@ -13,6 +13,8 @@ is a lexer → parser → static type checker → tree-walking interpreter.
 ## 1. Lexical structure
 
 - Source files use the `.ro` extension (`.rolang` and `.rol` also work).
+- Source encoding is UTF-8; a leading byte-order mark is skipped,
+  and LF and CRLF line endings are both accepted.
 - Comments: `//` line comments and `/* ... */` block comments.
 - Identifiers: `[A-Za-z_][A-Za-z0-9_]*`.
 - Keywords (reserved, cannot be identifiers):
@@ -758,6 +760,11 @@ set_server("127.0.0.1:9000") {
 - `receive as <name>;` declares/updates a mutable `string`
   variable `name` with one received chunk (up to 4096 bytes; text
   is NUL-terminated, a closed peer reads as `""`).
+- UDP needs no handshake: a UDP client sends to the block address
+  and receives replies without `connect;`, and a UDP server may
+  `receive` before `accept;` (its `send` then goes to the most
+  recent sender). On TCP, `send`/`receive` before
+  `connect;`/`accept;` is `error[state]`, exit 10.
 - `timeout <seconds>;` sets send/receive timeouts; a timed-out
   receive is `error[timeout]` (exit 14).
 - `close;` closes the socket and leaves the block.
@@ -1413,6 +1420,45 @@ unsupported platforms every function prints why and returns
 `false` (`bluetooth_name` returns `""`) — identical behavior
 in the interpreter and compiled binaries.
 
+### 10.23 Debugging — `rolang debug` and the RoStudio protocol
+
+`rolang debug <file.ro>` runs the interpreter (debug mode is
+interpreter-only) under the line protocol RoStudio's debugger
+speaks. Events are single-line JSON objects on **stderr**,
+prefixed with `@@RODEBUG `:
+
+- `{"event":"stopped","reason":…,"file":…,"line":…,"stack":[…],"variables":[…]}` —
+  `reason` is `breakpoint`, `step`, `pause` or `exception`
+  (exceptions also carry `"error"`; breakpoint hits may carry the
+  matched `"condition"`);
+- `{"event":"log","message":…,"file":…,"line":…}` — a log
+  breakpoint fired (execution continues);
+- `{"event":"stack",…}`, `{"event":"variables",…}`,
+  `{"event":"eval","ok":…}`, `{"event":"setResult",…}`,
+  `{"event":"breakOnError","enabled":…}`.
+
+Commands are read one per line from **stdin** while stopped:
+`continue`, `next`, `stepIn`, `stepOut`, `stack`, `vars`,
+`eval <expr>`, `set <name> = <expr>`, `breakOnError on|off`,
+`break <path:line>[\t<condition>]`, `clear <path:line>`,
+`runTo <path:line>` (temporary breakpoint, then continue), and
+`quit`. The program's own stdin therefore comes from the same
+channel only while running; front-ends are expected to multiplex.
+
+Breakpoints and modes can also be supplied by environment:
+
+- `ROSTUDIO_DEBUG_BREAKPOINTS` — newline-separated
+  `path:line` entries, each optionally followed by a tab and a
+  condition. A condition is an expression evaluated in the
+  frame; a condition starting with `log:` does not pause — it
+  emits a `log` event whose message formats `{name}`
+  placeholders from the frame's variables.
+- `ROSTUDIO_DEBUG_STOP_ON_ENTRY=1` — pause at the first statement.
+- `ROSTUDIO_DEBUG_BREAK_ON_ERROR=1` — when a runtime error is
+  about to exit, pause first with `reason:"exception"`, the
+  innermost frame's stack/variables and the error text, so the
+  front-end can inspect, evaluate, fix values with `set`, and
+  then continue (the error then exits with its usual code).
 
 ## 11. Static checking (`rolang check`)
 

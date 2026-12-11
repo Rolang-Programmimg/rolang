@@ -73,6 +73,10 @@ rolang init <name>          create <name>.ro (hello world)
 rolang repl                 interactive REPL with persistent state
 rolang lsp                  language server over stdio
 rolang debug <file.ro>      run under the RoStudio debugger protocol
+                            (breakpoints/step/eval; env:
+                             ROSTUDIO_DEBUG_BREAKPOINTS,
+                             ROSTUDIO_DEBUG_STOP_ON_ENTRY=1,
+                             ROSTUDIO_DEBUG_BREAK_ON_ERROR=1)
 rolang --version            print the version (1.0.0)
 rolang --help               the built-in help, including the import list
 ```
@@ -91,8 +95,8 @@ state=10, assert=11, math=12, memory=13, timeout=14; CLI usage
 errors `2`; a `main` returning `Result` exits with its error
 kind's code.
 """)
-    with open(BOOK, "a") as fh:
-        fh.write("\n".join(out) + "\n")
+    with open(BOOK, "w") as fh:
+        fh.write(t + "\n".join(out) + "\n")
     print("appendix rebuilt:", len(files), "examples")
 
 

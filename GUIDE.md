@@ -78,7 +78,8 @@ rolang::import::<./lib>     // a module file (§11)
 
 Each import goes on its own line at the top. Using a feature without its
 import is a compile error that shows you the line to add. Importing
-anything else (e.g. `rolang::import::<fmt>`) is rejected.
+anything else (e.g. `rolang::import::<fmt>`) is rejected. Source files
+are UTF-8; a leading BOM and CRLF line endings are accepted.
 
 ---
 
@@ -1676,6 +1677,29 @@ rolang compile examples/everything.ro -o everything && ./everything
 For a larger practice project, see [`study/`](study/) (`rolang.toml` +
 `main.ro` + `lib.ro` module): every feature in one program, runnable
 interpreted, bundled (`rolang build study`), or compiled.
+
+## 15. Debugging and editors
+
+`rolang debug <file.ro>` runs the interpreter under the RoStudio
+debugger protocol (§10.23 in [`SPEC.md`](SPEC.md)): breakpoints
+(plain, conditional, temporary via `runTo`, and `log:` message
+breakpoints that print without pausing), stepping, stack/variable
+inspection, `eval`/`set` at a pause, and break-on-error — pause with
+the stack when a runtime error is about to exit, inspect or fix a
+value, then continue. The GUI front-end for it is
+[RoStudio](https://github.com/Rolang-Programmimg/rostudio) (download
+from its Releases page, or build with CMake against Qt 6); it also
+drives `rolang run/check/fmt` for you, including feeding stdin to
+programs that `readln`.
+
+In Neovim, copy `editor/neovim/` into `~/.config/nvim/` (ftdetect,
+syntax, ftplugin brace-matching, `:RoRun`/`:RoCheck`/`:RoCompile`/
+`:RoFmt`/`:RoDebug` commands, and the native `lsp/rolang.lua` config
+for `rolang lsp` diagnostics/hover/completion). For tree-sitter
+highlighting, build the bundled grammar
+(`editor/tree-sitter/`: `tree-sitter generate`, compile
+`src/parser.c` to `rolang.so`) into `~/.local/share/nvim/site/parser/`
+and `queries/highlights.scm` into `~/.config/nvim/queries/rolang/`.
 
 Further reading: [`SPEC.md`](SPEC.md) (the formal rules),
 [`examples/`](examples/) (one runnable tour per feature),
