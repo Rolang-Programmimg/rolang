@@ -3586,6 +3586,30 @@ p13 = pos_of(main, "helper(3, 4)", 1)
 res = result("textDocument/signatureHelp", {"textDocument":{"uri":main_uri},"position":{"line":p13['line'],"character":p13['character']+10}}) or {}
 sig = (res.get('signatures') or [{}])[0]
 check("helper(x: i64, y: i64)" in sig.get('label', '') and res.get('activeParameter') == 1)
+# prepareRename + rename: cross-file for pub declarations, shadow-safe
+res = result("textDocument/prepareRename", {"textDocument":{"uri":main_uri},"position":pos_of(main, "helper(1, 2)", 1)})
+check(res is not None)
+res = result("textDocument/rename", {"textDocument":{"uri":main_uri},"position":pos_of(main, "helper(1, 2)", 1),"newName":"assist"}) or {}
+changes = res.get('changes') or {}
+def edit_lines(uri):
+    return sorted(e['range']['start']['line'] for e in changes.get(uri, []))
+check(edit_lines(lib_uri) == [0] and edit_lines(main_uri) == [13, 13])
+check(all(e['newText'] == 'assist' for v in changes.values() for e in v))
+res = result("textDocument/rename", {"textDocument":{"uri":main_uri},"position":pos_of(main, "helper(total)", 1),"newName":"aid"}) or {}
+changes = res.get('changes') or {}
+check(set(changes.keys()) == {main_uri} and edit_lines(main_uri) == [6, 7])
+res = result("textDocument/rename", {"textDocument":{"uri":main_uri},"position":pos_of(main, "return total", 1, 7),"newName":"subtotal"}) or {}
+changes = res.get('changes') or {}
+check(set(changes.keys()) == {main_uri} and edit_lines(main_uri) == [4, 7, 7])
+main3 = main.replace('calc(), helper(1, 2)', 'calc(), secret + helper(1, 2)')
+send({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":main_uri,"version":4},"contentChanges":[{"text":main3}]}})
+readmsg()
+res = result("textDocument/prepareRename", {"textDocument":{"uri":main_uri},"position":pos_of(main3, "secret", 1)})
+check(res is None)
+res = result("textDocument/rename", {"textDocument":{"uri":main_uri},"position":pos_of(main3, "secret", 1),"newName":"treasure"})
+check(res is None)
+send({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":main_uri,"version":5},"contentChanges":[{"text":main}]}})
+readmsg()
 send({"jsonrpc":"2.0","id":99,"method":"shutdown"})
 req("shutdown", {}) if False else None
 while True:

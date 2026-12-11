@@ -315,7 +315,7 @@ static int win32_munmap(void *addr, size_t len) {
 #define munmap win32_munmap
 #endif
 
-#define ROLANG_VERSION "1.0.1"
+#define ROLANG_VERSION "1.0.2"
 
 /* REPL interrupt flag: SIGINT sets it; exec_stmt converts it into a
  * trapped "interrupted" error so the REPL can recover. */
@@ -1105,7 +1105,7 @@ typedef enum {
     ST_BLOCK, ST_LET, ST_ASSIGN, ST_INCDEC, ST_IF, ST_WHILE,
     ST_FOR_C, ST_FOR_RANGE, ST_FOR_EACH, ST_RETURN, ST_BREAK, ST_CONTINUE,
     ST_DEFER, ST_EXPR, ST_EMPTY, ST_CONSULTATE, ST_CLI, ST_GUI, ST_CLOSE,
-    ST_SOCKET, ST_CONNECT, ST_ACCEPT, ST_SEND, ST_RECEIVE, ST_SOCK_CLOSE, ST_TIMEOUT,
+    ST_SOCKET, ST_CONNECT, ST_ACCEPT, ST_SEND, ST_RECEIVE, ST_PROBE, ST_SOCK_CLOSE, ST_TIMEOUT,
     ST_ESP32, ST_ESP_OP, ST_EVERY, ST_SETUP, ST_LOOPDEV, ST_FILESYS_OP, ST_AI_OP,
     ST_SQL_RAW, ST_SQL_INSERT, ST_SQL_SELECT, ST_SYSPROC_OP, ST_CODE_BLOCK, ST_END_CODE,
     ST_HASH_OP, ST_JSON_OP, ST_CONC_OP, ST_TIME_OP, ST_FLIPPER_OP
@@ -6110,6 +6110,15 @@ static Stmt *parse_stmt(Parser *p) {
                     expect(p, T_SEMI, "';' after receive");
                     return s;
                 }
+                if (strcmp(t->text, "probe") == 0 && n1->type == T_IDENT &&
+                    strcmp(n1->text, "as") == 0) {
+                    advance(p); /* probe */
+                    advance(p); /* as */
+                    Stmt *s = new_stmt(ST_PROBE, t);
+                    s->name = expect(p, T_IDENT, "a variable name after 'probe as'")->text;
+                    expect(p, T_SEMI, "';' after probe");
+                    return s;
+                }
                 if (strcmp(t->text, "timeout") == 0 && n1->type != T_ASSIGN &&
                     !is_assign_op(n1->type) && n1->type != T_COLONEQ) {
                     advance(p);
@@ -10247,6 +10256,8 @@ typedef struct {
     int has_peer;
     struct sockaddr_storage addr;
     socklen_t addrlen;
+    int64_t timeout_secs;
+    int timeout_set;
 } SockRt;
 
 static _Thread_local SockRt *g_cur_socket;
@@ -10351,6 +10362,46 @@ static void sock_do_connect(SockRt *rt) {
     rt->connected = 1;
 }
 
+/* Non-fatal connect test (probe as ok;): true when the peer accepts
+ * a TCP connection within the socket timeout (default 1s), false on
+ * refusal/timeout. On success the client stays connected. */
+static int sock_probe(SockRt *rt) {
+    if (rt->is_server)
+        sock_die("state", "'probe as ...;' is for clients (inside set_client)");
+    if (rt->udp)
+        sock_die("state", "'probe as ...;' needs a TCP client socket (not udp)");
+    if (rt->connected && rt->fd >= 0) return 1;
+#ifdef _WIN32
+    return 0;
+#else
+    int fd = socket(rt->addr.ss_family, SOCK_STREAM, 0);
+    if (fd < 0) return 0;
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    int r = connect(fd, (struct sockaddr *)&rt->addr, rt->addrlen);
+    int ok = 0;
+    if (r == 0) {
+        ok = 1;
+    } else if (errno == EINPROGRESS) {
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        int ms = rt->timeout_set ? (int)(rt->timeout_secs * 1000) : 1000;
+        if (poll(&pfd, 1, ms) > 0) {
+            int err = 0;
+            socklen_t elen = sizeof err;
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen) == 0 && err == 0) ok = 1;
+        }
+    }
+    if (!ok) { close(fd); return 0; }
+    if (flags >= 0) fcntl(fd, F_SETFL, flags);
+    rt->fd = fd;
+    rt->connected = 1;
+    return 1;
+#endif
+}
+
 static void sock_do_accept(SockRt *rt) {
     if (rt->udp) { rt->connected = 1; return; }
     if (rt->conn_fd >= 0) return;
@@ -10414,6 +10465,8 @@ static char *sock_recv_str(SockRt *rt) {
 
 static void sock_set_timeout(SockRt *rt, int64_t secs) {
     if (secs < 0) secs = 0;
+    rt->timeout_secs = secs;
+    rt->timeout_set = 1;
     struct timeval tv;
     tv.tv_sec = (time_t)secs;
     tv.tv_usec = 0;
@@ -18231,6 +18284,13 @@ static int exec_stmt(Stmt *s, Frame *fr) {
             val_free(&v);
             return FLOW_NORMAL;
         }
+        case ST_PROBE: {
+            int ok = g_cur_socket ? sock_probe(g_cur_socket) : 0;
+            Value v = val_bool(ok);
+            scope_declare(fr->scope, s->name, &v, 1, "bool");
+            val_free(&v);
+            return FLOW_NORMAL;
+        }
         case ST_TIMEOUT: {
             Value v = eval_expr(s->expr, fr);
             int64_t secs = (v.type == VT_INT || v.type == VT_CHAR) ? v.i : 0;
@@ -21918,6 +21978,15 @@ static void ct_check_stmt(Stmt *s) {
             if (!g_socket_kind)
                 fail_at(s->line, "'receive as ...;' can only be used inside set_client/set_server");
             cdeclare(s->name, "string", 1);
+            return;
+        }
+        case ST_PROBE: {
+            if (!g_socket_kind)
+                fail_at(s->line, "'probe as ...;' can only be used inside set_client");
+            if (g_socket_kind == 's')
+                fail_at(s->line, "'probe as ...;' is for clients (inside set_client); "
+                                 "a server waits with 'accept;'");
+            cdeclare(s->name, "bool", 1);
             return;
         }
         case ST_SOCK_CLOSE: {
@@ -26884,6 +26953,185 @@ static int lsp_emit_semantic_signature(StrBuf *sb, const char *uri, const char *
     return emitted;
 }
 
+/* ---- semantic rename (cross-file for top-level declarations) ---- */
+
+/* Rename edits for one file into edits_sb (comma-separated edit
+ * objects, no surrounding brackets). Returns the edit count. */
+static int lsp_collect_rename_edits_for_file(StrBuf *edits_sb, const char *path,
+                                             const char *txt, const char *word,
+                                             const char *new_name,
+                                             const char *target_path,
+                                             size_t target_off, int budget) {
+    LspTok *toks = NULL;
+    int ntok = lsp_tokenize(txt, &toks);
+    LspBrace *pairs = NULL;
+    int npairs = lsp_brace_pairs(toks, ntok, &pairs);
+    LspDecl *decls = NULL;
+    int ndecls = lsp_collect_decls(txt, toks, ntok, pairs, npairs, &decls);
+    LspTarget cross;
+    memset(&cross, 0, sizeof cross);
+    int cross_tried = 0, cross_ok = 0;
+    char *cross_path = NULL;
+    int count = 0;
+    for (int ti = 0; ti < ntok && count < budget; ti++) {
+        if (!toks[ti].is_word || strcmp(toks[ti].text, word) != 0) continue;
+        if (ti > 0 && !toks[ti - 1].is_word && strcmp(toks[ti - 1].text, ".") == 0)
+            continue; /* member access, not a name reference */
+        size_t occ = toks[ti].start;
+        const char *ident_path = NULL;
+        size_t ident_off = 0;
+        int ri = lsp_resolve_decl(decls, ndecls, word, occ, strlen(txt));
+        if (ri >= 0) {
+            ident_path = path;
+            ident_off = decls[ri].offset;
+        } else {
+            if (!cross_tried) {
+                cross_tried = 1;
+                cross_ok = path[0] ? lsp_find_module_decl(path, txt, word, &cross) : 0;
+                if (cross_ok) cross_path = lsp_uri_clean_path(cross.uri);
+            }
+            if (cross_ok) {
+                ident_path = cross_path;
+                ident_off = cross.offset;
+            }
+        }
+        if (!ident_path) continue;
+        if (strcmp(ident_path, target_path) != 0 || ident_off != target_off) continue;
+        if (count) sb_putc(edits_sb, ',');
+        count++;
+        sb_puts(edits_sb, "{\"range\":");
+        lsp_emit_range(edits_sb, txt, occ, toks[ti].end);
+        sb_puts(edits_sb, ",\"newText\":\"");
+        sb_json_escape(edits_sb, new_name);
+        sb_puts(edits_sb, "\"}");
+    }
+    lsp_target_free(&cross);
+    free(cross_path);
+    for (int i = 0; i < ndecls; i++) free(decls[i].name);
+    free(decls);
+    free(pairs);
+    lsp_free_tokens(toks, ntok);
+    return count;
+}
+
+static int lsp_target_is_file_scope(const LspTarget *t, const char *doc_txt) {
+    if (t->kind == 0) return 1;
+    if (t->kind != 1) return 0;
+    const char *use = t->same_doc ? doc_txt : t->text;
+    if (!use) return 0;
+    LspTok *toks = NULL;
+    int ntok = lsp_tokenize(use, &toks);
+    LspBrace *pairs = NULL;
+    int npairs = lsp_brace_pairs(toks, ntok, &pairs);
+    size_t ss, se;
+    lsp_scope_for(pairs, npairs, t->offset, strlen(use), &ss, &se);
+    free(pairs);
+    lsp_free_tokens(toks, ntok);
+    return ss == 0;
+}
+
+typedef struct {
+    char *path;   /* clean absolute path */
+    char *uri;
+    const char *text;
+    char *owned;  /* text backing, or NULL when borrowed */
+} LspRenameFile;
+
+/* Emits the `,"result":{"changes":{...}}` payload for a file-scope
+ * rename target across the workspace. Returns the edit count. */
+static int lsp_emit_cross_file_rename(StrBuf *sb, const char *uri, const char *txt,
+                                      const char *word, const char *new_name,
+                                      const LspTarget *t) {
+    char *doc_path = lsp_uri_clean_path(uri);
+    char *target_path = t->same_doc ? xstrdup(doc_path) : lsp_uri_clean_path(t->uri);
+    const size_t target_off = t->offset;
+    const int budget = 1000;
+    LspRenameFile *files = NULL;
+    int nfiles = 0, capfiles = 0;
+    char **seen = NULL;
+    int nseen = 0, capseen = 0;
+    #define LSP_ADD_RENAME_FILE(pth, uriv, textv, ownedv) do { \
+        if (nfiles >= capfiles) { \
+            capfiles = capfiles ? capfiles * 2 : 8; \
+            files = realloc(files, sizeof(LspRenameFile) * (size_t)capfiles); \
+            if (!files) exit(1); \
+        } \
+        files[nfiles].path = xstrdup(pth); \
+        files[nfiles].uri = xstrdup(uriv); \
+        files[nfiles].text = (textv); \
+        files[nfiles].owned = (ownedv); \
+        nfiles++; \
+        lsp_path_list_add(&seen, &nseen, &capseen, pth); \
+    } while (0)
+    LSP_ADD_RENAME_FILE(doc_path, uri, txt, NULL);
+    if (strcmp(target_path, doc_path) != 0) {
+        char *owned = NULL, *u2 = NULL;
+        const char *text2 = lsp_text_for_path(target_path, &owned, &u2);
+        if (text2) LSP_ADD_RENAME_FILE(target_path, u2 ? u2 : "", text2, owned);
+        else free(owned);
+        free(u2);
+    }
+    for (int i = 0; i < g_lsp_doc_count; i++) {
+        char *path = lsp_uri_clean_path(g_lsp_docs[i].uri);
+        if (!lsp_path_in_list(seen, nseen, path))
+            LSP_ADD_RENAME_FILE(path, g_lsp_docs[i].uri, g_lsp_docs[i].text, NULL);
+        free(path);
+    }
+    if (g_lsp_root_path && *g_lsp_root_path) {
+        char **disk = NULL;
+        int ndisk = 0, capdisk = 0;
+        char *root = lsp_clean_path(g_lsp_root_path);
+        lsp_collect_ro_files(root, 0, &disk, &ndisk, &capdisk);
+        free(root);
+        for (int i = 0; i < ndisk; i++) {
+            if (lsp_path_in_list(seen, nseen, disk[i])) continue;
+            char *owned = NULL, *u2 = NULL;
+            const char *text2 = lsp_text_for_path(disk[i], &owned, &u2);
+            if (text2) LSP_ADD_RENAME_FILE(disk[i], u2 ? u2 : "", text2, owned);
+            else free(owned);
+            free(u2);
+        }
+        lsp_path_list_free(disk, ndisk);
+    }
+    #undef LSP_ADD_RENAME_FILE
+    StrBuf entries = {0};
+    int first_file = 1;
+    int total = 0;
+    for (int i = 0; i < nfiles && total < budget; i++) {
+        StrBuf fedits = {0};
+        int n = lsp_collect_rename_edits_for_file(&fedits, files[i].path, files[i].text,
+                                                  word, new_name, target_path,
+                                                  target_off, budget - total);
+        if (n > 0) {
+            if (!first_file) sb_putc(&entries, ',');
+            first_file = 0;
+            sb_puts(&entries, "\"");
+            sb_json_escape(&entries, files[i].uri);
+            sb_puts(&entries, "\":[");
+            sb_puts(&entries, fedits.buf ? fedits.buf : "");
+            sb_putc(&entries, ']');
+            total += n;
+        }
+        free(fedits.buf);
+    }
+    for (int i = 0; i < nfiles; i++) {
+        free(files[i].path);
+        free(files[i].uri);
+        free(files[i].owned);
+    }
+    free(files);
+    lsp_path_list_free(seen, nseen);
+    free(doc_path);
+    if (total > 0) {
+        sb_puts(sb, ",\"result\":{\"changes\":{");
+        sb_puts(sb, entries.buf ? entries.buf : "");
+        sb_puts(sb, "}}}");
+    }
+    free(entries.buf);
+    free(target_path);
+    return total;
+}
+
 static int do_lsp(void) {
     int shutdown = 0;
     for (;;) {
@@ -27297,23 +27545,14 @@ static int do_lsp(void) {
                 if (lsp_word_at(d->text, off, &bs, &be)) {
                     char *word = xstrndup(d->text + bs, be - bs);
                     if (!lsp_is_keyword(word)) {
-                        LspTok *toks = NULL;
-                        int ntok = lsp_tokenize(d->text, &toks);
-                        LspBrace *pairs = NULL;
-                        int npairs = lsp_brace_pairs(toks, ntok, &pairs);
-                        LspDecl *decls = NULL;
-                        int ndecls = lsp_collect_decls(d->text, toks, ntok, pairs, npairs, &decls);
-                        int resolved = lsp_resolve_decl(decls, ndecls, word, bs, strlen(d->text));
-                        if (resolved >= 0) {
+                        LspTarget target;
+                        if (lsp_resolve_target(d->uri, d->text, word, bs, &target)) {
                             sb_puts(&sb, ",\"result\":");
                             lsp_emit_range(&sb, d->text, bs, be);
                             sb_puts(&sb, "}\n");
                             emitted = 1;
+                            lsp_target_free(&target);
                         }
-                        for (int i = 0; i < ndecls; i++) free(decls[i].name);
-                        free(decls);
-                        free(pairs);
-                        lsp_free_tokens(toks, ntok);
                     }
                     free(word);
                 }
@@ -27346,6 +27585,16 @@ static int do_lsp(void) {
                 if (lsp_word_at(d->text, off, &bs, &be)) {
                     char *word = xstrndup(d->text + bs, be - bs);
                     if (!lsp_is_keyword(word)) {
+                        LspTarget resolved_target;
+                        int have_target =
+                            lsp_resolve_target(d->uri, d->text, word, bs, &resolved_target);
+                        if (have_target
+                            && lsp_target_is_file_scope(&resolved_target, d->text)) {
+                            int n = lsp_emit_cross_file_rename(&sb, d->uri, d->text, word,
+                                                               new_name, &resolved_target);
+                            emitted = n > 0;
+                            lsp_target_free(&resolved_target);
+                        } else if (have_target) {
                         LspTok *toks = NULL;
                         int ntok = lsp_tokenize(d->text, &toks);
                         LspBrace *pairs = NULL;
@@ -27379,6 +27628,8 @@ static int do_lsp(void) {
                         free(decls);
                         free(pairs);
                         lsp_free_tokens(toks, ntok);
+                        }
+                        lsp_target_free(&resolved_target);
                     }
                     free(word);
                 }

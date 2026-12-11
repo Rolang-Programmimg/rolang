@@ -737,6 +737,9 @@ carry the same recursion-depth guard as the interpreter.
 ~~Semantic LSP resolution~~ (done in 1.0.1 — scope-aware
   definition/references/completion/signature help, cross-file over `pub`
   module declarations)
+- ~~Semantic rename across files~~ (done in 1.0.2 — `prepareRename`/`rename`
+  resolve scope-aware locals and `pub` top-level declarations over module
+  imports, emitting one multi-file WorkspaceEdit)
 - Smaller tooling polish next: incremental LSP sync, REPL ergonomics
 - ~~A native code generator (compile `.ro` to a standalone binary instead
   of interpreting)~~ (done in 0.5.0 — `rolang compile`, via C transpilation)
