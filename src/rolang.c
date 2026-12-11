@@ -82,10 +82,23 @@
 #include <termios.h>
 #include <sys/mman.h>
 #endif
+#ifndef _WIN32
 #include <poll.h>
+#endif
 
 #ifdef _WIN32
 #define close closesocket
+struct pollfd { SOCKET fd; short events; short revents; };
+#ifndef POLLIN
+#define POLLIN 0x0001
+#define POLLERR 0x0008
+#define POLLHUP 0x0010
+#endif
+static int win32_poll(struct pollfd *fds, unsigned int nfds, int timeout) {
+    (void)fds; (void)nfds; (void)timeout;
+    return 0;
+}
+#define poll(fds, nfds, timeout) win32_poll(fds, nfds, timeout)
 /* Minimal Windows compatibility shims: fork/mmap/waitpid are
  * unavailable, so process-spawning features degrade to clean
  * failures (127 / state errors) and shared-memory allocation
