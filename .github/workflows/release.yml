@@ -35,7 +35,9 @@ jobs:
           - os: macos-latest
             platform: macos-arm64
             asset: rolang-macos-arm64
-            allow_fail: false
+            # macOS runners are capacity-cancellable; never let that
+            # block publishing the other platforms' binaries.
+            allow_fail: true
           - os: windows-latest
             platform: windows-x86_64
             asset: rolang-windows-x86_64.exe
@@ -95,6 +97,9 @@ jobs:
   release:
     name: Publish release
     needs: build
+    # Run even if a leg was cancelled (e.g. macOS capacity), but the
+    # guard step below still requires the Linux binary to exist.
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -103,7 +108,9 @@ jobs:
           merge-multiple: true
 
       - name: List built binaries
-        run: ls -la dist/
+        run: |
+          ls -la dist/
+          test -f dist/rolang-linux-x86_64 || { echo "Linux binary missing; refusing to publish"; exit 1; }
 
       - uses: softprops/action-gh-release@v2
         with:
