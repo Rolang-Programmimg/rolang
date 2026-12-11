@@ -84,6 +84,9 @@
 #endif
 #ifndef _WIN32
 #include <poll.h>
+#if defined(__linux__)
+#include <stdio_ext.h>
+#endif
 #endif
 
 #ifdef _WIN32
@@ -400,6 +403,7 @@ static int g_diag_trap_code;
 static int g_diag_trap_line;
 static int g_diag_trap_col;
 static char g_diag_trap_msg[4096];
+static void debug_on_error(const char *msg, int line);
 /* Multi-diagnostic collection (LSP): when g_ct_collect is set, diag_at
  * records each error and longjmps to the nearest recovery point
  * (per-statement/per-function in the checker loops) instead of exiting. */
@@ -543,6 +547,7 @@ static void diag_at(int code, int line, int col, const char *fmt, ...) {
     if (g_diag_suggestion)
         fprintf(stderr, "    = help: did you mean '%s'?\n", g_diag_suggestion);
     g_diag_suggestion = NULL;
+    debug_on_error(msg, line);
     exit(code);
 }
 
@@ -15877,6 +15882,12 @@ static int g_dbg_frame_count;
 static int g_dbg_step_mode;          /* 0 continue, 1 next, 2 step in, 3 step out */
 static int g_dbg_step_depth;
 static int g_dbg_paused;
+static int g_dbg_break_on_error;
+static int g_dbg_in_exception;
+static int g_dbg_stdin_closed;
+
+/* Break-on-error hook (see diag_at). */
+static void debug_on_error(const char *msg, int line);
 
 static void debug_frame_push(Frame *fr) {
     if (!g_debug || !fr) return;
@@ -15941,6 +15952,8 @@ static void debug_remove_breakpoint(const char *file, int line) {
 }
 
 static void debug_load_breakpoints(void) {
+    const char *boe = getenv("ROSTUDIO_DEBUG_BREAK_ON_ERROR");
+    if (boe && boe[0] == '1') g_dbg_break_on_error = 1;
     const char *spec = getenv("ROSTUDIO_DEBUG_BREAKPOINTS");
     if (!spec || !spec[0]) return;
     char *copy = xstrdup(spec);
@@ -16065,7 +16078,8 @@ static int debug_condition_true(const char *condition, Frame *fr) {
     return truth;
 }
 
-static void debug_pause(const char *reason, Stmt *s, Frame *fr, const char *condition) {
+static void debug_pause(const char *reason, Stmt *s, Frame *fr, const char *condition,
+                        const char *error) {
     const char *file = (fr && fr->debug_file) ? fr->debug_file : g_entry_path;
     fputs("@@RODEBUG {\"event\":\"stopped\",\"reason\":", stderr);
     json_escape(stderr, reason);
@@ -16078,6 +16092,10 @@ static void debug_pause(const char *reason, Stmt *s, Frame *fr, const char *cond
     if (condition && condition[0]) {
         fputs(",\"condition\":", stderr);
         json_escape(stderr, condition);
+    }
+    if (error && error[0]) {
+        fputs(",\"error\":", stderr);
+        json_escape(stderr, error);
     }
     fputs("}\n", stderr);
     fflush(stderr);
@@ -16238,6 +16256,15 @@ static void debug_pause(const char *reason, Stmt *s, Frame *fr, const char *cond
             fflush(stderr);
             continue;
         }
+        if (strncmp(command, "breakOnError", 12) == 0) {
+            const char *arg = command + 12;
+            while (*arg == ' ' || *arg == '\t') arg++;
+            g_dbg_break_on_error = strcmp(arg, "on") == 0;
+            fprintf(stderr, "@@RODEBUG {\"event\":\"breakOnError\",\"enabled\":%s}\n",
+                    g_dbg_break_on_error ? "true" : "false");
+            fflush(stderr);
+            continue;
+        }
         if (strncmp(command, "break ", 6) == 0 || strncmp(command, "clear ", 6) == 0) {
             const int add = command[0] == 'b';
             char *arg = command + 6;
@@ -16273,6 +16300,94 @@ static void debug_pause(const char *reason, Stmt *s, Frame *fr, const char *cond
     g_dbg_paused = 0;
 }
 
+static char *debug_format_log(const char *templ, Frame *fr) {
+    StrBuf sb = {0};
+    const char *p = templ;
+    while (*p) {
+        if (*p == '{') {
+            const char *close = strchr(p + 1, '}');
+            if (!close) {
+                sb_puts(&sb, p);
+                break;
+            }
+            char *expr_src = xstrndup(p + 1, (size_t)(close - p - 1));
+            Expr *e = repl_try_parse_expr(expr_src);
+            int ok = 0;
+            char *rendered = NULL;
+            if (e) {
+                jmp_buf jb;
+                jmp_buf *save_trap = g_diag_trap;
+                g_diag_trap = &jb;
+                if (setjmp(jb) == 0) {
+                    Frame ef;
+                    if (fr) {
+                        ef = *fr;
+                    } else {
+                        memset(&ef, 0, sizeof ef);
+                        ef.scope = g_global_scope;
+                        ef.ret_val = val_void();
+                    }
+                    Value v = eval_expr(e, &ef);
+                    rendered = format_default(&v, 0);
+                    val_free(&v);
+                    ok = 1;
+                }
+                g_diag_trap = save_trap;
+            }
+            sb_puts(&sb, ok && rendered ? rendered : "?");
+            free(rendered);
+            free(expr_src);
+            p = close + 1;
+        } else {
+            sb_putc(&sb, *p);
+            p++;
+        }
+    }
+    return sb.buf ? sb.buf : xstrdup("");
+}
+
+static void debug_on_error(const char *msg, int line) {
+    (void)line;
+    if (!g_debug || !g_dbg_break_on_error || g_dbg_paused || g_dbg_in_exception)
+        return;
+    g_dbg_in_exception = 1;
+    Frame *fr = g_dbg_frame_count > 0 ? g_dbg_frames[g_dbg_frame_count - 1] : NULL;
+    debug_pause("exception", NULL, fr, NULL, msg);
+    g_dbg_in_exception = 0;
+}
+
+static void debug_poll_pause(Stmt *s, Frame *fr) {
+    if (g_dbg_stdin_closed || g_dbg_paused)
+        return;
+#if defined(_WIN32)
+    (void)s; (void)fr;
+    return;
+#else
+    int readable = 0;
+#if defined(__linux__)
+    if (__fpending(stdin) > 0) readable = 1;
+#endif
+    if (!readable) {
+        struct pollfd pfd;
+        pfd.fd = 0;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        if (poll(&pfd, 1, 0) > 0 && (pfd.revents & (POLLIN | POLLHUP)))
+            readable = 1;
+    }
+    if (!readable) return;
+    char cmd[256];
+    if (!fgets(cmd, sizeof cmd, stdin)) {
+        g_dbg_stdin_closed = 1;
+        return;
+    }
+    size_t len = strlen(cmd);
+    while (len > 0 && (cmd[len - 1] == '\n' || cmd[len - 1] == '\r')) cmd[--len] = '\0';
+    if (strcmp(cmd, "pause") == 0)
+        debug_pause("pause", s, fr, NULL, NULL);
+#endif
+}
+
 static void debug_before_stmt(Stmt *s, Frame *fr) {
     if (!g_debug || g_dbg_paused || !s || !fr) return;
     if (s->kind == ST_BLOCK || s->kind == ST_EMPTY) return;
@@ -16281,7 +16396,16 @@ static void debug_before_stmt(Stmt *s, Frame *fr) {
     DebugBreakpoint *bp = debug_find_breakpoint(file, s->line);
     int hit = 0;
     char *hit_condition = NULL;
-    if (bp) {
+    if (bp && bp->condition && strncmp(bp->condition, "log:", 4) == 0) {
+        char *message = debug_format_log(bp->condition + 4, fr);
+        fputs("@@RODEBUG {\"event\":\"log\",\"message\":", stderr);
+        json_escape(stderr, message);
+        fputs(",\"file\":", stderr);
+        json_escape(stderr, file ? file : "");
+        fprintf(stderr, ",\"line\":%d}\n", s->line);
+        fflush(stderr);
+        free(message);
+    } else if (bp) {
         hit = !bp->condition || debug_condition_true(bp->condition, fr);
         if (hit) {
             if (bp->condition) hit_condition = xstrdup(bp->condition);
@@ -16296,8 +16420,10 @@ static void debug_before_stmt(Stmt *s, Frame *fr) {
     else if (g_dbg_step_mode == 3)
         step = g_dbg_frame_count < g_dbg_step_depth;
     if (hit || step) {
-        debug_pause(hit ? "breakpoint" : "step", s, fr, hit_condition);
+        debug_pause(hit ? "breakpoint" : "step", s, fr, hit_condition, NULL);
         free(hit_condition);
+    } else {
+        debug_poll_pause(s, fr);
     }
 }
 
