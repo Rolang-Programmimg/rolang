@@ -10378,7 +10378,7 @@ static void sock_send_str(SockRt *rt, const char *s) {
 
 static char *sock_recv_str(SockRt *rt) {
     int fd = sock_active_fd(rt);
-    if (fd < 0 || (!rt->connected && !(rt->udp && rt->is_server))) {
+    if (fd < 0 || (!rt->connected && !(rt->udp && (rt->is_server || rt->has_peer)))) {
         if (rt->udp && rt->is_server && !rt->connected) {
             /* a UDP server may receive before accept; */
         } else {
@@ -26547,7 +26547,7 @@ static void print_usage(FILE *out) {
         "    rolang::import::<CLI>        enables cli/command/flag/option/argument blocks\n"
         "    rolang::import::<GUI>        enables window/label/button/entry/checkbox blocks\n"
         "    rolang::import::<socket>     enables set_client/set_server blocks and hostname()\n"
-        "Mods (rolang::mod::<name>): esp32, arduino, raspberrypi -- device blocks (SPEC 10.9-10.11)\n",
+        "Mods (rolang::mod::<name>): esp32, arduino, raspberrypi, code, flipper -- device/foreign blocks (SPEC 10.9-10.11, 10.14, 10.21)\n",
         "    rolang::import::<filesys>    enables create_file/write_file/write_file_newline and friends\n"
         "    rolang::import::<ai>         enables ask/stream/embed/similarity AI statements\n",
         "    rolang::import::<sql>        enables open_database/create table/insert/select... statements\n",

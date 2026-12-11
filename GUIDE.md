@@ -53,7 +53,7 @@ Rules baked into those 5 lines:
 
 ---
 
-## 1. Imports — there are only fifteen
+## 1. Imports — there are only seventeen
 
 ```ro
 rolang::import::<quickprt>  // prt_, prt, eprt_, eprt
@@ -71,6 +71,8 @@ rolang::import::<hashit>     // hash/start hash/add to/hex of/digest of statemen
 rolang::import::<json>       // to json/from json/read json file/write json file statements (§10j)
 rolang::import::<thread/multiproc/asyncio> // start thread/process/task, locks, queues, shared counters (§10k)
 rolang::import::<time>       // now/monotonic/performance counter/format time statements (§10l)
+rolang::import::<wifi>       // name_and_start_wifi/start_wifi_hotspot/stop_wifi_hotspot — this machine's Wi-Fi hotspot (§10.22)
+rolang::import::<blues>      // name_and_start_blues/set_bluetooth_discoverable/bluetooth_name — this machine's Bluetooth (§10.22)
 rolang::import::<./lib>     // a module file (§11)
 ```
 

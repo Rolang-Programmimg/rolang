@@ -9476,7 +9476,7 @@ static const char EM_SOCK_PRELUDE[] =
 "}\n"
 "static char *ro_sock_recv(RoSock *rt) {\n"
 "    int fd = ro_sock_active_fd(rt);\n"
-"    if (fd < 0 || (!rt->connected && !(rt->udp && rt->is_server))) {\n"
+"    if (fd < 0 || (!rt->connected && !(rt->udp && (rt->is_server || rt->has_peer)))) {\n"
 "        if (rt->udp && rt->is_server && !rt->connected) {\n"
 "            /* a UDP server may receive before accept; */\n"
 "        } else {\n"
