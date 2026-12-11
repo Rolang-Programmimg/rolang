@@ -1,0 +1,112 @@
+name: Release
+
+# Build downloadable RoLang binaries for Linux, macOS and Windows
+# and publish them as a GitHub Release. Trigger by pushing a tag
+# like v1.0.0, or manually from the Actions tab (workflow_dispatch
+# builds use the tag name input, defaulting to v1.0.0).
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.allow_fail }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+            asset: rolang-linux-x86_64
+            allow_fail: false
+          - os: macos-latest
+            platform: macos-arm64
+            asset: rolang-macos-arm64
+            allow_fail: false
+          - os: windows-latest
+            platform: windows-x86_64
+            asset: rolang-windows-x86_64.exe
+            allow_fail: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          make clean all
+          ./rolang --version
+          cp ./rolang "${{ matrix.asset }}"
+          echo "built ${{ matrix.asset }}"
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          make clean all
+          ./rolang --version
+          cp ./rolang "${{ matrix.asset }}"
+          echo "built ${{ matrix.asset }}"
+
+      - name: Set up MSYS2 (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-make
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          make clean all CC=gcc LDLIBS="-ldl"
+          ./rolang --version
+          cp ./rolang "${{ matrix.asset }}"
+          echo "built ${{ matrix.asset }}"
+
+      - name: Smoke test the binary
+        if: runner.os != 'Windows'
+        run: |
+          printf 'rolang::import::<quickprt>\nstack->main() { prt_("hi {}", 41 + 1); }\n' > /tmp/smoke.ro
+          ./${{ matrix.asset }} run /tmp/smoke.ro
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: ignore
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List built binaries
+        run: ls -la dist/
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: RoLang ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: false
+          files: dist/*

@@ -1060,6 +1060,20 @@ add("blues", "control-char", bluesp(
     r'    prt_("started={}", name_and_start_blues("bad\nname"));',
 ), fake_wireless=True)
 
+
+add("wifi", "chained-password", wifip(
+    '    prt_("started={}", name_and_start_wifi("LabNet").create_password("password123"));',
+), fake_wireless=True)
+add("wifi", "start-stop-status", wifip(
+    '    prt_("{} {} {}", start_wifi_hotspot("OfficeNet", "password999"), wifi_hotspot_active(), stop_wifi_hotspot());',
+), fake_wireless=True)
+add("blues", "chained-pin", bluesp(
+    '    prt_("started={}", name_and_start_blues("My Blues").create_password("1234"));',
+), fake_wireless=True)
+add("blues", "discoverable-name", bluesp(
+    '    prt_("{} {} name={}", set_bluetooth_discoverable(true), set_bluetooth_discoverable(false), bluetooth_name());',
+), fake_wireless=True)
+
 def free_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
