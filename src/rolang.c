@@ -84,6 +84,7 @@
 #endif
 #ifndef _WIN32
 #include <poll.h>
+#include <fcntl.h>
 #if defined(__linux__)
 #include <stdio_ext.h>
 #endif
@@ -315,7 +316,7 @@ static int win32_munmap(void *addr, size_t len) {
 #define munmap win32_munmap
 #endif
 
-#define ROLANG_VERSION "1.0.2"
+#define ROLANG_VERSION "1.0.3"
 
 /* REPL interrupt flag: SIGINT sets it; exec_stmt converts it into a
  * trapped "interrupted" error so the REPL can recover. */
