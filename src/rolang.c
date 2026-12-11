@@ -118,16 +118,16 @@ static int win32_pipe(int fds[2]) { return _pipe(fds, 256, _O_BINARY); }
 static int win32_kill(int pid, int sig) { (void)pid; (void)sig; return -1; }
 #define kill(pid, sig) win32_kill(pid, sig)
 static ssize_t win32_getline(char **linep, size_t *n, FILE *stream) {
-    if (!*linep || *n == 0) { *n = 128; *linep = xmalloc(*n); }
+    if (!*linep || *n == 0) { *n = 128; *linep = malloc(*n); }
     size_t len = 0;
     int c;
     while ((c = fgetc(stream)) != EOF) {
-        if (len + 2 > *n) { *n *= 2; *linep = xrealloc(*linep, *n); }
+        if (len + 2 > *n) { *n *= 2; *linep = realloc(*linep, *n); }
         (*linep)[len++] = (char)c;
         if (c == '\n') break;
     }
     if (len == 0 && c == EOF) return -1;
-    if (len + 1 > *n) { *n = len + 1; *linep = xrealloc(*linep, *n); }
+    if (len + 1 > *n) { *n = len + 1; *linep = realloc(*linep, *n); }
     (*linep)[len] = '\0';
     return (ssize_t)len;
 }
@@ -146,6 +146,117 @@ static struct tm *win32_localtime_r(const time_t *timer, struct tm *out) {
     return out;
 }
 #define localtime_r win32_localtime_r
+static int win32_poll(struct pollfd *fds, unsigned int nfds, int timeout) {
+    (void)fds; (void)nfds; (void)timeout;
+    return 0;
+}
+#define poll(fds, nfds, timeout) win32_poll(fds, nfds, timeout)
+static time_t win32_timegm(struct tm *tm) {
+    static const int mdays[12] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    long long y = (long long)tm->tm_year + 1900;
+    long long days = 0;
+    for (long long yy = 1970; yy < y; yy++)
+        days += 365 + ((yy % 4 == 0 && yy % 100 != 0) || yy % 400 == 0);
+    for (long long yy = y; yy < 1970; yy++)
+        days -= 365 + ((yy % 4 == 0 && yy % 100 != 0) || yy % 400 == 0);
+    int leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    for (int m = 0; m < tm->tm_mon; m++)
+        days += mdays[m] + (m == 1 && leap);
+    days += tm->tm_mday - 1;
+    return (time_t)(days * 86400LL + tm->tm_hour * 3600LL + tm->tm_min * 60LL + tm->tm_sec);
+}
+#define timegm win32_timegm
+static char *win32_asctime_r(const struct tm *tm, char *buf) {
+    char *p = asctime((struct tm *)tm);
+    if (!p) return NULL;
+    strcpy(buf, p);
+    return buf;
+}
+#define asctime_r win32_asctime_r
+static char *win32_strptime(const char *s, const char *fmt, struct tm *tm) {
+    if (!s || !fmt || !tm) return NULL;
+    while (*fmt) {
+        if (*fmt != '%') {
+            if (isspace((unsigned char)*fmt)) { while (isspace((unsigned char)*s)) s++; fmt++; continue; }
+            if (*s != *fmt) return NULL;
+            s++; fmt++;
+            continue;
+        }
+        fmt++;
+        if (*fmt == '%') { if (*s != '%') return NULL; s++; fmt++; continue; }
+        if (*fmt == 'e') fmt = "d";
+        char *end = NULL;
+        long v;
+        switch (*fmt) {
+            case 'Y': v = strtol(s, &end, 10); if (end == s) return NULL; tm->tm_year = (int)v - 1900; s = end; break;
+            case 'y': v = strtol(s, &end, 10); if (end == s) return NULL; tm->tm_year = (int)(v < 70 ? v + 100 : v); s = end; break;
+            case 'm': v = strtol(s, &end, 10); if (end == s) return NULL; tm->tm_mon = (int)v - 1; s = end; break;
+            case 'd': v = strtol(s, &end, 10); if (end == s) return NULL; tm->tm_mday = (int)v; s = end; break;
+            case 'H': v = strtol(s, &end, 10); if (end == s) return NULL; tm->tm_hour = (int)v; s = end; break;
+            case 'I': v = strtol(s, &end, 10); if (end == s) return NULL; tm->tm_hour = (int)(v % 12); s = end; break;
+            case 'M': v = strtol(s, &end, 10); if (end == s) return NULL; tm->tm_min = (int)v; s = end; break;
+            case 'S': v = strtol(s, &end, 10); if (end == s) return NULL; tm->tm_sec = (int)v; s = end; break;
+            case 'j': v = strtol(s, &end, 10); if (end == s) return NULL; tm->tm_yday = (int)v - 1; s = end; break;
+            case 'p': {
+                if (strncasecmp(s, "AM", 2) == 0) { s += 2; }
+                else if (strncasecmp(s, "PM", 2) == 0) { s += 2; tm->tm_hour += 12; }
+                else return NULL;
+                break;
+            }
+            case 'b': case 'B': case 'h': {
+                static const char *months[12] = {"january","february","march","april","may","june","july","august","september","october","november","december"};
+                int found = -1;
+                for (int m = 0; m < 12; m++) {
+                    size_t len = strlen(months[m]);
+                    if (strncasecmp(s, months[m], len) == 0) { found = m; s += len; break; }
+                    if (strncasecmp(s, months[m], 3) == 0) { found = m; s += 3; break; }
+                }
+                if (found < 0) return NULL;
+                tm->tm_mon = found;
+                break;
+            }
+            case 'a': case 'A': {
+                static const char *days[7] = {"sunday","monday","tuesday","wednesday","thursday","friday","saturday"};
+                int found = 0;
+                for (int d = 0; d < 7; d++) {
+                    size_t len = strlen(days[d]);
+                    if (strncasecmp(s, days[d], len) == 0) { s += len; found = 1; break; }
+                    if (strncasecmp(s, days[d], 3) == 0) { s += 3; found = 1; break; }
+                }
+                if (!found) return NULL;
+                break;
+            }
+            default:
+                return NULL;
+        }
+        fmt++;
+    }
+    return (char *)s;
+}
+#define strptime win32_strptime
+static char *win32_realpath(const char *path, char *resolved) {
+    if (!resolved) resolved = malloc(4096);
+    return _fullpath(resolved, path, 4096);
+}
+#define realpath win32_realpath
+static long win32_sysconf(int name) {
+    (void)name;
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    return (long)si.dwNumberOfProcessors;
+}
+#define sysconf win32_sysconf
+#ifndef _SC_NPROCESSORS_ONLN
+#define _SC_NPROCESSORS_ONLN 84
+#endif
+static int win32_setenv(const char *name, const char *value, int overwrite) {
+    if (!overwrite && getenv(name)) return 0;
+    return _putenv_s(name, value);
+}
+#define setenv win32_setenv
+#ifndef CLOCK_MONOTONIC_RAW
+#define CLOCK_MONOTONIC_RAW CLOCK_MONOTONIC
+#endif
 /* COM VARENUM (via windows.h) already owns the VT_* names; rename ours. */
 #define VT_VOID RLVT_VOID
 #define VT_INT RLVT_INT
@@ -13708,7 +13819,11 @@ static int64_t time_altzone_value(void) {
     time_t tt = mktime(&summer);
     struct tm out;
     if (!localtime_r(&tt, &out)) return (int64_t)timezone;
+#ifdef _WIN32
+    return (int64_t)(tt - timegm(&out));
+#else
     return -(int64_t)out.tm_gmtoff;
+#endif
 }
 static double time_eval_number(Expr *e, Frame *fr) {
     Value v = eval_expr(e, fr);
@@ -16023,6 +16138,91 @@ static void debug_pause(const char *reason, Stmt *s, Frame *fr, const char *cond
                     free(type);
                     free(value);
                 }
+            }
+            fflush(stderr);
+            continue;
+        }
+        if (strncmp(command, "set ", 4) == 0) {
+            const char *p = command + 4;
+            while (*p == ' ' || *p == '\t') p++;
+            char namebuf[128];
+            size_t nlen = 0;
+            while (p[nlen] && (isalnum((unsigned char)p[nlen]) || p[nlen] == '_')) nlen++;
+            if (nlen == 0 || nlen >= sizeof namebuf) {
+                fputs("@@RODEBUG {\"event\":\"setResult\",\"ok\":false,\"error\":\"expected: set <name> = <expression>\"}\n", stderr);
+                fflush(stderr);
+                continue;
+            }
+            memcpy(namebuf, p, nlen);
+            namebuf[nlen] = '\0';
+            p += nlen;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p != '=') {
+                fputs("@@RODEBUG {\"event\":\"setResult\",\"ok\":false,\"error\":\"expected: set <name> = <expression>\"}\n", stderr);
+                fflush(stderr);
+                continue;
+            }
+            p++;
+            while (*p == ' ' || *p == '\t') p++;
+            Expr *e = repl_try_parse_expr(p);
+            if (!e) {
+                fputs("@@RODEBUG {\"event\":\"setResult\",\"ok\":false,\"error\":\"parse error\"}\n", stderr);
+                fflush(stderr);
+                continue;
+            }
+            jmp_buf jb;
+            jmp_buf *save_trap = g_diag_trap;
+            g_diag_trap = &jb;
+            if (setjmp(jb) != 0) {
+                g_diag_trap = save_trap;
+                fputs("@@RODEBUG {\"event\":\"setResult\",\"ok\":false,\"name\":", stderr);
+                json_escape(stderr, namebuf);
+                fputs(",\"error\":", stderr);
+                json_escape(stderr, g_diag_trap_msg[0] ? g_diag_trap_msg : "error");
+                fputs("}\n", stderr);
+            } else {
+                Frame ef;
+                if (fr) {
+                    ef = *fr;
+                } else {
+                    memset(&ef, 0, sizeof ef);
+                    ef.scope = g_global_scope;
+                    ef.ret_val = val_void();
+                }
+                Value v = eval_expr(e, &ef);
+                Binding *binding = fr ? lookup_binding(fr, namebuf) : NULL;
+                if (!binding && g_global_scope) binding = scope_find_local(g_global_scope, namebuf);
+                if (!binding) {
+                    char msg[256];
+                    snprintf(msg, sizeof msg, "no variable named '%s' in scope", namebuf);
+                    fputs("@@RODEBUG {\"event\":\"setResult\",\"ok\":false,\"name\":", stderr);
+                    json_escape(stderr, namebuf);
+                    fputs(",\"error\":", stderr);
+                    json_escape(stderr, msg);
+                    fputs("}\n", stderr);
+                    val_free(&v);
+                } else {
+                    Value assigned = binding->decl_type
+                                         ? value_convert(&v, binding->decl_type, e->line, "set variable")
+                                         : val_clone(&v);
+                    val_free(&v);
+                    if (binding->shared_cell) {
+                        val_free(binding->shared_cell);
+                        *binding->shared_cell = assigned;
+                    } else {
+                        val_free(&binding->val);
+                        binding->val = assigned;
+                    }
+                    char *value = format_default(&binding->val, 0);
+                    fputs("@@RODEBUG {\"event\":\"setResult\",\"ok\":true,\"name\":", stderr);
+                    json_escape(stderr, namebuf);
+                    fputs(",\"value\":", stderr);
+                    json_escape(stderr, value ? value : "");
+                    fputs("}\n", stderr);
+                    free(value);
+                    debug_send_variables_event(fr);
+                }
+                g_diag_trap = save_trap;
             }
             fflush(stderr);
             continue;

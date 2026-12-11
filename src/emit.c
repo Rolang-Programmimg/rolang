@@ -17,6 +17,9 @@
  */
 
 #include "emit.h"
+#if defined(_WIN32) && !defined(EM_FORCE_TMPFILE)
+#define EM_FORCE_TMPFILE 1
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Emitter state                                                       */
