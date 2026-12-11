@@ -1,0 +1,3359 @@
+#!/usr/bin/env bash
+# RoLang test suite. Usage: ./tests/run_tests.sh [path-to-rolang-binary]
+set -u
+
+BIN="${1:-./rolang}"
+# Resolve to an absolute path so tests can cd into temp directories.
+BIN="$(cd "$(dirname "$BIN")" 2>/dev/null && pwd)/$(basename "$BIN")"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+failures=0
+
+pass() { printf 'ok   - %s\n' "$1"; }
+bad()  { printf 'FAIL - %s\n' "$1"; failures=$((failures + 1)); }
+
+# expect_run <name> <file> <expected-output-file>
+expect_run() {
+    local name="$1" file="$2" expected="$3"
+    if "$BIN" run "$file" >"$TMP/out.txt" 2>"$TMP/err.txt" && diff -u "$expected" "$TMP/out.txt" >"$TMP/diff.txt"; then
+        pass "$name"
+    else
+        bad "$name"
+        cat "$TMP/err.txt" "$TMP/diff.txt" 2>/dev/null
+    fi
+}
+
+# expect_error <name> <file> <substring>
+expect_error() {
+    local name="$1" file="$2" needle="$3"
+    if "$BIN" run "$file" >"$TMP/out.txt" 2>"$TMP/err.txt"; then
+        bad "$name (expected failure, but it ran)"
+    elif grep -qF "$needle" "$TMP/err.txt"; then
+        pass "$name"
+    else
+        bad "$name (wrong error message)"
+        cat "$TMP/err.txt"
+    fi
+}
+
+# --- hello.ro -------------------------------------------------------
+cat > "$TMP/hello.expected" <<'EOF'
+Hello, world!
+count = 2
+pi = 3.14
+answer in hex = 0xff
+padded = 00042
+EOF
+expect_run "hello.ro output" "$ROOT/examples/hello.ro" "$TMP/hello.expected"
+
+# --- fib.ro ---------------------------------------------------------
+cat > "$TMP/fib.expected" <<'EOF'
+fib(0) = 0
+fib(1) = 1
+fib(2) = 1
+fib(3) = 2
+fib(4) = 3
+fib(5) = 5
+fib(6) = 8
+fib(7) = 13
+fib(8) = 21
+fib(9) = 34
+EOF
+expect_run "fib.ro output" "$ROOT/examples/fib.ro" "$TMP/fib.expected"
+
+# --- features.ro ------------------------------------------------------
+"$BIN" run "$ROOT/examples/features.ro" >"$TMP/out.txt" 2>"$TMP/err.txt"
+feat_ok=1
+grep -qF "1 2 3" "$TMP/out.txt"              || feat_ok=0
+grep -qF "j=3 total=6" "$TMP/out.txt"        || feat_ok=0
+grep -qF "4 is even" "$TMP/out.txt"          || feat_ok=0
+grep -qF "true A 2.5 101 10" "$TMP/out.txt"  || feat_ok=0
+[ "$(tail -n 1 "$TMP/out.txt")" = "cleanup: main is done" ] || feat_ok=0
+if [ "$feat_ok" = 1 ]; then pass "features.ro output (incl. defer runs last)"; else
+    bad "features.ro output"; cat "$TMP/out.txt" "$TMP/err.txt"
+fi
+
+# --- main return value becomes the exit code (C-style) ----------------
+cat > "$TMP/exitcode.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() -> i64 {
+    prt_("bye");
+    return 3;
+}}
+EOF
+"$BIN" run "$TMP/exitcode.ro" >/dev/null 2>&1
+code=$?
+if [ "$code" = 3 ]; then pass "main -> i64 return value is the exit code"; else bad "exit code (got $code, want 3)"; fi
+
+# --- prt (no newline) vs prt_ (newline) -----------------------------------
+cat > "$TMP/prt.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    prt("a");
+    prt_("b");
+}}
+EOF
+printf 'ab\n' > "$TMP/prt.expected"
+expect_run "prt is no-newline, prt_ adds one" "$TMP/prt.ro" "$TMP/prt.expected"
+
+# --- error cases --------------------------------------------------------
+cat > "$TMP/noimport.ro" <<'EOF'
+stack->main() {
+    prt_("hi");
+}}
+EOF
+expect_error "prt_ without the quickprt import is rejected" "$TMP/noimport.ro" \
+    "rolang::import::<quickprt>"
+
+cat > "$TMP/oldprint.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    quickprt::println("hi");
+}}
+EOF
+expect_error "old quickprt::println is rejected (use prt_)" "$TMP/oldprint.ro" \
+    "prt_"
+
+cat > "$TMP/badimport.ro" <<'EOF'
+rolang::import::<fmt>
+stack->main() {}}
+EOF
+expect_error "unknown import is rejected (only quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit and json exist)" "$TMP/badimport.ro" \
+    "fifteen imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio and time"
+
+cat > "$TMP/oldfn.ro" <<'EOF'
+fn main() {}}
+EOF
+expect_error "old 'fn' keyword is rejected (use build-> / stack->)" "$TMP/oldfn.ro" \
+    "build-> name"
+
+cat > "$TMP/immutable.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let x: i64 = 1;
+    x = 2;
+}}
+EOF
+expect_error "assigning to an immutable let is rejected" "$TMP/immutable.ro" \
+    "cannot assign to immutable variable 'x'"
+
+cat > "$TMP/typeerr.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let x: i64 = "nope";
+    prt_("{}", x);
+}}
+EOF
+expect_error "string assigned to i64 is a type error" "$TMP/typeerr.ro" \
+    "type mismatch, expected i64 but got string"
+
+# --- errors import: fatal eprt_file? -----------------------------------------
+"$BIN" run "$ROOT/examples/errors.ro" >"$TMP/out.txt" 2>"$TMP/err.txt"
+ecode=$?
+err_ok=1
+[ "$ecode" = 2 ]                                            || err_ok=0
+grep -qF "error[file]: could not open 'missing'" "$TMP/err.txt" || err_ok=0
+grep -qF "error[state]:" "$TMP/err.txt"                     || err_ok=0
+grep -qF "now loading the missing file..." "$TMP/out.txt"    || err_ok=0
+grep -qF "result:" "$TMP/out.txt"                           && err_ok=0
+if [ "$err_ok" = 1 ]; then pass "errors.ro: eprt_file? prints error[file] and exits 2"; else
+    bad "errors.ro fatal demo (exit=$ecode)"; cat "$TMP/out.txt" "$TMP/err.txt"
+fi
+
+# --- errors import: internal divzero carries the divzero tag + code 3 -----
+cat > "$TMP/divzero.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let x: i64 = 1 / 0;
+    prt_("{}", x);
+}}
+EOF
+"$BIN" run "$TMP/divzero.ro" >/dev/null 2>"$TMP/err.txt"
+dcode=$?
+if [ "$dcode" = 3 ] && grep -qF "error[divzero]: division by zero" "$TMP/err.txt"; then
+    pass "internal division by zero is error[divzero], exit 3"
+else
+    bad "internal division by zero tag/code (exit=$dcode)"; cat "$TMP/err.txt"
+fi
+
+cat > "$TMP/noerrors.ro" <<'EOF'
+stack->main() {
+    eprt_file?("x");
+}}
+EOF
+expect_error "eprt_file? without the errors import is rejected" "$TMP/noerrors.ro" \
+    "rolang::import::<errors>"
+
+cat > "$TMP/badkind.ro" <<'EOF'
+rolang::import::<errors>
+stack->main() {
+    eprt_bogus?("x");
+}}
+EOF
+expect_error "unknown error kind is rejected with the kind list" "$TMP/badkind.ro" \
+    "unknown error kind 'bogus'"
+
+# --- classes: class fields + roply methods -----------------------------------
+cat > "$TMP/classes.expected" <<'EOF'
+p = (3, 4) dist2=25
+q = (6, 8) dist2=100
+p == p2 (same object): true   p == q: false
+line length2=25
+counter = 16
+Ada balance = 150
+EOF
+expect_run "classes.ro output (class + roply)" "$ROOT/examples/classes.ro" "$TMP/classes.expected"
+
+cat > "$TMP/mutself.ro" <<'EOF'
+rolang::import::<quickprt>
+class Box { v: i64; }}
+roply Box {
+    build-> set(mut self, n: i64) { self.v = n; }}
+    build-> get(self) -> i64 { return self.v; }}
+}}
+stack->main() {
+    let b := Box(1);
+    b.set(42);
+    prt_("v={}", b.get());
+}}
+EOF
+printf 'v=42\n' > "$TMP/mutself.expected"
+expect_run "mut self method can assign an immutable field" "$TMP/mutself.ro" "$TMP/mutself.expected"
+
+cat > "$TMP/immfield.ro" <<'EOF'
+rolang::import::<quickprt>
+class Point { x: i64; y: i64; }}
+stack->main() {
+    let p := Point(1, 2);
+    p.x = 9;
+}}
+EOF
+expect_error "assigning an immutable field is rejected" "$TMP/immfield.ro" \
+    "field 'x' of class 'Point' is immutable"
+
+cat > "$TMP/badmethod.ro" <<'EOF'
+rolang::import::<quickprt>
+class Point { x: i64; }}
+stack->main() {
+    let p := Point(1);
+    prt_("{}", p.nope());
+}}
+EOF
+expect_error "calling an unknown method lists the class's methods" "$TMP/badmethod.ro" \
+    "has no method 'nope'"
+
+cat > "$TMP/methodinclass.ro" <<'EOF'
+class Point { build-> nope(self) {}} }}
+stack->main() {}}
+EOF
+expect_error "methods in a class block point at roply" "$TMP/methodinclass.ro" \
+    "roply Point"
+
+# --- arrays & strings ---------------------------------------------------------
+cat > "$TMP/arrays.expected" <<'EOF'
+scores=[10, 42, 7, 99, 23] len=5 sum=181 max=99
+push 100 -> [10, 42, 7, 99, 23, 100] max=100
+pop -> 100 now [10, 42, 7, 99, 23]
+mutated [11, 43, 7, 99, 23]
+floats=[1, 2.5, 3] first=1.0
+points=[Point{x: 3, y: 4}, Point{x: 6, y: 8}]
+sum of dist2 = 125
+matrix[1][0] = 3  matrix=[[1, 2], [3, 4]]
+word=RoLang len=6 [0]=R [5]=g
+vowels in RoLang = 2
+len() call form = 5 / 6
+EOF
+expect_run "arrays.ro output (arrays, strings, push/pop, for-in)" "$ROOT/examples/arrays.ro" "$TMP/arrays.expected"
+
+cat > "$TMP/oob.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let xs := [1, 2];
+    prt_("{}", xs[5]);
+}}
+EOF
+"$BIN" run "$TMP/oob.ro" >/dev/null 2>"$TMP/err.txt"
+ocode=$?
+if [ "$ocode" = 5 ] && grep -qF "error[range]: index 5 out of bounds for array of length 2" "$TMP/err.txt"; then
+    pass "index out of bounds is error[range], exit 5"
+else
+    bad "index out of bounds tag/code (exit=$ocode)"; cat "$TMP/err.txt"
+fi
+
+cat > "$TMP/hetero.ro" <<'EOF'
+stack->main() {
+    let xs := [1, "two"];
+}}
+EOF
+expect_error "checker: heterogeneous array literal is a type error" "$TMP/hetero.ro" \
+    "array elements must all have the same type"
+
+cat > "$TMP/immarr.ro" <<'EOF'
+stack->main() {
+    let xs: [i64] = [1, 2];
+    xs[0] = 9;
+}}
+EOF
+expect_error "checker: element assignment needs a mutable array variable" "$TMP/immarr.ro" \
+    "element of immutable variable 'xs'"
+
+# --- io + Result propagation --------------------------------------------------
+printf '21\n' | "$BIN" run "$ROOT/examples/io.ro" >"$TMP/out.txt" 2>"$TMP/err.txt"
+io_ok=1
+grep -qF "parsed 21" "$TMP/out.txt"                        || io_ok=0
+grep -qF "double_value = 42" "$TMP/out.txt"                || io_ok=0
+grep -qF "file_length = 18" "$TMP/out.txt"                 || io_ok=0
+grep -qF "error[file]: continuing anyway" "$TMP/err.txt"   || io_ok=0
+if [ "$io_ok" = 1 ]; then pass "io.ro: readln/parse/read_file/write_file + ? propagation"; else
+    bad "io.ro demo"; cat "$TMP/out.txt" "$TMP/err.txt"
+fi
+
+printf 'xyz\n' | "$BIN" run "$ROOT/examples/io.ro" >/dev/null 2>"$TMP/err.txt"
+pcode=$?
+if [ "$pcode" = 6 ] && grep -qF "error[parse]: could not parse 'xyz' as i64" "$TMP/err.txt"; then
+    pass "parse failure is error[parse], exit 6"
+else
+    bad "parse failure tag/code (exit=$pcode)"; cat "$TMP/err.txt"
+fi
+
+cat > "$TMP/mainresult.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<errors>
+rolang::import::<io>
+build-> inner() -> Result[string, file] {
+    return read_file("/nonexistent-rolang-test.ro");
+}}
+build-> outer() -> Result[string, file] {
+    let s := inner()?;
+    return ok(s);
+}}
+stack->main() -> Result[string, file] {
+    let s := outer()?;
+    prt_("got {}", s);
+    return ok("");
+}}
+EOF
+"$BIN" run "$TMP/mainresult.ro" >/dev/null 2>"$TMP/err.txt"
+mcode=$?
+if [ "$mcode" = 2 ] && grep -qF "error[file]: could not read file '/nonexistent-rolang-test.ro'" "$TMP/err.txt"; then
+    pass "main -> Result: propagated error exits with the kind's code"
+else
+    bad "main Result propagation (exit=$mcode)"; cat "$TMP/err.txt"
+fi
+
+cat > "$TMP/tryvoid.ro" <<'EOF'
+rolang::import::<io>
+stack->main() {
+    let s := read_file("x")?;
+}}
+EOF
+expect_error "checker: ? in a non-Result function is rejected" "$TMP/tryvoid.ro" \
+    "does not return a Result"
+
+cat > "$TMP/noio.ro" <<'EOF'
+rolang::import::<errors>
+stack->main() {
+    let n := parse_i64("1");
+}}
+EOF
+expect_error "parse_i64 without the io import is rejected" "$TMP/noio.ro" \
+    "rolang::import::<io>"
+
+# --- modules & projects -------------------------------------------------------
+cat > "$TMP/modules.expected" <<'EOF'
+helper() called from inside modules_lib.ro
+greeting: hello, Ada!
+added: 5 (counter now 5)
+EOF
+expect_run "modules.ro output (module imports + pub)" \
+    "$ROOT/examples/modules.ro" "$TMP/modules.expected"
+
+mkdir -p "$TMP/privtest"
+cat > "$TMP/privtest/vlib.ro" <<'EOF'
+build-> secret() {}}
+pub build-> open() {}}
+EOF
+cat > "$TMP/privtest/vmain.ro" <<'EOF'
+rolang::import::<./vlib>
+stack->main() { secret(); }}
+EOF
+expect_error "private function is not usable from another file" "$TMP/privtest/vmain.ro" \
+    "is private to"
+
+cat > "$TMP/privtest/vmain3.ro" <<'EOF'
+rolang::import::<./nope>
+stack->main() {}}
+EOF
+expect_error "missing module file is reported with the import path" "$TMP/privtest/vmain3.ro" \
+    "not found"
+
+cat > "$TMP/cyc_a.ro" <<'EOF'
+rolang::import::<./cyc_b>
+pub build-> fa() -> i64 { return 1; }}
+stack->main() {}}
+EOF
+cat > "$TMP/cyc_b.ro" <<'EOF'
+rolang::import::<./cyc_a>
+pub build-> fb() -> i64 { return 2; }}
+EOF
+"$BIN" run "$TMP/cyc_a.ro" >/dev/null 2>"$TMP/err.txt"
+ccode=$?
+if [ "$ccode" = 1 ] && grep -qF "circular module import" "$TMP/err.txt"; then
+    pass "circular module imports are rejected"
+else
+    bad "circular import detection (exit=$ccode)"; cat "$TMP/err.txt"
+fi
+
+# rolang new + rolang build round-trip
+( cd "$TMP" && "$BIN" new demoapp >/dev/null 2>&1 && "$BIN" run demoapp/src/main.ro >new_out.txt 2>&1 )
+if grep -qF "hello from lib.ro!" "$TMP/new_out.txt" 2>/dev/null; then
+    pass "rolang new scaffolds a runnable project"
+else
+    bad "rolang new scaffolds a runnable project"; cat "$TMP/new_out.txt" 2>/dev/null
+fi
+( cd "$TMP" && "$BIN" build demoapp >/dev/null 2>&1 && "$BIN" run demoapp/demoapp.ro >built_out.txt 2>&1 )
+if grep -qF "hello from lib.ro!" "$TMP/built_out.txt" 2>/dev/null; then
+    pass "rolang build bundles a project into one runnable .ro"
+else
+    bad "rolang build bundles a project"; cat "$TMP/built_out.txt" 2>/dev/null
+fi
+
+# --- static type checker (0.2) ----------------------------------------------
+cat > "$TMP/ck_undef.ro" <<'EOF'
+stack->main() {
+    let y: i64 = missing + 1;
+}}
+EOF
+expect_error "checker: undefined variable is a compile error" "$TMP/ck_undef.ro" \
+    "undefined variable 'missing'"
+
+cat > "$TMP/ck_arity.ro" <<'EOF'
+build-> f(a: i64) -> i64 { return a; }}
+stack->main() {
+    let z: i64 = f(1, 2);
+}}
+EOF
+expect_error "checker: wrong argument count is a compile error" "$TMP/ck_arity.ro" \
+    "takes 1 argument(s) but 2 were given"
+
+cat > "$TMP/ck_noreturn.ro" <<'EOF'
+build-> g(n: i64) -> i64 {
+    if n > 0 { return 1; }}
+}}
+stack->main() {}}
+EOF
+expect_error "checker: missing return on some path is a compile error" "$TMP/ck_noreturn.ro" \
+    "ended without returning a i64"
+
+cat > "$TMP/ck_format.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    prt_("{} {}", 1);
+}}
+EOF
+expect_error "checker: prt_ placeholder count is checked statically" "$TMP/ck_format.ro" \
+    "more placeholders than arguments"
+
+cat > "$TMP/ck_type.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    prt_("this line must never run");
+    let x: i64 = "nope";
+}}
+EOF
+"$BIN" check "$TMP/ck_type.ro" >"$TMP/out.txt" 2>"$TMP/err.txt"
+ckcode=$?
+"$BIN" run "$TMP/ck_type.ro" >"$TMP/out2.txt" 2>/dev/null
+if [ "$ckcode" = 4 ] && grep -qF "type mismatch, expected i64 but got string" "$TMP/err.txt" \
+   && [ ! -s "$TMP/out.txt" ] && [ ! -s "$TMP/out2.txt" ]; then
+    pass "checker: check catches types, and run fails before printing anything"
+else
+    bad "checker: static type error handling (check exit=$ckcode)"
+    cat "$TMP/err.txt" "$TMP/out.txt" "$TMP/out2.txt"
+fi
+
+# --- native compilation (rolang compile) parity ------------------------------
+for ex in hello fib features showcase classes errors arrays modules everything linux cli gui esp32 arduino raspberrypi core strings control formats closures enums generics errors_io filesys ai ai_cli ai_gui sql systemproc code hashit json concurrency time; do
+    ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 "$BIN" run "$ROOT/examples/$ex.ro" >"$TMP/$ex.interp.out" 2>"$TMP/$ex.interp.err"
+    iexit=$?
+    if ! "$BIN" compile "$ROOT/examples/$ex.ro" -o "$TMP/$ex.bin" >"$TMP/cc.log" 2>&1; then
+        iexit=99
+    fi
+    if [ -x "$TMP/$ex.bin" ]; then
+        ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 "$TMP/$ex.bin" >"$TMP/$ex.native.out" 2>"$TMP/$ex.native.err"
+        nexit=$?
+    else
+        nexit=98
+    fi
+    if [ "$iexit" = "$nexit" ] \
+       && diff -q "$TMP/$ex.interp.out" "$TMP/$ex.native.out" >/dev/null \
+       && diff -q "$TMP/$ex.interp.err" "$TMP/$ex.native.err" >/dev/null; then
+        pass "compile parity: $ex.ro (native == interpreted, exit $iexit)"
+    else
+        bad "compile parity: $ex.ro (interp=$iexit native=$nexit)"
+        cat "$TMP/cc.log" 2>/dev/null
+        diff "$TMP/$ex.interp.out" "$TMP/$ex.native.out" 2>/dev/null | head -10
+        diff "$TMP/$ex.interp.err" "$TMP/$ex.native.err" 2>/dev/null | head -10
+    fi
+done
+
+printf '21\n' | "$BIN" run "$ROOT/examples/io.ro" >"$TMP/io.interp.out" 2>"$TMP/io.interp.err"
+io_iex=$?
+if "$BIN" compile "$ROOT/examples/io.ro" -o "$TMP/io.bin" >/dev/null 2>&1; then
+    printf '21\n' | "$TMP/io.bin" >"$TMP/io.native.out" 2>"$TMP/io.native.err"
+    io_nex=$?
+else
+    io_nex=98
+fi
+if [ "$io_iex" = "$io_nex" ] \
+   && diff -q "$TMP/io.interp.out" "$TMP/io.native.out" >/dev/null \
+   && diff -q "$TMP/io.interp.err" "$TMP/io.native.err" >/dev/null; then
+    pass "compile parity: io.ro (native == interpreted)"
+else
+    bad "compile parity: io.ro"
+fi
+
+# --- memory management (A1, 0.6): churn + recursion parity -------------------
+cat > "$TMP/churn.ro" <<'EOF'
+rolang::import::<quickprt>
+class Node { mut next: [Node]; v: i64; }}
+build-> make_chain(n: i64) -> [Node] {
+    let mut xs: [Node] = [];
+    for i in 0..n {
+        xs.push(Node([], i));
+    }}
+    return xs;
+}}
+stack->main() {
+    let mut total: i64 = 0;
+    for r in 0..200 {
+        let chain := make_chain(50);
+        for nd in chain {
+            total += nd.v;
+        }}
+        let strs := ["alpha", "beta", "gamma"];
+        for s in strs {
+            total += s.len;
+        }}
+    }}
+    prt_("total={}", total);
+}}
+EOF
+"$BIN" run "$TMP/churn.ro" >"$TMP/churn.interp.out" 2>/dev/null; iec=$?
+if "$BIN" compile "$TMP/churn.ro" -o "$TMP/churn.bin" >/dev/null 2>&1; then
+    "$TMP/churn.bin" >"$TMP/churn.native.out" 2>/dev/null; nec=$?
+else
+    nec=98
+fi
+if [ "$iec" = 0 ] && [ "$nec" = 0 ] \
+   && diff -q "$TMP/churn.interp.out" "$TMP/churn.native.out" >/dev/null \
+   && grep -qF "total=247800" "$TMP/churn.native.out"; then
+    pass "A1: object/array churn parity (200x50 objects)"
+else
+    bad "A1: churn parity (interp=$iec native=$nec)"; cat "$TMP/churn.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/recur.ro" <<'EOF'
+build-> f(n: i64) -> i64 { return f(n + 1); }}
+stack->main() { f(0); }}
+EOF
+"$BIN" run "$TMP/recur.ro" >/dev/null 2>"$TMP/err.txt"; iec=$?
+"$BIN" compile "$TMP/recur.ro" -o "$TMP/recur.bin" >/dev/null 2>&1
+timeout 10 "$TMP/recur.bin" >/dev/null 2>"$TMP/err2.txt"; nec=$?
+if [ "$iec" = 1 ] && [ "$nec" = 1 ] \
+   && grep -qF "call stack too deep" "$TMP/err.txt" \
+   && grep -qF "call stack too deep" "$TMP/err2.txt"; then
+    pass "A1: recursion guard matches in interpreter and native"
+else
+    bad "A1: recursion guard parity (interp=$iec native=$nec)"
+fi
+
+# --- study project: every feature, interpreted == compiled == bundled --------
+"$BIN" run "$ROOT/study/main.ro" >"$TMP/study.interp.out" 2>"$TMP/study.interp.err" </dev/null
+sexit=$?
+"$BIN" compile "$ROOT/study/main.ro" -o "$TMP/study.bin" >/dev/null 2>&1
+"$TMP/study.bin" >"$TMP/study.native.out" 2>"$TMP/study.native.err" </dev/null
+nexit=$?
+if [ "$sexit" = 40 ] && [ "$nexit" = 40 ] \
+   && diff -q "$TMP/study.interp.out" "$TMP/study.native.out" >/dev/null \
+   && diff -q "$TMP/study.interp.err" "$TMP/study.native.err" >/dev/null \
+   && grep -qF "== modules ==" "$TMP/study.native.out" \
+   && grep -qF "error[parse]:" "$TMP/study.native.err"; then
+    pass "study project parity (interpreted == compiled, exit 40)"
+else
+    bad "study project parity (interp=$sexit native=$nexit)"
+    diff "$TMP/study.interp.out" "$TMP/study.native.out" 2>/dev/null | head
+fi
+
+# --- integer/float widths (A2, 0.7) -------------------------------------------
+cat > "$TMP/widths.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let a: i8 = 127;
+    let b: i8 = a + 1;
+    prt_("i8 wrap: {} + 1 = {}", a, b);
+    let c: u8 = 255;
+    let d: u8 = c + 1;
+    prt_("u8 wrap: {} + 1 = {}", c, d);
+    let e: i32 = 2000000000;
+    prt_("i32 + i32 = {}", e + e);
+    let f: f32 = 0.1;
+    prt_("f32={} f32+f32={}", f, f + f);
+    let h: i64 = -5;
+    let i: u8 = h;
+    prt_("i64 -5 as u8 = {}", i);
+}}
+EOF
+cat > "$TMP/widths.expected" <<'EOF'
+i8 wrap: 127 + 1 = -128
+u8 wrap: 255 + 1 = 0
+i32 + i32 = -294967296
+f32=0.100000001490116 f32+f32=0.200000002980232
+i64 -5 as u8 = 251
+EOF
+expect_run "widths: wrapping arithmetic (interpreted)" "$TMP/widths.ro" "$TMP/widths.expected"
+if "$BIN" compile "$TMP/widths.ro" -o "$TMP/widths.bin" >/dev/null 2>&1 \
+   && "$TMP/widths.bin" >"$TMP/widths.native.out" 2>/dev/null \
+   && diff -q "$TMP/widths.expected" "$TMP/widths.native.out" >/dev/null; then
+    pass "widths: wrapping arithmetic (compiled parity)"
+else
+    bad "widths: compiled parity"; cat "$TMP/widths.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/widths_hex.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let g: u64 = 0xFFFFFFFFFFFFFFFF;
+    prt_("u64 hex max={}", g);
+    let arr: [i16] = [32767, 1];
+    prt_("i16 elems={} sum={}", arr, arr[0] + arr[1]);
+}}
+EOF
+"$BIN" run "$TMP/widths_hex.ro" >"$TMP/wh.out" 2>/dev/null
+if grep -qF "u64 hex max=18446744073709551615" "$TMP/wh.out" \
+   && grep -qF "sum=-32768" "$TMP/wh.out"; then
+    pass "widths: u64 printing + i16 element promotion wraps"
+else
+    bad "widths: u64/i16 semantics"; cat "$TMP/wh.out"
+fi
+
+# --- Unicode strings (A3, 0.8) ------------------------------------------------
+cat > "$TMP/uni.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let s := "héllo→🌍";
+    prt_("len={} idx5={} idx6={}", s.len, s[5], s[6]);
+    for ch in s { prt("{} ", ch); }}
+    prt_("");
+    prt_("trunc={:.3}", s);
+}}
+EOF
+"$BIN" run "$TMP/uni.ro" >"$TMP/uni.interp.out" 2>/dev/null
+"$BIN" compile "$TMP/uni.ro" -o "$TMP/uni.bin" >/dev/null 2>&1
+"$TMP/uni.bin" >"$TMP/uni.native.out" 2>/dev/null
+if grep -qF "len=7" "$TMP/uni.interp.out" && grep -qF "idx5=→" "$TMP/uni.interp.out" \
+   && diff -q "$TMP/uni.interp.out" "$TMP/uni.native.out" >/dev/null; then
+    pass "A3: codepoint len/index/iteration/truncation parity (interp == native)"
+else
+    bad "A3: unicode parity"; cat "$TMP/uni.interp.out" "$TMP/uni.native.out" 2>/dev/null
+fi
+
+# --- arithmetic edges (A4): div/mod overflow wraps, never traps ---------------
+cat > "$TMP/edge.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let m: i64 = 0x8000000000000000;
+    prt_("MIN/-1={} MIN%-1={}", m / -1, m % -1);
+    let mut x: i64 = m;
+    x /= -1;
+    prt_("MIN/=-1 -> {}", x);
+    let y: i8 = -128;
+    let z: i8 = y / -1;
+    prt_("i8 -128/-1 stored = {}", z);
+    prt_("neg MIN = {}", -m);
+    let mut w: i8 = 127;
+    w++;
+    prt_("i8 127++ = {}", w);
+    prt_("fmod {} {} {}", 5.5 % 2.0, -5.5 % 2.0, 5.5 % -2.0);
+}}
+EOF
+cat > "$TMP/edge.expected" <<'EOF'
+MIN/-1=-9223372036854775808 MIN%-1=0
+MIN/=-1 -> -9223372036854775808
+i8 -128/-1 stored = -128
+neg MIN = -9223372036854775808
+i8 127++ = -128
+fmod 1.5 -1.5 1.5
+EOF
+expect_run "A4: div/mod overflow wraps (interpreted)" "$TMP/edge.ro" "$TMP/edge.expected"
+if "$BIN" compile "$TMP/edge.ro" -o "$TMP/edge.bin" >/dev/null 2>&1 \
+   && "$TMP/edge.bin" >"$TMP/edge.native.out" 2>/dev/null \
+   && diff -q "$TMP/edge.expected" "$TMP/edge.native.out" >/dev/null; then
+    pass "A4: div/mod overflow wraps (compiled parity)"
+else
+    bad "A4: compiled edge parity"; cat "$TMP/edge.native.out" 2>/dev/null
+fi
+
+# --- parity fuzzer (A5): random programs, interp == native -------------------
+if python3 "$ROOT/tests/fuzz_parity.py" "$BIN" 12 20261210 >"$TMP/fuzz.log" 2>&1; then
+    pass "A5: fuzz parity (12 generated programs)"
+else
+    bad "A5: fuzz parity"; cat "$TMP/fuzz.log"
+fi
+
+# regression: mixed signed/unsigned comparison promotes unsigned (A5 find)
+cat > "$TMP/promocmp.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let v1: u64 = 18446744073709550691;
+    prt_("b={}", (v1 % 3) < (-182 / 10));
+}}
+EOF
+"$BIN" run "$TMP/promocmp.ro" >/dev/null 2>&1
+"$BIN" compile "$TMP/promocmp.ro" -o "$TMP/promocmp.bin" >/dev/null 2>&1
+"$TMP/promocmp.bin" >"$TMP/promocmp.native.out" 2>/dev/null
+if grep -qF "b=true" "$TMP/promocmp.native.out"; then
+    pass "A5 regression: unsigned-promoted comparison agrees"
+else
+    bad "A5 regression: unsigned comparison"; cat "$TMP/promocmp.native.out"
+fi
+
+# regression: empty array without a type is a compile error (A5 find)
+cat > "$TMP/emptyarr.ro" <<'EOF'
+stack->main() {
+    let mut arr := [];
+}}
+EOF
+expect_error "A5 regression: [] needs a declared element type" "$TMP/emptyarr.ro" \
+    "cannot infer the element type"
+
+# --- diagnostics (A6, 0.9): columns, carets, suggestions, --json -------------
+cat > "$TMP/diag_method.ro" <<'EOF'
+rolang::import::<quickprt>
+class Point { x: i64; y: i64; }}
+roply Point {
+    build-> dist2(self) -> i64 { return self.x * self.x + self.y * self.y; }}
+}}
+stack->main() {
+    let p := Point(3, 4);
+    prt_("d={}", p.dist22());
+}}
+EOF
+"$BIN" check "$TMP/diag_method.ro" >/dev/null 2>"$TMP/err.txt"; dcode=$?
+if [ "$dcode" = 1 ] \
+   && grep -qE "diag_method\.ro:[0-9]+:[0-9]+: error: class 'Point' has no method 'dist22'" "$TMP/err.txt" \
+   && grep -qF "did you mean 'dist2'?" "$TMP/err.txt" \
+   && grep -qE '\^' "$TMP/err.txt"; then
+    pass "A6: column + caret + suggestion on missing method"
+else
+    bad "A6: method diagnostic"; cat "$TMP/err.txt"
+fi
+"$BIN" check "$TMP/diag_method.ro" --json >"$TMP/out.json" 2>/dev/null; jcode=$?
+if [ "$jcode" = 1 ] && grep -qF '"column":' "$TMP/out.json" \
+   && grep -qF '"suggestion":"dist2"' "$TMP/out.json"; then
+    pass "A6: --json emits file/line/column/code/message/suggestion"
+else
+    bad "A6: --json output"; cat "$TMP/out.json"
+fi
+"$BIN" check "$ROOT/examples/hello.ro" --json >"$TMP/ok.json" 2>/dev/null
+if grep -qF '"ok": true' "$TMP/ok.json"; then
+    pass "A6: --json success object"
+else
+    bad "A6: --json success object"; cat "$TMP/ok.json"
+fi
+
+# --- sentinel study port (Rust->RoLang): full menu session parity -------------
+printf '1\n2\n3\n4\n5\n9\n0\n' | "$BIN" run "$ROOT/examples/sentinel.ro" >"$TMP/sent.interp.out" 2>"$TMP/sent.interp.err"
+siec=$?
+"$BIN" compile "$ROOT/examples/sentinel.ro" -o "$TMP/sent.bin" >/dev/null 2>&1
+printf '1\n2\n3\n4\n5\n9\n0\n' | "$TMP/sent.bin" >"$TMP/sent.native.out" 2>"$TMP/sent.native.err"
+snec=$?
+if [ "$siec" = 0 ] && [ "$snec" = 0 ] \
+   && diff -q "$TMP/sent.interp.out" "$TMP/sent.native.out" >/dev/null \
+   && grep -qF "STATUS:      SystemStatus::Operational" "$TMP/sent.interp.out" \
+   && grep -qF "SENTINEL-SERVER" "$TMP/sent.interp.out" \
+   && grep -qF "Invalid selection." "$TMP/sent.interp.out"; then
+    pass "sentinel.ro: full menu session parity (interp == native)"
+else
+    bad "sentinel.ro parity (interp=$siec native=$snec)"
+    diff "$TMP/sent.interp.out" "$TMP/sent.native.out" 2>/dev/null | head
+fi
+
+# --- string completeness (B11): methods, slicing, chr/ord ---------------------
+cat > "$TMP/b11.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let s := "  Héllo→World  ";
+    prt_("trim='{}'", s.trim());
+    prt_("upper={} lower={}", s.trim().to_upper(), s.trim().to_lower());
+    prt_("contains={} starts={} ends={}", s.contains("→"), s.trim().starts_with("H"), s.trim().ends_with("d"));
+    prt_("replace={}", s.trim().replace("World", "RoLang"));
+    prt_("split={}", s.trim().split('-'));
+    prt_("join={}", ["a", "b", "c"].join(", "));
+    prt_("chr={} ord={}", chr(233), ord('é'));
+    prt_("slice={}", s[2..7]);
+    let xs := [1, 2, 3, 4, 5];
+    prt_("xslice={} incl={}", xs[1..4], xs[1..=3]);
+}}
+EOF
+cat > "$TMP/b11.expected" <<'EOF'
+trim='Héllo→World'
+upper=HéLLO→WORLD lower=héllo→world
+contains=true starts=true ends=true
+replace=Héllo→RoLang
+split=[Héllo→World]
+join=a, b, c
+chr=é ord=233
+slice=Héllo
+xslice=[2, 3, 4] incl=[2, 3, 4]
+EOF
+expect_run "B11: string methods/slicing/chr (interpreted)" "$TMP/b11.ro" "$TMP/b11.expected"
+if "$BIN" compile "$TMP/b11.ro" -o "$TMP/b11.bin" >/dev/null 2>&1 \
+   && "$TMP/b11.bin" >"$TMP/b11.native.out" 2>/dev/null \
+   && diff -q "$TMP/b11.expected" "$TMP/b11.native.out" >/dev/null; then
+    pass "B11: string methods/slicing/chr (compiled parity)"
+else
+    bad "B11: compiled parity"; cat "$TMP/b11.native.out" 2>/dev/null
+fi
+
+# --- enums + consultate (B7) --------------------------------------------------
+cat > "$TMP/enum.ro" <<'EOF'
+rolang::import::<quickprt>
+enum Status { Operational, Warning, Offline }}
+enum Event { Hit(i64), Miss, Respawn(string) }}
+build-> describe(st: Status) -> string {
+    consultate::(st) {
+        Status::Operational => { return "all good"; }}
+        Status::Warning => { return "degraded"; }}
+        Status::Offline => { return "down"; }}
+    }}
+    return "?";
+}}
+stack->main() {
+    let st := Status::Warning;
+    prt_("status={} desc={}", st, describe(st));
+    let ev := Event::Hit(42);
+    consultate::(ev) {
+        Event::Hit(n) => { prt_("hit for {}", n); }}
+        Event::Miss => { prt_("miss"); }}
+        Event::Respawn(at) => { prt_("respawn at {}", at); }}
+    }}
+    prt_("eq={} ne={}", Status::Warning == Status::Warning, Status::Warning != Status::Offline);
+}}
+EOF
+cat > "$TMP/enum.expected" <<'EOF'
+status=Status::Warning desc=degraded
+hit for 42
+eq=true ne=true
+EOF
+expect_run "B7: enums + consultate (interpreted)" "$TMP/enum.ro" "$TMP/enum.expected"
+if "$BIN" compile "$TMP/enum.ro" -o "$TMP/enum.bin" >/dev/null 2>&1 \
+   && "$TMP/enum.bin" >"$TMP/enum.native.out" 2>/dev/null \
+   && diff -q "$TMP/enum.expected" "$TMP/enum.native.out" >/dev/null; then
+    pass "B7: enums + consultate (compiled parity)"
+else
+    bad "B7: compiled parity"; cat "$TMP/enum.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/enumown.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<errors>
+enum Opt { Some(i64), None }}
+class Holder { mut o: Opt; }}
+build-> churn(n: i64) -> i64 {
+    let mut s := 0;
+    for i in 0..n {
+        let e := Opt::Some(i);
+        let f := e;
+        if f == Opt::None { s += 100; }}
+        s += 1;
+    }}
+    return s;
+}}
+stack->main() {
+    let mut a := Opt::Some(10);
+    let b := a;
+    a = Opt::Some(20);
+    let mut arr := [Opt::Some(1)];
+    arr.push(b);
+    arr[0] = Opt::None;
+    let h := Holder(a);
+    h.o = b;
+    let r: Result[Opt, parse] = ok(Opt::Some(5));
+    let rv := r.value;
+    prt_("{} {} {} {} {} {}", a, b, arr, h.o, rv, churn(1000));
+}}
+EOF
+cat > "$TMP/enumown.expected" <<'EOF'
+Opt::Some(20) Opt::Some(10) [Opt::None, Opt::Some(10)] Opt::Some(10) Opt::Some(5) 1000
+EOF
+expect_run "B7+: enum ownership aliasing (interpreted)" "$TMP/enumown.ro" "$TMP/enumown.expected"
+if "$BIN" compile "$TMP/enumown.ro" -o "$TMP/enumown.bin" >/dev/null 2>&1 \
+   && "$TMP/enumown.bin" >"$TMP/enumown.native.out" 2>/dev/null \
+   && diff -q "$TMP/enumown.expected" "$TMP/enumown.native.out" >/dev/null; then
+    pass "B7+: enum ownership aliasing (compiled parity)"
+else
+    bad "B7+: enum ownership aliasing (compiled parity)"; cat "$TMP/enumown.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/resown.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<errors>
+class Box { mut v: i64; }}
+class Holder { mut r: Result[Box, parse]; }}
+enum Wrap { W(Result[Box, parse]), E }}
+build-> getb(r: Result[Box, parse]) -> i64 { return r.value.v; }}
+build-> idr(r: Result[Box, parse]) -> Result[Box, parse] { return r; }}
+build-> fresh() -> Result[Box, parse] { return ok(Box(7)); }}
+build-> churn(n: i64) -> i64 {
+    let mut s := 0;
+    for i in 0..n {
+        let r: Result[Box, parse] = ok(Box(i));
+        let q := r;
+        s += q.value.v;
+    }}
+    return s;
+}}
+stack->main() {
+    let r: Result[Box, parse] = ok(Box(1));
+    let q := r;
+    let w := Wrap::W(r);
+    let mut arr := [r];
+    arr.push(q);
+    arr[0] = ok(Box(2));
+    let h := Holder(r);
+    h.r = ok(Box(3));
+    let get := || -> i64 { return r.value.v; }};
+    {
+        let t: Result[Box, parse] = ok(Box(9));
+        prt_("block={}", t.value.v);
+    }}
+    prt_("{} {} {} {} {} {} {} {} {}", r.value.v, q.value.v, getb(r), idr(r).value.v, fresh().value.v, churn(100), get(), arr[1].value.v, w);
+    prt_("eq={}", Wrap::W(ok(Box(1))) == w);
+}}
+EOF
+cat > "$TMP/resown.expected" <<'EOF'
+block=9
+1 1 1 1 7 4950 1 1 Wrap::W(Box{v: 1})
+eq=false
+EOF
+expect_run "B7+: Result ownership aliasing (interpreted)" "$TMP/resown.ro" "$TMP/resown.expected"
+if "$BIN" compile "$TMP/resown.ro" -o "$TMP/resown.bin" >/dev/null 2>&1 \
+   && "$TMP/resown.bin" >"$TMP/resown.native.out" 2>/dev/null \
+   && diff -q "$TMP/resown.expected" "$TMP/resown.native.out" >/dev/null; then
+    pass "B7+: Result ownership aliasing (compiled parity)"
+else
+    bad "B7+: Result ownership aliasing (compiled parity)"; cat "$TMP/resown.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/strown.ro" <<'EOF'
+rolang::import::<quickprt>
+class Bag { mut items: [string]; mut label: string; }}
+build-> greet(name: string) -> string { return "hi " + name; }}
+build-> churn(n: i64) -> i64 {
+    let mut s := 0;
+    for i in 0..n {
+        let a := "prefix-" + chr(65 + i % 26);
+        let b := a;
+        let up := b.to_upper();
+        s += up.len;
+        let parts := a.split('-');
+        s += parts.len;
+    }}
+    return s;
+}}
+stack->main() {
+    let mut a := "hello";
+    let b := a;
+    a = "world";
+    let bag := Bag(["x", b], a);
+    let mut parts := bag.items;
+    parts.push(greet("there"));
+    parts[0] = "replaced";
+    let lit := "literal";
+    prt_("{} {} {} {} {} {}", a, b, bag.label, parts, greet(lit), churn(500));
+    let joined := parts.join(", ");
+    prt_("{}", joined);
+}}
+EOF
+cat > "$TMP/strown.expected" <<'EOF'
+world hello world [replaced, hello, hi there] hi literal 5000
+replaced, hello, hi there
+EOF
+expect_run "B7+: string ownership aliasing (interpreted)" "$TMP/strown.ro" "$TMP/strown.expected"
+if "$BIN" compile "$TMP/strown.ro" -o "$TMP/strown.bin" >/dev/null 2>&1 \
+   && "$TMP/strown.bin" >"$TMP/strown.native.out" 2>/dev/null \
+   && diff -q "$TMP/strown.expected" "$TMP/strown.native.out" >/dev/null; then
+    pass "B7+: string ownership aliasing (compiled parity)"
+else
+    bad "B7+: string ownership aliasing (compiled parity)"; cat "$TMP/strown.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/enum_nonexh.ro" <<'EOF'
+enum Status { Operational, Warning, Offline }}
+stack->main() {
+    let st := Status::Warning;
+    consultate::(st) {
+        Status::Operational => { }}
+    }}
+}}
+EOF
+"$BIN" check "$TMP/enum_nonexh.ro" >/dev/null 2>"$TMP/err.txt"
+ecode=$?
+if [ "$ecode" = 1 ] && grep -qF "is not exhaustive" "$TMP/err.txt" \
+   && grep -qF "did you mean" "$TMP/err.txt"; then
+    pass "B7: non-exhaustive consultate is rejected with suggestion"
+else
+    bad "B7: exhaustiveness"; cat "$TMP/err.txt"
+fi
+
+# --- inheritance + interfaces (B8) --------------------------------------------
+cat > "$TMP/inh.ro" <<'EOF'
+rolang::import::<quickprt>
+class Animal {
+    name: string;
+    mut legs: i64;
+}}
+roply Animal {
+    build-> describe(self) -> string { return self.name + " has " + "legs"; }}
+    build-> legs_now(self) -> i64 { return self.legs; }}
+}}
+class Dog : Animal {
+    good: bool;
+}}
+roply Dog {
+    build-> describe(self) -> string { return super.describe() + " (and is a good dog)"; }}
+}}
+interface Speaker {
+    build-> speak(self) -> string;
+}}
+class Cat : Animal, Speaker {
+    indoor: bool;
+}}
+roply Cat {
+    build-> speak(self) -> string { return "meow from " + self.name; }}
+}}
+build-> announce(s: Speaker) -> string {
+    return s.speak();
+}}
+stack->main() {
+    let d := Dog("Rex", 4, true);
+    prt_("dog={} legs={} describe={} good={}", d.name, d.legs_now(), d.describe(), d.good);
+    let a: Animal = d;
+    prt_("as animal: {} legs={}", a.describe(), a.legs_now());
+    let c := Cat("Milo", 4, true);
+    prt_("cat speak={} via iface={}", c.speak(), announce(c));
+    let s: Speaker = c;
+    prt_("iface direct={}", s.speak());
+}}
+EOF
+cat > "$TMP/inh.expected" <<'EOF'
+dog=Rex legs=4 describe=Rex has legs (and is a good dog) good=true
+as animal: Rex has legs (and is a good dog) legs=4
+cat speak=meow from Milo via iface=meow from Milo
+iface direct=meow from Milo
+EOF
+expect_run "B8: inheritance/interfaces/super (interpreted)" "$TMP/inh.ro" "$TMP/inh.expected"
+if "$BIN" compile "$TMP/inh.ro" -o "$TMP/inh.bin" >/dev/null 2>&1 \
+   && "$TMP/inh.bin" >"$TMP/inh.native.out" 2>/dev/null \
+   && diff -q "$TMP/inh.expected" "$TMP/inh.native.out" >/dev/null; then
+    pass "B8: inheritance/interfaces/super (compiled parity)"
+else
+    bad "B8: compiled parity"; cat "$TMP/inh.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/inh_bad.ro" <<'EOF'
+interface Speaker {
+    build-> speak(self) -> string;
+}}
+class Rock : Speaker {
+    hard: bool;
+}}
+stack->main() {}}
+EOF
+expect_error "B8: missing interface method is rejected" "$TMP/inh_bad.ro" \
+    "does not implement method 'speak'"
+
+# --- closures (B9) ---------------------------------------------------------
+cat > "$TMP/clos.ro" <<'EOF'
+rolang::import::<quickprt>
+let mut counter := 100;
+class Counter {
+    mut n: i64;
+    step: (i64) -> i64;
+}}
+build-> apply(f: (i64) -> i64, x: i64) -> i64 {
+    return f(x);
+}}
+build-> triple(x: i64) -> i64 { return x * 3; }}
+build-> fibmain(n: i64) -> i64 {
+    if n < 2 { return n; }}
+    let f := fibmain;
+    return f(n - 1) + f(n - 2);
+}}
+stack->main() {
+    let base := 10;
+    let add := |x: i64| -> i64 { return x + base; }};
+    let dbl := |x: i64| -> i64 { return x * 2; }};
+    let fs: [(i64) -> i64] = [dbl, add];
+    prt_("add={} apply={} fs={} {}", add(5), apply(add, 7), fs[0](3), fs[1](3));
+    let mut x := 1;
+    let getx := || -> i64 { return x; }};
+    x = 42;
+    prt_("snapshot={} eq={} fmt={}", getx(), getx == getx, getx);
+    let xs := [1, 2, 3];
+    let getlen := || -> i64 { return xs.len + counter; }};
+    xs.push(4);
+    prt_("alias={} global={}", getlen(), counter);
+    let make := |n: i64| -> (i64) -> i64 { return |y: i64| -> i64 { return y + n; }}; }};
+    prt_("nested={}", make(5)(10));
+    let hi := |name: string| { prt_("hi {}", name); }};
+    hi("bob");
+    let c := Counter(0, |v: i64| -> i64 { return v + 1; }});
+    prt_("field={}", c.step(41));
+    let bye := |who: string| { prt_("bye {}", who); }};
+    defer bye("later");
+    prt_("lift={} fib10={}", triple(14), fibmain(10));
+}}
+EOF
+cat > "$TMP/clos.expected" <<'EOF'
+add=15 apply=17 fs=6 13
+snapshot=1 eq=true fmt=<closure>
+alias=104 global=100
+nested=15
+hi bob
+field=42
+lift=42 fib10=55
+bye later
+EOF
+expect_run "B9: closures (interpreted)" "$TMP/clos.ro" "$TMP/clos.expected"
+if "$BIN" compile "$TMP/clos.ro" -o "$TMP/clos.bin" >/dev/null 2>&1 \
+   && "$TMP/clos.bin" >"$TMP/clos.native.out" 2>/dev/null \
+   && diff -q "$TMP/clos.expected" "$TMP/clos.native.out" >/dev/null; then
+    pass "B9: closures (compiled parity)"
+else
+    bad "B9: compiled parity"; cat "$TMP/clos.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/clos_mut.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let x: i64 = 1;
+    let set := |v: i64| { x = v; }};
+    set(2);
+}}
+EOF
+expect_error "B9: assigning an immutable capture is rejected" "$TMP/clos_mut.ro" \
+    "cannot assign to immutable variable 'x'"
+
+cat > "$TMP/clos_fin.ro" <<'EOF'
+rolang::import::<quickprt>
+build-> make() -> (i64) -> i64 { return |x| { return x * 2; }}; }}
+stack->main() {
+    let mut count := 0;
+    let inc := || -> i64 { count += 1; return count; }};
+    prt_("{} {} {} outer={}", inc(), inc(), inc(), count);
+    let fib := |n: i64| -> i64 {
+        if n < 2 { return n; }}
+        return fib(n - 1) + fib(n - 2);
+    }};
+    prt_("fib10={}", fib(10));
+    let f: (i64) -> i64 = |x| { return x + 1; }};
+    prt_("inferred={} make={}", f(41), make()(21));
+}}
+EOF
+cat > "$TMP/clos_fin.expected" <<'EOF'
+1 2 3 outer=0
+fib10=55
+inferred=42 make=42
+EOF
+expect_run "B9-finish: mutable captures/recursive/inferred lambdas (interpreted)" "$TMP/clos_fin.ro" "$TMP/clos_fin.expected"
+if "$BIN" compile "$TMP/clos_fin.ro" -o "$TMP/clos_fin.bin" >/dev/null 2>&1 \
+   && "$TMP/clos_fin.bin" >"$TMP/clos_fin.native.out" 2>/dev/null \
+   && diff -q "$TMP/clos_fin.expected" "$TMP/clos_fin.native.out" >/dev/null; then
+    pass "B9-finish: mutable captures/recursive/inferred lambdas (compiled parity)"
+else
+    bad "B9-finish: compiled parity"; cat "$TMP/clos_fin.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/clos_self.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let f := |x| { return x; }};
+    prt_("{}", f(1));
+}}
+EOF
+expect_error "B9-finish: untyped lambda param without context is rejected" "$TMP/clos_self.ro" \
+    "lambda parameter 'x' needs a type"
+
+cat > "$TMP/clos_arity.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let dbl := |x: i64| -> i64 { return x * 2; }};
+    prt_("{}", dbl(1, 2));
+}}
+EOF
+expect_error "B9: closure arity is checked" "$TMP/clos_arity.ro" \
+    "closure 'dbl' takes 1 argument(s) but 2 were given"
+
+# --- early return before a reference-typed let (codegen hoist) -------------
+cat > "$TMP/early.ro" <<'EOF'
+rolang::import::<quickprt>
+class P { v: i64; }}
+build-> pick(flag: bool) -> i64 {
+    if flag { return 42; }}
+    let p := P(7);
+    return p.v;
+}}
+stack->main() { prt_("{}", pick(true)); prt_("{}", pick(false)); }}
+EOF
+cat > "$TMP/early.expected" <<'EOF'
+42
+7
+EOF
+expect_run "early return before ref let (interpreted)" "$TMP/early.ro" "$TMP/early.expected"
+if "$BIN" compile "$TMP/early.ro" -o "$TMP/early.bin" >/dev/null 2>&1 \
+   && "$TMP/early.bin" >"$TMP/early.native.out" 2>/dev/null \
+   && diff -q "$TMP/early.expected" "$TMP/early.native.out" >/dev/null; then
+    pass "early return before ref let (compiled parity)"
+else
+    bad "early return parity"; cat "$TMP/early.native.out" 2>/dev/null
+fi
+
+# --- generics (B10) ----------------------------------------------------------
+cat > "$TMP/gen.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<errors>
+build-> identity<T>(x: T) -> T { return x; }}
+build-> first<T>(xs: [T]) -> T { return xs[0]; }}
+class Box<T> {
+    mut value: T;
+}}
+roply Box {
+    build-> get(self) -> T { return self.value; }}
+    build-> set(mut self, v: T) { self.value = v; }}
+    build-> describe(self) -> string { return "box"; }}
+}}
+class FancyBox<T> : Box<T> {
+    label: string;
+}}
+roply FancyBox {
+    build-> describe(self) -> string { return super.describe() + "+" + self.label; }}
+}}
+enum Option<T> {
+    Some(T),
+    None,
+}}
+build-> wrap<T>(x: T) -> Box<T> { return Box(x); }}
+build-> apply1(f: (i64) -> i64, x: i64) -> i64 { return f(x); }}
+stack->main() {
+    prt_("id={} first={} str={}", identity(42), first([10, 20]), identity("hi"));
+    prt_("explicit={}", identity<i64>(7));
+    let b := Box(42);
+    prt_("box={} get={}", b.value, b.get());
+    b.set(99);
+    let s: Box<string> = Box("hello");
+    prt_("sbox={} after set={}", s.get(), b.get());
+    let f := FancyBox(7, "hi");
+    prt_("fancy={} desc={}", f.get(), f.describe());
+    let asbox: Box<i64> = f;
+    prt_("virtual desc={}", asbox.describe());
+    let nested := Box(Box(42));
+    prt_("nested={}", nested.value.get());
+    prt_("wrap={} lifted={}", wrap("hey").get(), apply1(identity<i64>, 21));
+    let b2 := Box.new("newval");
+    prt_("dotnew={}", b2.get());
+    let o := Option::Some(123);
+    consultate::(o) {
+        Option::Some(v) => { prt_("some {}", v); }}
+        Option::None => { prt_("none"); }}
+    }}
+    let n: Option<string> = Option::None;
+    consultate::(n) {
+        Some(v) => { prt_("some {}", v); }}
+        _ => { prt_("none arm"); }}
+    }}
+    defer identity(123);
+    prt_("deferred generic above");
+}}
+EOF
+cat > "$TMP/gen.expected" <<'EOF'
+id=42 first=10 str=hi
+explicit=7
+box=42 get=42
+sbox=hello after set=99
+fancy=7 desc=box+hi
+virtual desc=box+hi
+nested=42
+wrap=hey lifted=21
+dotnew=newval
+some 123
+none arm
+deferred generic above
+EOF
+expect_run "B10: generics (interpreted)" "$TMP/gen.ro" "$TMP/gen.expected"
+if "$BIN" compile "$TMP/gen.ro" -o "$TMP/gen.bin" >/dev/null 2>&1 \
+   && "$TMP/gen.bin" >"$TMP/gen.native.out" 2>/dev/null \
+   && diff -q "$TMP/gen.expected" "$TMP/gen.native.out" >/dev/null; then
+    pass "B10: generics (compiled parity)"
+else
+    bad "B10: compiled parity"; cat "$TMP/gen.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/gen_multi.ro" <<'EOF'
+rolang::import::<quickprt>
+class Pair<K, V> { key: K; val: V; }}
+build-> swap<K, V>(p: Pair<K, V>) -> Pair<V, K> { return Pair(p.val, p.key); }}
+stack->main() {
+    let q := swap(Pair("age", 42));
+    prt_("swap {}={}", q.key, q.val);
+}}
+EOF
+cat > "$TMP/gen_multi.expected" <<'EOF'
+swap 42=age
+EOF
+expect_run "B10: multi-param generics (interpreted)" "$TMP/gen_multi.ro" "$TMP/gen_multi.expected"
+if "$BIN" compile "$TMP/gen_multi.ro" -o "$TMP/gen_multi.bin" >/dev/null 2>&1 \
+   && "$TMP/gen_multi.bin" >"$TMP/gen_multi.native.out" 2>/dev/null \
+   && diff -q "$TMP/gen_multi.expected" "$TMP/gen_multi.native.out" >/dev/null; then
+    pass "B10: multi-param generics (compiled parity)"
+else
+    bad "B10: multi-param compiled parity"; cat "$TMP/gen_multi.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/gen_noinfer.ro" <<'EOF'
+rolang::import::<quickprt>
+build-> first<T>(xs: [T]) -> T { return xs[0]; }}
+stack->main() { prt_("{}", first([])); }}
+EOF
+expect_error "B10: uninferred type parameter is rejected" "$TMP/gen_noinfer.ro" \
+    "cannot infer type parameter 'T' for 'first'"
+
+cat > "$TMP/gen_arity.ro" <<'EOF'
+rolang::import::<quickprt>
+build-> getit<T>(x: T) -> T { return x; }}
+stack->main() { prt_("{}", getit<i64, string>(1)); }}
+EOF
+expect_error "B10: wrong number of type arguments is rejected" "$TMP/gen_arity.ro" \
+    "takes 1 type argument(s) but 2 were given"
+
+cat > "$TMP/gen_iface.ro" <<'EOF'
+rolang::import::<quickprt>
+interface Getter<T> {
+    build-> get(self) -> T;
+}}
+class Box<T> : Getter<T> {
+    mut value: T;
+}}
+roply Box {
+    build-> get(self) -> T { return self.value; }}
+}}
+build-> unwrap_get<T>(g: Getter<T>) -> T { return g.get(); }}
+stack->main() {
+    let b := Box(42);
+    let g: Getter<i64> = b;
+    prt_("iface={} infer={}", g.get(), unwrap_get(b));
+    let s: Box<string> = Box("hi");
+    prt_("str={}", s.get());
+}}
+EOF
+cat > "$TMP/gen_iface.expected" <<'EOF'
+iface=42 infer=42
+str=hi
+EOF
+expect_run "B10+: generic interfaces (interpreted)" "$TMP/gen_iface.ro" "$TMP/gen_iface.expected"
+if "$BIN" compile "$TMP/gen_iface.ro" -o "$TMP/gen_iface.bin" >/dev/null 2>&1 \
+   && "$TMP/gen_iface.bin" >"$TMP/gen_iface.native.out" 2>/dev/null \
+   && diff -q "$TMP/gen_iface.expected" "$TMP/gen_iface.native.out" >/dev/null; then
+    pass "B10+: generic interfaces (compiled parity)"
+else
+    bad "B10+: generic interfaces (compiled parity)"; cat "$TMP/gen_iface.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/gen_method.ro" <<'EOF'
+rolang::import::<quickprt>
+class Box<T> {
+    mut value: T;
+}}
+roply Box {
+    build-> get(self) -> T { return self.value; }}
+    build-> wrap<U>(x: U) -> Box<U> { return Box(x); }}
+    build-> first_or<U>(xs: [U], dflt: U) -> U {
+        if xs.len == 0 { return dflt; }}
+        return xs[0];
+    }}
+}}
+class SubBox<T> : Box<T> {
+    label: string;
+}}
+roply SubBox {
+    build-> wrap<U>(x: U) -> Box<U> { return Box(x); }}
+}}
+stack->main() {
+    let b := Box(42);
+    prt_("wrap={} first={} explicit={}", b.wrap("hi").get(), b.first_or([7, 8], 0), b.first_or<i64>([3], 9));
+    let s := SubBox(1, "L");
+    prt_("sub={}", s.wrap(99).get());
+}}
+EOF
+cat > "$TMP/gen_method.expected" <<'EOF'
+wrap=hi first=7 explicit=3
+sub=99
+EOF
+expect_run "B10+: generic methods (interpreted)" "$TMP/gen_method.ro" "$TMP/gen_method.expected"
+if "$BIN" compile "$TMP/gen_method.ro" -o "$TMP/gen_method.bin" >/dev/null 2>&1 \
+   && "$TMP/gen_method.bin" >"$TMP/gen_method.native.out" 2>/dev/null \
+   && diff -q "$TMP/gen_method.expected" "$TMP/gen_method.native.out" >/dev/null; then
+    pass "B10+: generic methods (compiled parity)"
+else
+    bad "B10+: generic methods (compiled parity)"; cat "$TMP/gen_method.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/gen_conflict.ro" <<'EOF'
+rolang::import::<quickprt>
+build-> pair<T>(a: T, b: T) -> T { return a; }}
+stack->main() { prt_("{}", pair(1, "x")); }}
+EOF
+expect_error "B10: conflicting inference is rejected" "$TMP/gen_conflict.ro" \
+    "cannot infer type arguments for 'pair'"
+
+cat > "$TMP/gen_bounds.ro" <<'EOF'
+rolang::import::<quickprt>
+interface Getter<T> { build-> get(self) -> T; }}
+class Box<T> : Getter<T> { mut value: T; }}
+roply Box { build-> get(self) -> T { return self.value; }} }}
+class Loud { w: string; }}
+build-> unwrap_bound<T, G: Getter<T>>(g: G) -> T { return g.get(); }}
+class Hold<T: Getter<i64>> { mut v: T; }}
+enum Maybe<T: Getter<i64>> { Some(T), None }}
+stack->main() {
+    let h: Hold<Box<i64>> = Hold(Box(1));
+    let m: Maybe<Box<i64>> = Maybe::Some(Box(2));
+    prt_("ok={} {} {}", unwrap_bound<i64, Box<i64>>(Box(9)), h.v.get(), m);
+}}
+EOF
+cat > "$TMP/gen_bounds.expected" <<'EOF'
+ok=9 1 Maybe<Box<i64>>::Some(Box<i64>{value: 2})
+EOF
+expect_run "B10+: bounds satisfied (interpreted)" "$TMP/gen_bounds.ro" "$TMP/gen_bounds.expected"
+if "$BIN" compile "$TMP/gen_bounds.ro" -o "$TMP/gen_bounds.bin" >/dev/null 2>&1 \
+   && "$TMP/gen_bounds.bin" >"$TMP/gen_bounds.native.out" 2>/dev/null \
+   && diff -q "$TMP/gen_bounds.expected" "$TMP/gen_bounds.native.out" >/dev/null; then
+    pass "B10+: bounds satisfied (compiled parity)"
+else
+    bad "B10+: bounds satisfied (compiled parity)"; cat "$TMP/gen_bounds.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/gen_boundbad.ro" <<'EOF'
+rolang::import::<quickprt>
+interface Getter<T> { build-> get(self) -> T; }}
+class Loud { w: string; }}
+build-> unwrap_bound<T, G: Getter<T>>(g: G) -> T { return g.get(); }}
+stack->main() { prt_("{}", unwrap_bound<i64, Loud>(Loud("x"))); }}
+EOF
+expect_error "B10+: bound violation is rejected" "$TMP/gen_boundbad.ro" \
+    "does not satisfy bound 'Getter<i64>'"
+
+cat > "$TMP/gen_lambda.ro" <<'EOF'
+rolang::import::<quickprt>
+interface Getter<T> { build-> get(self) -> T; }}
+class Box<T> : Getter<T> { mut value: T; }}
+roply Box {
+    build-> get(self) -> T { return self.value; }}
+    build-> typed(self) -> (T) -> T {
+        let h := |x: T| -> T { return x; }};
+        return h;
+    }}
+}}
+build-> cap<T>(seed: T) -> (i64) -> i64 {
+    let f := |x: i64| -> i64 { prt_("seed={}", seed); return x; }};
+    return f;
+}}
+stack->main() {
+    let id: (i64) -> i64 = |<T>|x: T| -> T { return x; }};
+    let ids: (string) -> string = |<T>|x: T| -> T { return x; }};
+    let direct := (|<T>|x: T| -> T { return x; }})(42);
+    let getit: (Box<i64>) -> i64 = |<T: Getter<i64>>|x: T| -> i64 { return x.get(); }};
+    let fact: (i64) -> i64 = |<T>|n: T| -> T { if n <= 1 { return 1; }} return n * fact(n - 1); }};
+    prt_("{} {} {} {} {}", id(7), ids("s"), direct, getit(Box(42)), fact(6));
+    prt_("enc={} {}", Box(0).typed()(3), Box("q").typed()("y"));
+    prt_("cap={}", cap("strseed")(9));
+    prt_("cap2={}", cap(3)(8));
+}}
+EOF
+cat > "$TMP/gen_lambda.expected" <<'EOF'
+7 s 42 42 720
+enc=3 y
+seed=strseed
+cap=9
+seed=3
+cap2=8
+EOF
+expect_run "B10+: generic lambdas (interpreted)" "$TMP/gen_lambda.ro" "$TMP/gen_lambda.expected"
+if "$BIN" compile "$TMP/gen_lambda.ro" -o "$TMP/gen_lambda.bin" >/dev/null 2>&1 \
+   && "$TMP/gen_lambda.bin" >"$TMP/gen_lambda.native.out" 2>/dev/null \
+   && diff -q "$TMP/gen_lambda.expected" "$TMP/gen_lambda.native.out" >/dev/null; then
+    pass "B10+: generic lambdas (compiled parity)"
+else
+    bad "B10+: generic lambdas (compiled parity)"; cat "$TMP/gen_lambda.native.out" 2>/dev/null
+fi
+
+cat > "$TMP/gen_lambda_noinfer.ro" <<'EOF'
+rolang::import::<quickprt>
+let gid := |<T>|x: T| -> T { return x; }};
+build-> apply(f: (i64) -> i64, x: i64) -> i64 { return f(x); }}
+build-> getid() -> (i64) -> i64 { return gid; }}
+stack->main() {
+    let id := gid;
+    let fact := |<T>|n: T| -> T { if n <= 1 { return 1; }} return n * fact(n - 1); }};
+    let mut m := |<T>|x: T| -> T { return x; }};
+    m = |<T>|x: T| -> T { return x; }};
+    prt_("{} {} {} {} {} {} {}", id(42), id("hi"), id(2.5), fact(6), apply(id, 21), getid()(9), m("s"));
+}}
+EOF
+cat > "$TMP/gen_lambda_noinfer.expected" <<'EOF'
+42 hi 2.5 720 21 9 s
+EOF
+expect_run "B10+: stored generic lambdas (interpreted)" "$TMP/gen_lambda_noinfer.ro" "$TMP/gen_lambda_noinfer.expected"
+if "$BIN" compile "$TMP/gen_lambda_noinfer.ro" -o "$TMP/gen_lambda_noinfer.bin" >/dev/null 2>&1 \
+   && "$TMP/gen_lambda_noinfer.bin" >"$TMP/gen_lambda_noinfer.native.out" 2>/dev/null \
+   && diff -q "$TMP/gen_lambda_noinfer.expected" "$TMP/gen_lambda_noinfer.native.out" >/dev/null; then
+    pass "B10+: stored generic lambdas (compiled parity)"
+else
+    bad "B10+: stored generic lambdas (compiled parity)"; cat "$TMP/gen_lambda_noinfer.native.out" 2>/dev/null
+fi
+
+# --- generic entry point (B10+) -----------------------------------------
+cat > "$TMP/gen_main.ro" <<'EOF'
+rolang::import::<quickprt>
+class Box<T> { mut v: T; }}
+roply Box { build-> get(self) -> T { return self.v; }} }}
+build-> show<T>(x: T) -> T { return x; }}
+stack->main<T>() {
+    let b := Box(42);
+    prt_("v={} show={}", b.get(), show<T>(7));
+}}
+EOF
+cat > "$TMP/gen_main.expected" <<'EOF'
+v=42 show=7
+EOF
+"$BIN" run "$TMP/gen_main.ro" --main-types i64 >"$TMP/gen_main.out" 2>/dev/null
+if diff -q "$TMP/gen_main.expected" "$TMP/gen_main.out" >/dev/null; then
+    pass "B10+: generic main --main-types (interpreted)"
+else
+    bad "B10+: generic main --main-types (interpreted)"; cat "$TMP/gen_main.out" 2>/dev/null
+fi
+if "$BIN" compile "$TMP/gen_main.ro" --main-types i64 -o "$TMP/gen_main.bin" >/dev/null 2>&1 \
+   && "$TMP/gen_main.bin" >"$TMP/gen_main.native.out" 2>/dev/null \
+   && diff -q "$TMP/gen_main.expected" "$TMP/gen_main.native.out" >/dev/null; then
+    pass "B10+: generic main --main-types (compiled parity)"
+else
+    bad "B10+: generic main --main-types (compiled parity)"; cat "$TMP/gen_main.native.out" 2>/dev/null
+fi
+expect_error "B10+: generic main without --main-types is rejected" "$TMP/gen_main.ro" \
+    "generic entry point 'main' takes 1 type argument(s) but 0 were given"
+
+# --- CLI builder (CLI import) -------------------------------------------
+cat > "$TMP/cli.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<CLI>
+
+let mut saved: string = "";
+
+stack->main() {
+    cli "deploy" about "ship things" {
+        command "push" about "push to prod" {
+            flag "force" about "skip checks"
+            option "env" about "target env" default "staging"
+            argument "target" about "what to push"
+            if force {
+                prt_("FORCE push {} to {}", target, env);
+              }
+            } else {
+                prt_("push {} to {}", target, env);
+              }
+            }
+          }
+        }
+        command "status" about "show status" {
+            prt_("all systems go");
+          }
+        }
+        command "keep" about "remember env" {
+            option "env" about "target env" default "kept"
+            saved = env;
+          }
+        }
+      }
+    }
+    prt_("saved={}", saved);
+  }
+}
+EOF
+cli_case() {
+    # $1 = label, rest = args
+    local label="$1"; shift
+    "$BIN" run "$TMP/cli.ro" "$@" >"$TMP/cli_i.out" 2>"$TMP/cli_i.err"; local ie=$?
+    "$BIN" compile "$TMP/cli.ro" -o "$TMP/cli.bin" >/dev/null 2>&1
+    "$TMP/cli.bin" "$@" >"$TMP/cli_n.out" 2>"$TMP/cli_n.err"; local ne=$?
+    if [ "$ie" = "$ne" ] && diff -q "$TMP/cli_i.out" "$TMP/cli_n.out" >/dev/null \
+       && diff -q "$TMP/cli_i.err" "$TMP/cli_n.err" >/dev/null; then
+        pass "CLI: $label (interp==native, exit $ie)"
+    else
+        bad "CLI: $label (interp=$ie native=$ne)"
+        diff "$TMP/cli_i.out" "$TMP/cli_n.out" 2>/dev/null | head -5
+        diff "$TMP/cli_i.err" "$TMP/cli_n.err" 2>/dev/null | head -5
+    fi
+}
+cli_case "push with option" push app --env prod
+cli_case "push default option" push app
+cli_case "push force flag" push app --force
+cli_case "status command" status
+cli_case "keep retains option past cli block" keep --env hello
+cli_case "no args prints usage" 
+cli_case "--help prints usage" --help
+cli_case "command --help" push --help
+cli_case "unknown command" bogus
+cli_case "missing argument" push
+cli_case "unknown option" push app --bogus
+
+# --- GUI windows (GUI import) --------------------------------------------
+cat > "$TMP/gui.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<GUI>
+
+let mut saved: string = "";
+
+stack->main() {
+    window "Counter" about "a tiny greeter" {
+        label "Who are you?" as greeting
+        entry "Name" as name default "Ada"
+        checkbox "Subscribe" as subscribed checked
+        button "Greet" {
+            greeting = "Hello, " + name + "!";
+            prt_("greeting={}", greeting);
+          }
+        }
+        button "Quit" {
+            saved = name;
+            close;
+          }
+        }
+      }
+    }
+    prt_("saved={}", saved);
+  }
+}
+EOF
+ROLANG_GUI_HEADLESS=1 "$BIN" run "$TMP/gui.ro" >"$TMP/gui_i.out" 2>"$TMP/gui_i.err"; gie=$?
+"$BIN" compile "$TMP/gui.ro" -o "$TMP/gui.bin" >/dev/null 2>&1
+ROLANG_GUI_HEADLESS=1 "$TMP/gui.bin" >"$TMP/gui_n.out" 2>"$TMP/gui_n.err"; gne=$?
+if [ "$gie" = "$gne" ] && diff -q "$TMP/gui_i.out" "$TMP/gui_n.out" >/dev/null \
+   && diff -q "$TMP/gui_i.err" "$TMP/gui_n.err" >/dev/null \
+   && grep -q "window: Counter" "$TMP/gui_i.out" \
+   && grep -q "saved=" "$TMP/gui_i.out"; then
+    pass "GUI: headless transcript interp==native (exit $gie)"
+else
+    bad "GUI: headless transcript parity (interp=$gie native=$gne)"
+    diff "$TMP/gui_i.out" "$TMP/gui_n.out" 2>/dev/null | head -8
+fi
+cat > "$TMP/gui_noimport.ro" <<'EOF'
+stack->main() {
+    window "X" {
+        button "OK" {
+            close;
+          }
+        }
+      }
+    }
+  }
+}
+EOF
+expect_error "GUI: window without import is rejected" "$TMP/gui_noimport.ro" \
+    "window blocks need the GUI import"
+cat > "$TMP/gui_dup.ro" <<'EOF'
+rolang::import::<GUI>
+stack->main() {
+    window "X" {
+        entry "A" as dup
+        entry "B" as dup
+      }
+    }
+  }
+}
+EOF
+expect_error "GUI: duplicate widget variable is rejected" "$TMP/gui_dup.ro" \
+    "duplicate widget variable 'dup'"
+cat > "$TMP/gui_return.ro" <<'EOF'
+rolang::import::<GUI>
+stack->main() {
+    window "X" {
+        button "OK" {
+            return;
+          }
+        }
+      }
+    }
+  }
+}
+EOF
+expect_error "GUI: return in a button is rejected (use close;)" "$TMP/gui_return.ro" \
+    "use 'close;' to close the window"
+# No display anywhere: both engines must fail identically (exit 10).
+env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" run "$TMP/gui.ro" >"$TMP/gd_i.out" 2>"$TMP/gd_i.err"; gdie=$?
+env -u DISPLAY -u WAYLAND_DISPLAY "$TMP/gui.bin" >"$TMP/gd_n.out" 2>"$TMP/gd_n.err"; gdne=$?
+if [ "$gdie" = "10" ] && [ "$gdne" = "10" ] \
+   && diff -q "$TMP/gd_i.err" "$TMP/gd_n.err" >/dev/null \
+   && grep -q "error\[state\]: cannot open display" "$TMP/gd_i.err"; then
+    pass "GUI: no-display error interp==native (exit 10)"
+else
+    bad "GUI: no-display error parity (interp=$gdie native=$gdne)"
+    diff "$TMP/gd_i.err" "$TMP/gd_n.err" 2>/dev/null | head -5
+fi
+
+# --- sockets (socket import) ----------------------------------------------
+cat > "$TMP/sock_server.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<socket>
+stack->main() {
+    set_server("127.0.0.1:19111") {
+        accept;
+        receive as msg;
+        prt_("server got: {}", msg);
+        send "pong";
+        close;
+      }
+    }
+    prt_("server done");
+  }
+}
+EOF
+cat > "$TMP/sock_client.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<socket>
+stack->main() {
+    set_client("127.0.0.1:19111") {
+        connect;
+        send "ping";
+        receive as reply;
+        prt_("client got: {}", reply);
+        close;
+      }
+    }
+    prt_("client done");
+  }
+}
+EOF
+"$BIN" compile "$TMP/sock_server.ro" -o "$TMP/sock_server.bin" >/dev/null 2>&1
+"$BIN" compile "$TMP/sock_client.ro" -o "$TMP/sock_client.bin" >/dev/null 2>&1
+timeout 10 "$BIN" run "$TMP/sock_server.ro" >"$TMP/sock_s1.out" 2>"$TMP/sock_s1.err" & spid=$!
+sleep 1
+timeout 10 "$TMP/sock_client.bin" >"$TMP/sock_c1.out" 2>"$TMP/sock_c1.err"; scrc=$?
+wait $spid; ssr=$?
+timeout 10 "$TMP/sock_server.bin" >"$TMP/sock_s2.out" 2>"$TMP/sock_s2.err" & spid=$!
+sleep 1
+timeout 10 "$BIN" run "$TMP/sock_client.ro" >"$TMP/sock_c2.out" 2>"$TMP/sock_c2.err"; scrc2=$?
+wait $spid; ssr2=$?
+if [ "$ssr" = 0 ] && [ "$scrc" = 0 ] && [ "$ssr2" = 0 ] && [ "$scrc2" = 0 ] \
+   && diff -q "$TMP/sock_s1.out" "$TMP/sock_s2.out" >/dev/null \
+   && diff -q "$TMP/sock_c1.out" "$TMP/sock_c2.out" >/dev/null \
+   && grep -q "server got: ping" "$TMP/sock_s1.out" \
+   && grep -q "client got: pong" "$TMP/sock_c1.out"; then
+    pass "socket: loopback interp-server/native-client and native-server/interp-client agree"
+else
+    bad "socket: loopback parity (s1=$ssr c1=$scrc s2=$ssr2 c2=$scrc2)"
+    cat "$TMP/sock_s1.out" "$TMP/sock_c1.out" "$TMP/sock_s1.err" "$TMP/sock_c1.err" 2>/dev/null
+    cat "$TMP/sock_s2.out" "$TMP/sock_c2.out" "$TMP/sock_s2.err" "$TMP/sock_c2.err" 2>/dev/null
+fi
+cat > "$TMP/sock_noimport.ro" <<'EOF'
+stack->main() {
+    set_client("127.0.0.1:9000") {
+        connect;
+      }
+    }
+  }
+}
+EOF
+expect_error "socket: set_client without import is rejected" "$TMP/sock_noimport.ro" \
+    "set_client/set_server blocks need the socket import"
+cat > "$TMP/sock_wrongop.ro" <<'EOF'
+rolang::import::<socket>
+stack->main() {
+    set_server("127.0.0.1:9000") {
+        connect;
+      }
+    }
+  }
+}
+EOF
+expect_error "socket: connect in a server is rejected" "$TMP/sock_wrongop.ro" \
+    "'connect;' is for clients"
+cat > "$TMP/sock_host.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    prt_("{}", hostname());
+  }
+}
+EOF
+expect_error "socket: hostname without import is rejected" "$TMP/sock_host.ro" \
+    "'hostname' needs the socket import"
+# Connect to a port nobody listens on: identical failure in both engines.
+cat > "$TMP/sock_refused.ro" <<'EOF'
+rolang::import::<socket>
+stack->main() {
+    set_client("127.0.0.1:19199") {
+        connect;
+      }
+    }
+  }
+}
+EOF
+"$BIN" run "$TMP/sock_refused.ro" >"$TMP/sr_i.out" 2>"$TMP/sr_i.err"; srie=$?
+"$BIN" compile "$TMP/sock_refused.ro" -o "$TMP/sock_refused.bin" >/dev/null 2>&1
+"$TMP/sock_refused.bin" >"$TMP/sr_n.out" 2>"$TMP/sr_n.err"; srne=$?
+if [ "$srie" = 8 ] && [ "$srne" = 8 ] && diff -q "$TMP/sr_i.err" "$TMP/sr_n.err" >/dev/null \
+   && grep -q "error\[network\]: could not connect" "$TMP/sr_i.err"; then
+    pass "socket: refused connection interp==native (exit 8)"
+else
+    bad "socket: refused connection parity (interp=$srie native=$srne)"
+    cat "$TMP/sr_i.err" "$TMP/sr_n.err" 2>/dev/null
+fi
+
+# --- ESP32 mod (rolang::mod::<esp32>) --------------------------------------
+cat > "$TMP/esp.ro" <<'EOF'
+rolang::mod::<esp32>
+rolang::import::<quickprt>
+let mut boots: i64 = 0;
+stack->main() {
+    esp32 {
+        pin 2 as output;
+        led on pin 2;
+        read pin 2 as level;
+        prt_("led={}", level);
+        set analog pin 34 to 2048;
+        read analog pin 34 as raw;
+        prt_("analog={}", raw);
+        set temperature to 24.5;
+        read temperature as temp;
+        prt_("temp={}", temp);
+        wifi connect "home" "secret";
+        wifi status as ws;
+        prt_("wifi={}", ws);
+        simulate i2c 104 with "pong";
+        i2c begin;
+        i2c receive from 104 as data;
+        prt_("i2c={}", data);
+        spi begin;
+        spi send "xy";
+        spi receive as echoed;
+        prt_("spi={}", echoed);
+        touch pin 4;
+        read touch pin 4 as touched;
+        prt_("touch={}", touched);
+        serial print "hello from ESP32";
+        every 1 milliseconds 2 times {
+            prt_("tick");
+          }
+        }
+        boots += 1;
+        if boots < 2 {
+            restart;
+          }
+        }
+        deep sleep;
+        prt_("unreachable");
+      }
+    }
+    prt_("boots={}", boots);
+  }
+}
+EOF
+"$BIN" run "$TMP/esp.ro" >"$TMP/esp_i.out" 2>"$TMP/esp_i.err"; eie=$?
+"$BIN" compile "$TMP/esp.ro" -o "$TMP/esp.bin" >/dev/null 2>&1
+"$TMP/esp.bin" >"$TMP/esp_n.out" 2>"$TMP/esp_n.err"; ene=$?
+if [ "$eie" = "$ene" ] && diff -q "$TMP/esp_i.out" "$TMP/esp_n.out" >/dev/null \
+   && diff -q "$TMP/esp_i.err" "$TMP/esp_n.err" >/dev/null \
+   && grep -q "analog=2048" "$TMP/esp_i.out" \
+   && grep -q "boots=2" "$TMP/esp_i.out"; then
+    pass "ESP32: simulated device program interp==native (restart + deep sleep)"
+else
+    bad "ESP32: simulated device parity (interp=$eie native=$ene)"
+    diff "$TMP/esp_i.out" "$TMP/esp_n.out" 2>/dev/null | head -10
+    cat "$TMP/esp_n.err" 2>/dev/null | head -5
+fi
+cat > "$TMP/esp_badpin.ro" <<'EOF'
+rolang::mod::<esp32>
+stack->main() {
+    esp32 {
+        pin 99 as output;
+      }
+    }
+  }
+}
+EOF
+"$BIN" run "$TMP/esp_badpin.ro" >"$TMP/ebp_i.out" 2>"$TMP/ebp_i.err"; ebie=$?
+"$BIN" compile "$TMP/esp_badpin.ro" -o "$TMP/esp_badpin.bin" >/dev/null 2>&1
+"$TMP/esp_badpin.bin" >"$TMP/ebp_n.out" 2>"$TMP/ebp_n.err"; ebne=$?
+if [ "$ebie" = 5 ] && [ "$ebne" = 5 ] && diff -q "$TMP/ebp_i.err" "$TMP/ebp_n.err" >/dev/null \
+   && grep -q "error\[range\]: pin 99 is out of range" "$TMP/ebp_i.err"; then
+    pass "ESP32: pin range error interp==native (exit 5)"
+else
+    bad "ESP32: pin range parity (interp=$ebie native=$ebne)"
+    cat "$TMP/ebp_i.err" "$TMP/ebp_n.err" 2>/dev/null
+fi
+cat > "$TMP/esp_nomad.ro" <<'EOF'
+stack->main() {
+    esp32 {
+        pin 2 as output;
+      }
+    }
+  }
+}
+EOF
+expect_error "ESP32: block without mod is rejected" "$TMP/esp_nomad.ro" \
+    "rolang::mod::<esp32>"
+cat > "$TMP/esp_duty.ro" <<'EOF'
+rolang::mod::<esp32>
+stack->main() {
+    esp32 {
+        pwm pin 4 duty 300;
+      }
+    }
+  }
+}
+EOF
+"$BIN" run "$TMP/esp_duty.ro" >"$TMP/ed_i.out" 2>"$TMP/ed_i.err"; edie=$?
+"$BIN" compile "$TMP/esp_duty.ro" -o "$TMP/esp_duty.bin" >/dev/null 2>&1
+"$TMP/esp_duty.bin" >"$TMP/ed_n.out" 2>"$TMP/ed_n.err"; edne=$?
+if [ "$edie" = 5 ] && [ "$edne" = 5 ] && diff -q "$TMP/ed_i.err" "$TMP/ed_n.err" >/dev/null \
+   && grep -q "pwm duty 300 is out of range" "$TMP/ed_i.err"; then
+    pass "ESP32: pwm duty range error interp==native (exit 5)"
+else
+    bad "ESP32: pwm duty parity (interp=$edie native=$edne)"
+    cat "$TMP/ed_i.err" "$TMP/ed_n.err" 2>/dev/null
+fi
+
+# --- Arduino + Raspberry Pi mods -------------------------------------------
+cat > "$TMP/ard.ro" <<'EOF'
+rolang::mod::<arduino>
+rolang::import::<quickprt>
+let mut blinks: i64 = 0;
+stack->main() {
+    arduino {
+        setup {
+            pin 13 as output;
+            serial begin 9600;
+            prt_("setup done");
+          }
+        }
+        loop {
+            led on pin 13;
+            wait 1 milliseconds;
+            led off pin 13;
+            set analog A0 to 777;
+            read analog A0 as raw;
+            serial print raw;
+            blinks += 1;
+            if blinks >= 2 {
+                deep sleep;
+              }
+            }
+          }
+        }
+      }
+    }
+    prt_("stopped after {}", blinks);
+  }
+}
+EOF
+"$BIN" run "$TMP/ard.ro" >"$TMP/ard_i.out" 2>"$TMP/ard_i.err"; aie=$?
+"$BIN" compile "$TMP/ard.ro" -o "$TMP/ard.bin" >/dev/null 2>&1
+"$TMP/ard.bin" >"$TMP/ard_n.out" 2>"$TMP/ard_n.err"; ane=$?
+if [ "$aie" = "$ane" ] && diff -q "$TMP/ard_i.out" "$TMP/ard_n.out" >/dev/null \
+   && grep -q "777" "$TMP/ard_i.out" && grep -q "stopped after 2" "$TMP/ard_i.out"; then
+    pass "Arduino: setup/loop sketch interp==native"
+else
+    bad "Arduino: sketch parity (interp=$aie native=$ane)"
+    cat "$TMP/ard_i.out" "$TMP/ard_n.out" "$TMP/ard_n.err" 2>/dev/null | head -12
+fi
+cat > "$TMP/rpi.ro" <<'EOF'
+rolang::mod::<raspberrypi>
+rolang::import::<quickprt>
+stack->main() {
+    raspberrypi {
+        pin 17 as output;
+        led on pin 17;
+        read pin 17 as level;
+        prt_("gpio17={}", level);
+        read temperature as cpu;
+        prt_("cpu={}", cpu);
+        camera capture "photo.jpg";
+        camera last as shot;
+        prt_("shot={}", shot);
+        display text "hello pi";
+        pwm pin 18 duty 200;
+        deep sleep;
+      }
+    }
+    prt_("done");
+  }
+}
+EOF
+"$BIN" run "$TMP/rpi.ro" >"$TMP/rpi_i.out" 2>"$TMP/rpi_i.err"; rie=$?
+"$BIN" compile "$TMP/rpi.ro" -o "$TMP/rpi.bin" >/dev/null 2>&1
+"$TMP/rpi.bin" >"$TMP/rpi_n.out" 2>"$TMP/rpi_n.err"; rne=$?
+if [ "$rie" = "$rne" ] && diff -q "$TMP/rpi_i.out" "$TMP/rpi_n.out" >/dev/null \
+   && grep -q "cpu=45" "$TMP/rpi_i.out" && grep -q "hello pi" "$TMP/rpi_i.out"; then
+    pass "Raspberry Pi: gpio/camera/display interp==native"
+else
+    bad "Raspberry Pi: parity (interp=$rie native=$rne)"
+    cat "$TMP/rpi_i.out" "$TMP/rpi_n.out" "$TMP/rpi_n.err" 2>/dev/null | head -12
+fi
+cat > "$TMP/rpi_analog.ro" <<'EOF'
+rolang::mod::<raspberrypi>
+stack->main() {
+    raspberrypi {
+        read analog pin 34 as raw;
+      }
+    }
+  }
+}
+EOF
+expect_error "Raspberry Pi: analog read is rejected (no ADC pins)" "$TMP/rpi_analog.ro" \
+    "raspberrypi has no analog input pins"
+cat > "$TMP/ard_touch.ro" <<'EOF'
+rolang::mod::<arduino>
+stack->main() {
+    arduino {
+        touch pin 4;
+      }
+    }
+  }
+}
+EOF
+expect_error "Arduino: touch pin is rejected (esp32 only)" "$TMP/ard_touch.ro" \
+    "touch pins exist only on esp32"
+cat > "$TMP/ard_range.ro" <<'EOF'
+rolang::mod::<arduino>
+stack->main() {
+    arduino {
+        pin 25 as output;
+      }
+    }
+  }
+}
+EOF
+"$BIN" run "$TMP/ard_range.ro" >"$TMP/ar_i.out" 2>"$TMP/ar_i.err"; arie=$?
+"$BIN" compile "$TMP/ard_range.ro" -o "$TMP/ard_range.bin" >/dev/null 2>&1
+"$TMP/ard_range.bin" >"$TMP/ar_n.out" 2>"$TMP/ar_n.err"; arne=$?
+if [ "$arie" = 5 ] && [ "$arne" = 5 ] && diff -q "$TMP/ar_i.err" "$TMP/ar_n.err" >/dev/null \
+   && grep -q "Arduino pins are 0-19" "$TMP/ar_i.err"; then
+    pass "Arduino: pin range error interp==native (exit 5)"
+else
+    bad "Arduino: pin range parity (interp=$arie native=$arne)"
+    cat "$TMP/ar_i.err" "$TMP/ar_n.err" 2>/dev/null
+fi
+printf 'rolang::mod::<pic>\nstack->main() {}\n' > "$TMP/badmod.ro"
+"$BIN" run "$TMP/badmod.ro" >"$TMP/bm.out" 2>"$TMP/bm.err"; bmrc=$?
+if [ "$bmrc" != 0 ] && grep -q "unknown mod 'pic'" "$TMP/bm.err" \
+   && grep -q "four mods, esp32, arduino, raspberrypi and code" "$TMP/bm.err"; then
+    pass "mods: unknown mod is rejected listing esp32/arduino/raspberrypi"
+else
+    bad "mods: unknown mod message"
+    cat "$TMP/bm.err" 2>/dev/null
+fi
+
+# --- string compound assignment (+= on var / field / element) -------------
+cat > "$TMP/strcat.ro" <<'EOF'
+rolang::import::<quickprt>
+class C { mut s: string; }
+}
+stack->main() {
+    let mut v := "a";
+    v += "b";
+    v += "c";
+    let c := C("x");
+    c.s += "y";
+    let mut xs: [string] = ["p"];
+    xs[0] += "q";
+    prt_("{} {} {}", v, c.s, xs[0]);
+  }
+}
+EOF
+printf 'abc xy pq\n' > "$TMP/strcat_expected.txt"
+expect_run "string += on var/field/element (interp)" "$TMP/strcat.ro" "$TMP/strcat_expected.txt"
+"$BIN" compile "$TMP/strcat.ro" -o "$TMP/strcat.bin" >/dev/null 2>&1
+"$TMP/strcat.bin" >"$TMP/strcat_native.out" 2>/dev/null
+if diff -q "$TMP/strcat_expected.txt" "$TMP/strcat_native.out" >/dev/null; then
+    pass "string += on var/field/element (native)"
+else
+    bad "string += (native)"
+    diff "$TMP/strcat_expected.txt" "$TMP/strcat_native.out" 2>/dev/null | head -5
+fi
+
+# --- filesys import ---------------------------------------------------------
+cat > "$TMP/fs_main.ro" <<EOF
+rolang::import::<filesys>
+rolang::import::<quickprt>
+stack->main() {
+    create_file("$TMP/fsdir/notes.txt");
+    write_file("hello");
+    write_file_newline(" world");
+    write_file_newline("second");
+    close_file;
+    read_text("$TMP/fsdir/notes.txt") as content;
+    prt_("content='{}'", content);
+    file_exists("$TMP/fsdir/notes.txt") as ok;
+    prt_("exists={}", ok);
+    file_size("$TMP/fsdir/notes.txt") as sz;
+    prt_("size={}", sz);
+    copy_file("$TMP/fsdir/notes.txt", "$TMP/fsdir/copy.txt");
+    list_files("$TMP/fsdir") as names;
+    prt_("files={}", names);
+    move_file("$TMP/fsdir/copy.txt", "$TMP/fsdir/moved.txt");
+    delete_file("$TMP/fsdir/moved.txt");
+    make_folder("$TMP/fsdir/sub");
+    list_files("$TMP/fsdir") as names2;
+    prt_("after={}", names2);
+    remove_folder("$TMP/fsdir/sub");
+  }
+}
+EOF
+rm -rf "$TMP/fsdir"; mkdir -p "$TMP/fsdir"
+"$BIN" run "$TMP/fs_main.ro" >"$TMP/fs_i.out" 2>"$TMP/fs_i.err"; fsie=$?
+"$BIN" compile "$TMP/fs_main.ro" -o "$TMP/fs_main.bin" >/dev/null 2>&1
+rm -rf "$TMP/fsdir"; mkdir -p "$TMP/fsdir"
+"$TMP/fs_main.bin" >"$TMP/fs_n.out" 2>"$TMP/fs_n.err"; fsne=$?
+if [ "$fsie" = "$fsne" ] && diff -q "$TMP/fs_i.out" "$TMP/fs_n.out" >/dev/null \
+   && diff -q "$TMP/fs_i.err" "$TMP/fs_n.err" >/dev/null \
+   && grep -q "size=19" "$TMP/fs_i.out" \
+   && grep -q "files=\[copy.txt, notes.txt\]" "$TMP/fs_i.out" \
+   && grep -q "after=\[notes.txt, sub\]" "$TMP/fs_i.out"; then
+    pass "filesys: create/write/read/list/copy/move/delete interp==native"
+else
+    bad "filesys: parity (interp=$fsie native=$fsne)"
+    diff "$TMP/fs_i.out" "$TMP/fs_n.out" 2>/dev/null | head -8
+    cat "$TMP/fs_i.err" "$TMP/fs_n.err" 2>/dev/null | head -8
+fi
+cat > "$TMP/fs_noimport.ro" <<'EOF'
+stack->main() {
+    create_file("x.txt");
+  }
+}
+EOF
+expect_error "filesys: create_file without import is rejected" "$TMP/fs_noimport.ro" \
+    "rolang::import::<filesys>"
+cat > "$TMP/fs_nowriteopen.ro" <<'EOF'
+rolang::import::<filesys>
+stack->main() {
+    write_file("nope");
+  }
+}
+EOF
+"$BIN" run "$TMP/fs_nowriteopen.ro" >"$TMP/fn_i.out" 2>"$TMP/fn_i.err"; fnie=$?
+"$BIN" compile "$TMP/fs_nowriteopen.ro" -o "$TMP/fs_nowriteopen.bin" >/dev/null 2>&1
+"$TMP/fs_nowriteopen.bin" >"$TMP/fn_n.out" 2>"$TMP/fn_n.err"; fnne=$?
+if [ "$fnie" = 10 ] && [ "$fnne" = 10 ] && diff -q "$TMP/fn_i.err" "$TMP/fn_n.err" >/dev/null \
+   && grep -q "no file is open" "$TMP/fn_i.err"; then
+    pass "filesys: write with nothing open interp==native (exit 10)"
+else
+    bad "filesys: no-open write parity (interp=$fnie native=$fnne)"
+    cat "$TMP/fn_i.err" "$TMP/fn_n.err" 2>/dev/null
+fi
+cat > "$TMP/fs_missing.ro" <<EOF
+rolang::import::<filesys>
+rolang::import::<quickprt>
+stack->main() {
+    read_text("$TMP/fsdir/definitely_missing.txt") as content;
+    prt_("never {}", content);
+  }
+}
+EOF
+"$BIN" run "$TMP/fs_missing.ro" >"$TMP/fm_i.out" 2>"$TMP/fm_i.err"; fmie=$?
+"$BIN" compile "$TMP/fs_missing.ro" -o "$TMP/fs_missing.bin" >/dev/null 2>&1
+"$TMP/fs_missing.bin" >"$TMP/fm_n.out" 2>"$TMP/fm_n.err"; fmne=$?
+if [ "$fmie" = 2 ] && [ "$fmne" = 2 ] && diff -q "$TMP/fm_i.err" "$TMP/fm_n.err" >/dev/null \
+   && grep -q "error\[file\]: could not read file" "$TMP/fm_i.err"; then
+    pass "filesys: missing read interp==native (exit 2)"
+else
+    bad "filesys: missing read parity (interp=$fmie native=$fmne)"
+    cat "$TMP/fm_i.err" "$TMP/fm_n.err" 2>/dev/null
+fi
+
+# --- AI import (simulated model; real server exercised manually) ----------
+cat > "$TMP/ai_main.ro" <<'EOF'
+rolang::import::<ai>
+rolang::import::<quickprt>
+stack->main() {
+    status as st;
+    prt_("status={}", st);
+    set system "Be terse.";
+    ask "Say hello in one word" as reply;
+    prt_("ask=[{}]", reply);
+    stream "Count to three" as tale;
+    prt_("");
+    prt_("stream len={}", tale.len);
+    embed "hello world" as v1;
+    embed "hello world" as v2;
+    similarity between v1 and v2 as score;
+    prt_("dims={} sim={:.4}", v1.len, score);
+    forget;
+    ask "again" as reply2;
+    prt_("again=[{}]", reply2);
+  }
+}
+EOF
+ROLANG_AI_SIM=1 "$BIN" run "$TMP/ai_main.ro" >"$TMP/ai_i.out" 2>"$TMP/ai_i.err"; aie=$?
+"$BIN" compile "$TMP/ai_main.ro" -o "$TMP/ai_main.bin" >/dev/null 2>&1
+ROLANG_AI_SIM=1 "$TMP/ai_main.bin" >"$TMP/ai_n.out" 2>"$TMP/ai_n.err"; ane=$?
+if [ "$aie" = "$ane" ] && diff -q "$TMP/ai_i.out" "$TMP/ai_n.out" >/dev/null \
+   && grep -q "status=simulated" "$TMP/ai_i.out" \
+   && grep -q "sim=1.0000" "$TMP/ai_i.out"; then
+    pass "AI: simulated ask/stream/embed/similarity interp==native"
+else
+    bad "AI: simulated parity (interp=$aie native=$ane)"
+    diff "$TMP/ai_i.out" "$TMP/ai_n.out" 2>/dev/null | head -8
+    cat "$TMP/ai_i.out" "$TMP/ai_n.err" 2>/dev/null | head -8
+fi
+cat > "$TMP/ai_noimport.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    ask "hi" as reply;
+    prt_("{}", reply);
+  }
+}
+EOF
+expect_error "AI: ask without import is rejected" "$TMP/ai_noimport.ro" \
+    "rolang::import::<ai>"
+cat > "$TMP/ai_unreachable.ro" <<'EOF'
+rolang::import::<ai>
+rolang::import::<quickprt>
+stack->main() {
+    model "qwen2.5:0.5b" at "http://127.0.0.1:9";
+    ask "hello" as reply;
+    prt_("never {}", reply);
+  }
+}
+EOF
+"$BIN" run "$TMP/ai_unreachable.ro" >"$TMP/au_i.out" 2>"$TMP/au_i.err"; auie=$?
+"$BIN" compile "$TMP/ai_unreachable.ro" -o "$TMP/ai_unreachable.bin" >/dev/null 2>&1
+"$TMP/ai_unreachable.bin" >"$TMP/au_n.out" 2>"$TMP/au_n.err"; aune=$?
+if [ "$auie" = 8 ] && [ "$aune" = 8 ] && diff -q "$TMP/au_i.err" "$TMP/au_n.err" >/dev/null \
+   && grep -q "error\[network\]: could not reach the AI server" "$TMP/au_i.err"; then
+    pass "AI: unreachable server interp==native (exit 8)"
+else
+    bad "AI: unreachable parity (interp=$auie native=$aune)"
+    cat "$TMP/au_i.err" "$TMP/au_n.err" 2>/dev/null
+fi
+
+# --- SQL import -------------------------------------------------------------
+cat > "$TMP/sql_main.ro" <<'EOF'
+rolang::import::<sql>
+rolang::import::<quickprt>
+stack->main() {
+    open_database(":memory:");
+    create table users (id integer primary key, name text, age integer);
+    insert into users values (1, "Ada", 36);
+    let who := "Bob";
+    insert into users (name, age) values (who, 31);
+    insert into users (name, age) values ("Cid", 17);
+    select name, age from users where age > 21 order by age {
+        prt_("row {} {}", name, age);
+      }
+    }
+    update users set age = 37 where id = 1;
+    select age from users where name = "Ada" {
+        prt_("ada age={}", age);
+      }
+    }
+    delete from users where age < 18;
+    select count(*) as n from users {
+        prt_("count={}", n);
+      }
+    }
+    close_database;
+    prt_("done");
+  }
+}
+EOF
+"$BIN" run "$TMP/sql_main.ro" >"$TMP/sql_i.out" 2>"$TMP/sql_i.err"; sqie=$?
+"$BIN" compile "$TMP/sql_main.ro" -o "$TMP/sql_main.bin" >/dev/null 2>&1
+"$TMP/sql_main.bin" >"$TMP/sql_n.out" 2>"$TMP/sql_n.err"; sqne=$?
+if [ "$sqie" = "$sqne" ] && diff -q "$TMP/sql_i.out" "$TMP/sql_n.out" >/dev/null \
+   && diff -q "$TMP/sql_i.err" "$TMP/sql_n.err" >/dev/null \
+   && grep -q "row Bob 31" "$TMP/sql_i.out" \
+   && grep -q "count=2" "$TMP/sql_i.out"; then
+    pass "SQL: create/insert/select/update/delete interp==native"
+else
+    bad "SQL: parity (interp=$sqie native=$sqne)"
+    diff "$TMP/sql_i.out" "$TMP/sql_n.out" 2>/dev/null | head -8
+    cat "$TMP/sql_n.err" 2>/dev/null | head -5
+fi
+cat > "$TMP/sql_noimport.ro" <<'EOF'
+stack->main() {
+    open_database(":memory:");
+  }
+}
+EOF
+expect_error "SQL: open_database without import is rejected" "$TMP/sql_noimport.ro" \
+    "rolang::import::<sql>"
+cat > "$TMP/sql_nodb.ro" <<'EOF'
+rolang::import::<sql>
+stack->main() {
+    create table t (a integer);
+  }
+}
+EOF
+"$BIN" run "$TMP/sql_nodb.ro" >"$TMP/sq_i.out" 2>"$TMP/sq_i.err"; sqie2=$?
+"$BIN" compile "$TMP/sql_nodb.ro" -o "$TMP/sql_nodb.bin" >/dev/null 2>&1
+"$TMP/sql_nodb.bin" >"$TMP/sq_n.out" 2>"$TMP/sq_n.err"; sqne2=$?
+if [ "$sqie2" = 10 ] && [ "$sqne2" = 10 ] && diff -q "$TMP/sq_i.err" "$TMP/sq_n.err" >/dev/null \
+   && grep -q "no database is open" "$TMP/sq_i.err"; then
+    pass "SQL: statement with no database open interp==native (exit 10)"
+else
+    bad "SQL: no-db parity (interp=$sqie2 native=$sqne2)"
+    cat "$TMP/sq_i.err" "$TMP/sq_n.err" 2>/dev/null
+fi
+cat > "$TMP/sql_badsql.ro" <<'EOF'
+rolang::import::<sql>
+rolang::import::<quickprt>
+stack->main() {
+    open_database(":memory:");
+    create table t (a integer);
+    select a from missing_table {
+        prt_("never {}", a);
+      }
+    }
+  }
+}
+EOF
+"$BIN" run "$TMP/sql_badsql.ro" >"$TMP/sb_i.out" 2>"$TMP/sb_i.err"; sbie=$?
+"$BIN" compile "$TMP/sql_badsql.ro" -o "$TMP/sql_badsql.bin" >/dev/null 2>&1
+"$TMP/sql_badsql.bin" >"$TMP/sb_n.out" 2>"$TMP/sb_n.err"; sbne=$?
+if [ "$sbie" = 10 ] && [ "$sbne" = 10 ] && diff -q "$TMP/sb_i.err" "$TMP/sb_n.err" >/dev/null \
+   && grep -q "sql error: no such table" "$TMP/sb_i.err"; then
+    pass "SQL: bad table interp==native (exit 10)"
+else
+    bad "SQL: bad sql parity (interp=$sbie native=$sbne)"
+    cat "$TMP/sb_i.err" "$TMP/sb_n.err" 2>/dev/null
+fi
+
+# --- systemproc import ------------------------------------------------------
+cat > "$TMP/sys_main.ro" <<'EOF'
+rolang::import::<systemproc>
+rolang::import::<quickprt>
+stack->main() {
+    platform as p;
+    machine as m;
+    system name as sn;
+    arguments as args;
+    argument count as na;
+    prt_("platform={} machine={} system={} argc={}", p, m, sn, na);
+    prt_("args={}", args);
+    set environment "ROLANG_TEST_VAR" to "hello-env";
+    environment "ROLANG_TEST_VAR" as val;
+    prt_("env={}", val);
+    environment "ROLANG_TEST_MISSING_XYZ" as miss;
+    prt_("missing='{}'", miss);
+    join path "/tmp" "sub/file.txt" as joined;
+    folder of "/a/b/c.txt" as dir;
+    file name of "/a/b/c.txt" as base;
+    prt_("joined={} dir={} base={}", joined, dir, base);
+    is file "/tmp/opencode/sys1.ro" as isf;
+    is folder "/tmp/opencode" as isdir;
+    prt_("isfile={} isfolder={}", isf, isdir);
+    run command "exit 3" as code;
+    prt_("run code={}", code);
+    rolang version as rv;
+    prt_("rolang={}", rv);
+    processor count as cpus;
+    process id as pid;
+    prt_("cpus>0={} pid>0={}", cpus > 0, pid > 0);
+    sleep 1 milliseconds;
+    prt_("done");
+  }
+}
+EOF
+"$BIN" run "$TMP/sys_main.ro" one two >"$TMP/sys_i.out" 2>"$TMP/sys_i.err"; syie=$?
+"$BIN" compile "$TMP/sys_main.ro" -o "$TMP/sys_main.bin" >/dev/null 2>&1
+"$TMP/sys_main.bin" one two >"$TMP/sys_n.out" 2>"$TMP/sys_n.err"; syne=$?
+if [ "$syie" = "$syne" ] && diff -q "$TMP/sys_i.out" "$TMP/sys_n.out" >/dev/null \
+   && diff -q "$TMP/sys_i.err" "$TMP/sys_n.err" >/dev/null \
+   && grep -q "platform=linux" "$TMP/sys_i.out" \
+   && grep -q "args=\[one, two\]" "$TMP/sys_i.out" \
+   && grep -q "run code=3" "$TMP/sys_i.out"; then
+    pass "systemproc: platform/args/env/paths/run interp==native"
+else
+    bad "systemproc: parity (interp=$syie native=$syne)"
+    diff "$TMP/sys_i.out" "$TMP/sys_n.out" 2>/dev/null | head -8
+    cat "$TMP/sys_n.err" 2>/dev/null | head -5
+fi
+cat > "$TMP/sys_exit.ro" <<'EOF'
+rolang::import::<systemproc>
+stack->main() {
+    exit with 7;
+  }
+}
+EOF
+"$BIN" run "$TMP/sys_exit.ro" >/dev/null 2>&1; syxe=$?
+"$BIN" compile "$TMP/sys_exit.ro" -o "$TMP/sys_exit.bin" >/dev/null 2>&1
+"$TMP/sys_exit.bin" >/dev/null 2>&1; syxe2=$?
+if [ "$syxe" = 7 ] && [ "$syxe2" = 7 ]; then
+    pass "systemproc: exit with 7 in both engines"
+else
+    bad "systemproc: exit code (interp=$syxe native=$syxe2)"
+fi
+cat > "$TMP/sys_noimport.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    platform as p;
+    prt_("{}", p);
+  }
+}
+EOF
+expect_error "systemproc: platform without import is rejected" "$TMP/sys_noimport.ro" \
+    "rolang::import::<systemproc>"
+
+# --- code mod (foreign blocks) ----------------------------------------------
+cat > "$TMP/code_main.ro" <<'EOF'
+rolang::mod::<code>
+rolang::import::<quickprt>
+build-> editor() -> code {
+    start_coding("python") {
+        x = 41
+        print("hello from python", x + 1)
+    }
+    end_code();
+  }
+}
+stack->main() {
+    let src: code = editor();
+    prt_("returned {} chars", src.len);
+    start_coding("c") {
+        #include <stdio.h>
+        int main(void) { printf("hello from c %d\n", 41 + 1); return 0; }
+    }
+    prt_("done");
+  }
+}
+EOF
+"$BIN" run "$TMP/code_main.ro" >"$TMP/code_i.out" 2>"$TMP/code_i.err"; cdie=$?
+"$BIN" compile "$TMP/code_main.ro" -o "$TMP/code_main.bin" >/dev/null 2>&1
+"$TMP/code_main.bin" >"$TMP/code_n.out" 2>"$TMP/code_n.err"; cdne=$?
+if [ "$cdie" = "$cdne" ] && diff -q "$TMP/code_i.out" "$TMP/code_n.out" >/dev/null \
+   && grep -q "hello from python 42" "$TMP/code_i.out" \
+   && grep -q "hello from c 42" "$TMP/code_i.out" \
+   && grep -q "returned 41 chars" "$TMP/code_i.out"; then
+    pass "code mod: python+c blocks interp==native, end_code returns source"
+else
+    bad "code mod: parity (interp=$cdie native=$cdne)"
+    diff "$TMP/code_i.out" "$TMP/code_n.out" 2>/dev/null | head -8
+    cat "$TMP/code_n.err" 2>/dev/null | head -5
+fi
+cat > "$TMP/code_nomod.ro" <<'EOF'
+rolang::import::<quickprt>
+build-> f() -> code {
+    start_coding("python") {
+        print("hi")
+    }
+    end_code();
+  }
+}
+stack->main() {
+    prt_("{}", f());
+  }
+}
+EOF
+expect_error "code mod: start_coding without mod is rejected" "$TMP/code_nomod.ro" \
+    "rolang::mod::<code>"
+cat > "$TMP/code_badlang.ro" <<'EOF'
+rolang::mod::<code>
+stack->main() {
+    start_coding("java") {
+        x
+    }
+  }
+}
+EOF
+expect_error "code mod: unknown language is rejected" "$TMP/code_badlang.ro" \
+    "start_coding supports python, c, c++, c#, golang and rust"
+
+# --- hashit import -----------------------------------------------------------
+cat > "$TMP/hash_main.ro" <<'EOF'
+rolang::import::<hashit>
+rolang::import::<quickprt>
+stack->main() {
+    hash "sha256" of "hello" as h;
+    prt_("sha256={}", h);
+    hash "md5" of "hello" as m;
+    prt_("md5={}", m);
+    start hash "sha256" as acc;
+    add to acc "hel";
+    add to acc "lo";
+    hex of acc as acchex;
+    prt_("match={}", acchex == h);
+    digest of acc as bytes;
+    prt_("bytes len={} first={}", bytes.len, bytes[0]);
+    copy hash acc as acc2;
+    hex of acc2 as acc2hex;
+    prt_("copy={}", acc2hex == acchex);
+    derive key from "password" with salt "salt" for 100000 rounds as key;
+    prt_("pbkdf2={}", key);
+    derive scrypt key from "password" with salt "salt" as skey;
+    prt_("scrypt len={}", skey.len);
+  }
+}
+EOF
+"$BIN" run "$TMP/hash_main.ro" >"$TMP/hash_i.out" 2>"$TMP/hash_i.err"; hie=$?
+"$BIN" compile "$TMP/hash_main.ro" -o "$TMP/hash_main.bin" >/dev/null 2>&1
+"$TMP/hash_main.bin" >"$TMP/hash_n.out" 2>"$TMP/hash_n.err"; hne=$?
+if [ "$hie" = "$hne" ] && diff -q "$TMP/hash_i.out" "$TMP/hash_n.out" >/dev/null \
+   && grep -q "sha256=2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" "$TMP/hash_i.out" \
+   && grep -q "pbkdf2=0394a2ede332c9a13eb82e9b24631604c31df978b4e2f0fbd2c549944f9d79a5" "$TMP/hash_i.out" \
+   && grep -q "copy=true" "$TMP/hash_i.out"; then
+    pass "hashit: oneshot/incremental/copy/pbkdf2/scrypt interp==native"
+else
+    bad "hashit: parity (interp=$hie native=$hne)"
+    diff "$TMP/hash_i.out" "$TMP/hash_n.out" 2>/dev/null | head -8
+    cat "$TMP/hash_n.err" 2>/dev/null | head -5
+fi
+cat > "$TMP/hash_noimport.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    hash "sha256" of "hello" as h;
+    prt_("{}", h);
+  }
+}
+EOF
+expect_error "hashit: hash without import is rejected" "$TMP/hash_noimport.ro" \
+    "rolang::import::<hashit>"
+cat > "$TMP/hash_bad.ro" <<'EOF'
+rolang::import::<hashit>
+stack->main() {
+    hash "nope1" of "hello" as h;
+  }
+}
+EOF
+"$BIN" run "$TMP/hash_bad.ro" >"$TMP/hb_i.out" 2>"$TMP/hb_i.err"; hbie=$?
+"$BIN" compile "$TMP/hash_bad.ro" -o "$TMP/hash_bad.bin" >/dev/null 2>&1
+"$TMP/hash_bad.bin" >"$TMP/hb_n.out" 2>"$TMP/hb_n.err"; hbne=$?
+if [ "$hbie" = 10 ] && [ "$hbne" = 10 ] && diff -q "$TMP/hb_i.err" "$TMP/hb_n.err" >/dev/null \
+   && grep -q "unknown hash algorithm" "$TMP/hb_i.err"; then
+    pass "hashit: unknown algorithm interp==native (exit 10)"
+else
+    bad "hashit: unknown algorithm parity (interp=$hbie native=$hbne)"
+    cat "$TMP/hb_i.err" "$TMP/hb_n.err" 2>/dev/null
+fi
+cat > "$TMP/hash_finished.ro" <<'EOF'
+rolang::import::<hashit>
+stack->main() {
+    start hash "sha256" as acc;
+    add to acc "x";
+    hex of acc as done;
+    add to acc "y";
+  }
+}
+EOF
+"$BIN" run "$TMP/hash_finished.ro" >"$TMP/hf_i.out" 2>"$TMP/hf_i.err"; hfie=$?
+"$BIN" compile "$TMP/hash_finished.ro" -o "$TMP/hash_finished.bin" >/dev/null 2>&1
+"$TMP/hash_finished.bin" >"$TMP/hf_n.out" 2>"$TMP/hf_n.err"; hfne=$?
+if [ "$hfie" = 10 ] && [ "$hfne" = 10 ] && diff -q "$TMP/hf_i.err" "$TMP/hf_n.err" >/dev/null \
+   && grep -q "hash is already finished" "$TMP/hf_i.err"; then
+    pass "hashit: add after finish interp==native (exit 10)"
+else
+    bad "hashit: finished parity (interp=$hfie native=$hfne)"
+    cat "$TMP/hf_i.err" "$TMP/hf_n.err" 2>/dev/null
+fi
+
+# --- json import -------------------------------------------------------------
+cat > "$TMP/json_main.ro" <<'EOF'
+rolang::import::<json>
+rolang::import::<quickprt>
+stack->main() {
+    from json "{\"name\": \"Ada\", \"age\": 36, \"tags\": [\"math\", \"code\"]}" as data;
+    let name: string = data.name;
+    let age: i64 = data.age;
+    let tag: string = data.tags[1];
+    prt_("{} {} {} {} {}", name, age, tag, data.tags.len, data.age + 1);
+    to json data as text;
+    prt_("text={}", text);
+    let lit = json {"ok": true, "score": 2.5};
+    to pretty json lit as pretty;
+    prt_("pretty ok={}", lit.ok);
+    write json file "json_out.json" with lit;
+    read json file "json_out.json" as loaded;
+    let score: f64 = loaded.score;
+    prt_("score={}", score);
+  }
+}
+EOF
+(cd "$TMP" && "$BIN" run "$TMP/json_main.ro" >"$TMP/json_i.out" 2>"$TMP/json_i.err"); jie=$?
+"$BIN" compile "$TMP/json_main.ro" -o "$TMP/json_main.bin" >/dev/null 2>&1
+(cd "$TMP" && "$TMP/json_main.bin" >"$TMP/json_n.out" 2>"$TMP/json_n.err"); jne=$?
+if [ "$jie" = "$jne" ] && diff -q "$TMP/json_i.out" "$TMP/json_n.out" >/dev/null \
+   && grep -q "Ada 36 code 2 37" "$TMP/json_i.out" \
+   && grep -q "score=2.5" "$TMP/json_i.out"; then
+    pass "json: parse/access/to/pretty/file round trip interp==native"
+else
+    bad "json: parity (interp=$jie native=$jne)"
+    diff "$TMP/json_i.out" "$TMP/json_n.out" 2>/dev/null | head -8
+    cat "$TMP/json_n.err" 2>/dev/null | head -5
+fi
+cat > "$TMP/json_noimport.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    from json "{}" as d;
+    prt_("x");
+  }
+}
+EOF
+expect_error "json: from json without import is rejected" "$TMP/json_noimport.ro" \
+    "rolang::import::<json>"
+cat > "$TMP/json_parseerr.ro" <<'EOF'
+rolang::import::<json>
+stack->main() {
+    from json "{bad}" as d;
+  }
+}
+EOF
+"$BIN" run "$TMP/json_parseerr.ro" >"$TMP/jp_i.out" 2>"$TMP/jp_i.err"; jpie=$?
+"$BIN" compile "$TMP/json_parseerr.ro" -o "$TMP/json_parseerr.bin" >/dev/null 2>&1
+"$TMP/json_parseerr.bin" >"$TMP/jp_n.out" 2>"$TMP/jp_n.err"; jpne=$?
+if [ "$jpie" = 6 ] && [ "$jpne" = 6 ] && diff -q "$TMP/jp_i.err" "$TMP/jp_n.err" >/dev/null \
+   && grep -q "error\[parse\]: invalid JSON at position 1" "$TMP/jp_i.err"; then
+    pass "json: parse error interp==native (exit 6)"
+else
+    bad "json: parse error parity (interp=$jpie native=$jpne)"
+    cat "$TMP/jp_i.err" "$TMP/jp_n.err" 2>/dev/null
+fi
+cat > "$TMP/json_missing.ro" <<'EOF'
+rolang::import::<json>
+stack->main() {
+    from json "{}" as d;
+    let x: string = d.name;
+  }
+}
+EOF
+"$BIN" run "$TMP/json_missing.ro" >"$TMP/jm_i.out" 2>"$TMP/jm_i.err"; jmie=$?
+"$BIN" compile "$TMP/json_missing.ro" -o "$TMP/json_missing.bin" >/dev/null 2>&1
+"$TMP/json_missing.bin" >"$TMP/jm_n.out" 2>"$TMP/jm_n.err"; jmne=$?
+if [ "$jmie" = 5 ] && [ "$jmne" = 5 ] && diff -q "$TMP/jm_i.err" "$TMP/jm_n.err" >/dev/null \
+   && grep -q "json object has no key" "$TMP/jm_i.err"; then
+    pass "json: missing key interp==native (exit 5)"
+else
+    bad "json: missing key parity (interp=$jmie native=$jmne)"
+    cat "$TMP/jm_i.err" "$TMP/jm_n.err" 2>/dev/null
+fi
+
+# --- concurrency import (thread/multiproc/asyncio) ---------------------------
+cat > "$TMP/conc_main.ro" <<'EOF'
+rolang::import::<thread/multiproc/asyncio>
+rolang::import::<quickprt>
+shared total = 0;
+make lock guard;
+make queue jobs;
+build-> square(x: i64) -> i64 {
+    return x * x;
+  }
+}
+build-> bump(n: i64) -> i64 {
+    for i in 0..n {
+        lock guard;
+        increase total by 1;
+        unlock guard;
+      }
+    }
+    return 0;
+  }
+}
+build-> producer(n: i64) -> i64 {
+    for i in 0..n {
+        put i into jobs;
+      }
+    }
+    return 0;
+  }
+}
+stack->main() {
+    start thread square(7) as t1;
+    result of t1 as a;
+    start process square(9) as p1;
+    wait for p1 as b;
+    start task square(11) as a1;
+    await a1 as c;
+    gather jobs t1, p1, a1 as all;
+    prt_("jobs {} {} {} {}", a, b, c, all);
+    run square in parallel process over [1, 2, 3, 4] as squares;
+    prt_("parallel={}", squares);
+    start thread bump(25) as w1;
+    start thread bump(25) as w2;
+    wait for w1;
+    wait for w2;
+    start process bump(10) as wp;
+    wait for wp;
+    read total as cur;
+    prt_("total={}", cur);
+    start thread producer(3) as prod;
+    wait for prod;
+    take from jobs as first;
+    size of jobs as left;
+    prt_("queue {} left={}", first, left);
+    worker count as cpus;
+    prt_("cpus={}", cpus > 0);
+    start timer square(2) after 1 milliseconds as tm;
+    await tm as tv;
+    prt_("timer={}", tv);
+  }
+}
+EOF
+"$BIN" run "$TMP/conc_main.ro" >"$TMP/conc_i.out" 2>"$TMP/conc_i.err"; cie=$?
+"$BIN" compile "$TMP/conc_main.ro" -o "$TMP/conc_main.bin" >/dev/null 2>&1
+timeout 60 "$TMP/conc_main.bin" >"$TMP/conc_n.out" 2>"$TMP/conc_n.err"; cne=$?
+if [ "$cie" = "$cne" ] && diff -q "$TMP/conc_i.out" "$TMP/conc_n.out" >/dev/null \
+   && grep -q "jobs 49 81 121 \[49, 81, 121\]" "$TMP/conc_i.out" \
+   && grep -q "parallel=\[1, 4, 9, 16\]" "$TMP/conc_i.out" \
+   && grep -q "total=60" "$TMP/conc_i.out" \
+   && grep -q "queue 0 left=2" "$TMP/conc_i.out" \
+   && grep -q "timer=4" "$TMP/conc_i.out"; then
+    pass "concurrency: thread/process/task/gather/parallel/shared/queue/timer interp==native"
+else
+    bad "concurrency: parity (interp=$cie native=$cne)"
+    diff "$TMP/conc_i.out" "$TMP/conc_n.out" 2>/dev/null | head -8
+    cat "$TMP/conc_i.err" "$TMP/conc_n.err" 2>/dev/null | head -8
+fi
+cat > "$TMP/conc_noimport.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    start thread f() as j;
+    prt_("x");
+  }
+}
+EOF
+expect_error "concurrency: start thread without import is rejected" "$TMP/conc_noimport.ro" \
+    "rolang::import::<thread/multiproc/asyncio>"
+cat > "$TMP/conc_cancel.ro" <<'EOF'
+rolang::import::<thread/multiproc/asyncio>
+build-> nap() -> i64 {
+    sleep for 5000 milliseconds;
+    return 99;
+  }
+}
+stack->main() {
+    start task nap() as j;
+    cancel j;
+    result of j as r;
+  }
+}
+EOF
+"$BIN" run "$TMP/conc_cancel.ro" >"$TMP/cc_i.out" 2>"$TMP/cc_i.err"; ccie=$?
+"$BIN" compile "$TMP/conc_cancel.ro" -o "$TMP/conc_cancel.bin" >/dev/null 2>&1
+timeout 30 "$TMP/conc_cancel.bin" >"$TMP/cc_n.out" 2>"$TMP/cc_n.err"; ccne=$?
+if [ "$ccie" = 10 ] && [ "$ccne" = 10 ] && diff -q "$TMP/cc_i.err" "$TMP/cc_n.err" >/dev/null \
+   && grep -q "task was canceled" "$TMP/cc_i.err"; then
+    pass "concurrency: canceled task result interp==native (exit 10)"
+else
+    bad "concurrency: cancel parity (interp=$ccie native=$ccne)"
+    cat "$TMP/cc_i.err" "$TMP/cc_n.err" 2>/dev/null
+fi
+
+# --- time import ---------------------------------------------------------------
+cat > "$TMP/time_main.ro" <<'EOF'
+rolang::import::<time>
+rolang::import::<quickprt>
+stack->main() {
+    parse time "%Y-%m-%d %H:%M:%S" from "2026-06-15 12:30:45" as t;
+    year of t as y;
+    month of t as mo;
+    day of t as d;
+    hour of t as h;
+    minute of t as mi;
+    second of t as se;
+    weekday of t as wd;
+    yearday of t as yd;
+    prt_("{}-{}-{} {}:{}:{} wd={} yd={}", y, mo, d, h, mi, se, wd, yd);
+    format time "%Y-%m-%d" from t as text;
+    readable time from t as read;
+    prt_("fmt={} read={}", text, read);
+    parse utc time "%Y-%m-%d %H:%M:%S" from "1970-01-01 00:00:00" as epoch;
+    prt_("epoch={}", epoch);
+    now as n;
+    monotonic as m;
+    performance counter as pc;
+    now in nanoseconds as ns;
+    prt_("clocks={}", n > 0 && m > 0 && pc > 0 && ns > 0);
+    sleep for 1 milliseconds;
+    sleep for 0.001 seconds;
+    prt_("slept");
+    timezone offset as tz;
+    observes daylight as od;
+    prt_("tz={}", tz == tz && od == od);
+  }
+}
+EOF
+"$BIN" run "$TMP/time_main.ro" >"$TMP/time_i.out" 2>"$TMP/time_i.err"; tie=$?
+"$BIN" compile "$TMP/time_main.ro" -o "$TMP/time_main.bin" >/dev/null 2>&1
+"$TMP/time_main.bin" >"$TMP/time_n.out" 2>"$TMP/time_n.err"; tne=$?
+if [ "$tie" = "$tne" ] && diff -q "$TMP/time_i.out" "$TMP/time_n.out" >/dev/null \
+   && grep -q "wd=0 yd=166" "$TMP/time_i.out" \
+   && grep -q "epoch=0" "$TMP/time_i.out" \
+   && grep -q "slept" "$TMP/time_i.out"; then
+    pass "time: parse/parts/format/clocks/sleep interp==native"
+else
+    bad "time: parity (interp=$tie native=$tne)"
+    diff "$TMP/time_i.out" "$TMP/time_n.out" 2>/dev/null | head -8
+    cat "$TMP/time_n.err" 2>/dev/null | head -5
+fi
+cat > "$TMP/time_noimport.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    now as t;
+    prt_("x");
+  }
+}
+EOF
+expect_error "time: now without import is rejected" "$TMP/time_noimport.ro" \
+    "rolang::import::<time>"
+cat > "$TMP/time_parseerr.ro" <<'EOF'
+rolang::import::<time>
+stack->main() {
+    parse time "%Y-%m-%d" from "not a date" as t;
+  }
+}
+EOF
+"$BIN" run "$TMP/time_parseerr.ro" >"$TMP/tp_i.out" 2>"$TMP/tp_i.err"; tpie=$?
+"$BIN" compile "$TMP/time_parseerr.ro" -o "$TMP/time_parseerr.bin" >/dev/null 2>&1
+"$TMP/time_parseerr.bin" >"$TMP/tp_n.out" 2>"$TMP/tp_n.err"; tpne=$?
+if [ "$tpie" = 6 ] && [ "$tpne" = 6 ] && diff -q "$TMP/tp_i.err" "$TMP/tp_n.err" >/dev/null \
+   && grep -q "error\[parse\]: could not parse" "$TMP/tp_i.err"; then
+    pass "time: parse error interp==native (exit 6)"
+else
+    bad "time: parse error parity (interp=$tpie native=$tpne)"
+    cat "$TMP/tp_i.err" "$TMP/tp_n.err" 2>/dev/null
+fi
+
+
+# --- linux execution (linux import) --------------------------------------
+printf 'print("hello from python")\n' > "$TMP/hello.py"
+printf '#!/bin/sh\necho hello from sh\n' > "$TMP/hello.sh"
+printf '#include <stdio.h>\nint main(void) { puts("hello from c"); return 0; }\n' > "$TMP/hello.c"
+cat > "$TMP/lx.ro" <<EOF
+rolang::import::<quickprt>
+rolang::import::<linux>
+stack->main() {
+    ex_cmd=["echo", "via cmd"];
+    ex_lang({$TMP/hello.py});
+    ex_lang=[{$TMP/hello.sh}];
+    ex_lang({$TMP/hello.c});
+    ex_cmd_&_lang=["echo", "combined", "{$TMP/hello.py}"];
+    let bad := ex_cmd(["false"]);
+    prt_("rc={}", bad);
+}}
+EOF
+cat > "$TMP/lx.expected" <<'EOF'
+via cmd
+hello from python
+hello from sh
+hello from c
+combined
+hello from python
+rc=1
+EOF
+if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
+    expect_run "linux: ex_cmd/ex_lang/combined (interpreted)" "$TMP/lx.ro" "$TMP/lx.expected"
+    if "$BIN" compile "$TMP/lx.ro" -o "$TMP/lx.bin" >/dev/null 2>&1 \
+       && "$TMP/lx.bin" >"$TMP/lx.native.out" 2>/dev/null \
+       && diff -q "$TMP/lx.expected" "$TMP/lx.native.out" >/dev/null; then
+        pass "linux: ex_cmd/ex_lang/combined (compiled parity)"
+    else
+        bad "linux: ex_cmd/ex_lang/combined (compiled parity)"; cat "$TMP/lx.native.out" 2>/dev/null
+    fi
+else
+    pass "linux: ex_cmd/ex_lang/combined (skipped: no python)"
+fi
+
+lx_lang_test() {
+    # $1 = tool, $2 = file, $3 = content, $4 = expected line, $5 = label
+    if command -v "$1" >/dev/null 2>&1; then
+        printf '%s\n' "$3" > "$TMP/$2"
+        cat > "$TMP/lx_one.ro" <<EOF
+rolang::import::<quickprt>
+rolang::import::<linux>
+stack->main() { ex_lang({$TMP/$2}); prt_("done"); }}
+EOF
+        printf '%s\ndone\n' "$4" > "$TMP/lx_one.expected"
+        expect_run "linux: $5 (interpreted)" "$TMP/lx_one.ro" "$TMP/lx_one.expected"
+        if "$BIN" compile "$TMP/lx_one.ro" -o "$TMP/lx_one.bin" >/dev/null 2>&1 \
+           && "$TMP/lx_one.bin" >"$TMP/lx_one.native.out" 2>/dev/null \
+           && diff -q "$TMP/lx_one.expected" "$TMP/lx_one.native.out" >/dev/null; then
+            pass "linux: $5 (compiled parity)"
+        else
+            bad "linux: $5 (compiled parity)"; cat "$TMP/lx_one.native.out" 2>/dev/null
+        fi
+    else
+        pass "linux: $5 (skipped: no $1)"
+    fi
+}
+lx_lang_test go hello.go 'package main
+import "fmt"
+func main() { fmt.Println("hello from go") }' "hello from go" go
+lx_lang_test node hello.js 'console.log("hello from js");' "hello from js" js
+lx_lang_test ruby hello.rb 'puts "hello from ruby"' "hello from ruby" ruby
+lx_lang_test perl hello.pl 'print "hello from perl\n";' "hello from perl" perl
+lx_lang_test lua hello.lua 'print("hello from lua")' "hello from lua" lua
+lx_lang_test c++ hello.cpp '#include <iostream>
+int main() { std::cout << "hello from cpp\n"; return 0; }' "hello from cpp" cpp
+lx_lang_test rustc hello.rs 'fn main() { println!("hello from rust"); }' "hello from rust" rust
+lx_lang_test php hello.php '<?php echo "hello from php\n";' "hello from php" php
+
+# --- ref-typed variable reassignment (codegen release-old-value) -------
+cat > "$TMP/reassign.ro" <<'EOF'
+rolang::import::<quickprt>
+class P { v: i64; }}
+stack->main() {
+    let mut p := P(1);
+    p = P(2);
+    prt_("{}", p.v);
+}}
+EOF
+cat > "$TMP/reassign.expected" <<'EOF'
+2
+EOF
+expect_run "ref var reassignment (interpreted)" "$TMP/reassign.ro" "$TMP/reassign.expected"
+if "$BIN" compile "$TMP/reassign.ro" -o "$TMP/reassign.bin" >/dev/null 2>&1 \
+   && "$TMP/reassign.bin" >"$TMP/reassign.native.out" 2>/dev/null \
+   && diff -q "$TMP/reassign.expected" "$TMP/reassign.native.out" >/dev/null; then
+    pass "ref var reassignment (compiled parity)"
+else
+    bad "ref var reassignment parity"; cat "$TMP/reassign.native.out" 2>/dev/null
+fi
+
+# --- formatting parity (B12) -----------------------------------------------
+cat > "$TMP/fmt.ro" <<'EOF'
+rolang::import::<quickprt>
+class Pt { x: i64; y: i64; }}
+stack->main() {
+    let neg := -255;
+    let big: u64 = 18446744073709551615;
+    let umax: u64 = 0 - 1;
+    let small: u32 = 42;
+    let pi := 3.14159265;
+    let word := "héllo";
+    let ch := 'A';
+    prt_("w8={:8} zw8={:08} negzw={:08} smallw={:8} smallz={:08}", neg, neg, neg, small, small);
+    prt_("big={} bigw={:24} bigz={:24}", big, big, big);
+    prt_("hex={:x} HEX={:X} alt={:#x} bin={:b} oct={:o} neghex={:x} negalt={:#x}", 255, 255, 255, 5, 8, neg, neg);
+    prt_("bighex={:x} umax={:x} prec={:.20x} negprec={:.5x}", big, umax, umax, neg);
+    prt_("radprec={:.4x} radwidth={:8x} radzero={:08x} negz={:08x} negaltz={:#08x}", 255, 255, 255, neg, neg);
+    prt_("precint={:.5} precneg={:.5} u64prec={:.5}", 42, neg, small);
+    prt_("float={} f2={:.2} f={:f} e={:e} E={:.3E} fw={:10} fzw={:010.2}", pi, pi, pi, pi, pi, pi, pi);
+    prt_("strw=[{:8}] strp={:.2} strwp=[{:8.2}] charw=[{:5}] charz={:05} boolw=[{:8}]", word, word, word, ch, ch, true);
+    prt_("f32={} f32w={:10.3}", 1.5, 1.5);
+    let fs: f32 = 0.1;
+    prt_("f32v={} {:.3}", fs, fs);
+    prt_("arr={} arrw=[{:10}] obj={}", [1, 2, 3], [1, 2], Pt(3, 4));
+}}
+EOF
+cat > "$TMP/fmt.expected" <<'EOF'
+w8=    -255 zw8=-0000255 negzw=-0000255 smallw=      42 smallz=00000042
+big=9223372036854775807 bigw=     9223372036854775807 bigz=     9223372036854775807
+hex=ff HEX=FF alt=0xff bin=101 oct=10 neghex=-ff negalt=-0xff
+bighex=7fffffffffffffff umax=ffffffffffffffff prec=0000ffffffffffffffff negprec=-000ff
+radprec=00ff radwidth=      ff radzero=000000ff negz=-00000ff negaltz=-0x000ff
+precint=00042 precneg=-00255 u64prec=00042
+float=3.14159265 f2=3.14 f=3.141593 e=3.141593e+00 E=3.142E+00 fw=3.14159265 fzw=0000003.14
+strw=[héllo  ] strp=hé strwp=[hé     ] charw=[A    ] charz=A     boolw=[true    ]
+f32=1.5 f32w=     1.500
+f32v=0.100000001490116 0.100
+arr=[1, 2, 3] arrw=[[1, 2]    ] obj=Pt{x: 3, y: 4}
+EOF
+expect_run "B12: format matrix (interpreted)" "$TMP/fmt.ro" "$TMP/fmt.expected"
+if "$BIN" compile "$TMP/fmt.ro" -o "$TMP/fmt.bin" >/dev/null 2>&1 \
+   && "$TMP/fmt.bin" >"$TMP/fmt.native.out" 2>/dev/null \
+   && diff -q "$TMP/fmt.expected" "$TMP/fmt.native.out" >/dev/null; then
+    pass "B12: format matrix (compiled parity)"
+else
+    bad "B12: format matrix compiled parity"; cat "$TMP/fmt.native.out" 2>/dev/null
+fi
+
+# Format-error parity: interp vs native stdout/stderr/exit must agree
+# exactly (compile may reject at check time with the same diagnostic).
+fmt_err_parity() {
+    local name="$1" file="$2"
+    "$BIN" run "$file" >"$TMP/fe_i.out" 2>"$TMP/fe_i.err"; local irc=$?
+    rm -f "$TMP/fe.bin"
+    if "$BIN" compile "$file" -o "$TMP/fe.bin" >"$TMP/fe_c.out" 2>"$TMP/fe_c.err" && [ -x "$TMP/fe.bin" ]; then
+        "$TMP/fe.bin" >"$TMP/fe_n.out" 2>"$TMP/fe_n.err"; local nrc=$?
+    else
+        local nrc=$?
+        cp "$TMP/fe_c.err" "$TMP/fe_n.err"
+        cp "$TMP/fe_i.out" "$TMP/fe_n.out"
+    fi
+    if [ "$irc" = "$nrc" ] && diff -q "$TMP/fe_i.out" "$TMP/fe_n.out" >/dev/null \
+       && diff -q "$TMP/fe_i.err" "$TMP/fe_n.err" >/dev/null; then
+        pass "$name"
+    else
+        bad "$name (interp rc=$irc native rc=$nrc)"
+        diff "$TMP/fe_i.err" "$TMP/fe_n.err" 2>/dev/null | head -5
+    fi
+}
+cat > "$TMP/fmt_err1.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() { prt_("{:q}", 42); }}
+EOF
+fmt_err_parity "B12: literal bad spec error parity" "$TMP/fmt_err1.ro"
+cat > "$TMP/fmt_err2.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() { prt_("{:x}", "hello"); }}
+EOF
+fmt_err_parity "B12: literal radix-on-string error parity" "$TMP/fmt_err2.ro"
+cat > "$TMP/fmt_err3.ro" <<'EOF'
+rolang::import::<quickprt>
+build-> show(fmt: string, x: i64) -> void {
+    defer prt_(fmt, x);
+}}
+stack->main() {
+    show("{:x}", 42);
+    show("{:q}", 42);
+}}
+EOF
+fmt_err_parity "B12: dynamic deferred bad spec error parity" "$TMP/fmt_err3.ro"
+
+# --- hardening: compile flags, quoting, TMPDIR (C) -------------------------
+if "$BIN" compile "$TMP/fmt.ro" -O0 -o "$TMP/fmt_o0.bin" >/dev/null 2>&1 \
+   && "$TMP/fmt_o0.bin" >"$TMP/fmt_o0.out" 2>/dev/null \
+   && diff -q "$TMP/fmt.expected" "$TMP/fmt_o0.out" >/dev/null; then
+    pass "C: compile -O0 parity"
+else
+    bad "C: compile -O0 parity"
+fi
+mkdir -p "$TMP/dir with spaces" "$TMP/ctmp"
+if TMPDIR="$TMP/ctmp" "$BIN" compile "$TMP/fmt.ro" -Os -g -o "$TMP/dir with spaces/prog" >/dev/null 2>&1 \
+   && "$TMP/dir with spaces/prog" >"$TMP/fmt_os.out" 2>/dev/null \
+   && diff -q "$TMP/fmt.expected" "$TMP/fmt_os.out" >/dev/null \
+   && [ -z "$(ls -A "$TMP/ctmp")" ]; then
+    pass "C: compile -Os -g, TMPDIR temp cleanup, quoted paths"
+else
+    bad "C: compile -Os -g/TMPDIR/quoting"
+fi
+
+# --- rolang fmt (D) ----------------------------------------------------------
+cat > "$TMP/fmt_in.ro" <<'EOF'
+rolang::import::<quickprt>
+enum SystemStatus {
+Operational,
+Warning,
+Offline
+}}
+build-> describe(s: string) -> string {
+if s == "x{" {
+return "brace } in string";
+}} else {
+return "plain";
+}}
+}}
+stack->main() {
+let s := describe("x{");
+
+
+prt_("{} // not comment", s);
+}}
+EOF
+cat > "$TMP/fmt_expected.ro" <<'EOF'
+rolang::import::<quickprt>
+enum SystemStatus {
+    Operational,
+    Warning,
+    Offline
+  }}
+build-> describe(s: string) -> string {
+    if s == "x{" {
+        return "brace } in string";
+      }} else {
+        return "plain";
+      }}
+  }}
+stack->main() {
+    let s := describe("x{");
+
+    prt_("{} // not comment", s);
+  }}
+EOF
+"$BIN" fmt --stdout "$TMP/fmt_in.ro" >"$TMP/fmt_got.ro" 2>/dev/null
+if diff -q "$TMP/fmt_expected.ro" "$TMP/fmt_got.ro" >/dev/null; then
+    pass "D: rolang fmt --stdout re-indents (braces in strings/comments safe)"
+else
+    bad "D: rolang fmt --stdout"; diff "$TMP/fmt_expected.ro" "$TMP/fmt_got.ro" 2>/dev/null | head -10
+fi
+if "$BIN" fmt --check "$TMP/fmt_in.ro" >/dev/null 2>&1; then
+    bad "D: rolang fmt --check rejects messy file"
+else
+    pass "D: rolang fmt --check rejects messy file"
+fi
+cp "$TMP/fmt_in.ro" "$TMP/fmt_rw.ro"
+if "$BIN" fmt "$TMP/fmt_rw.ro" >/dev/null 2>&1 \
+   && "$BIN" fmt --check "$TMP/fmt_rw.ro" >/dev/null 2>&1 \
+   && diff -q "$TMP/fmt_expected.ro" "$TMP/fmt_rw.ro" >/dev/null; then
+    pass "D: rolang fmt in-place + idempotent --check"
+else
+    bad "D: rolang fmt in-place"
+fi
+cat > "$TMP/fmt_space_in.ro" <<'EOF'
+rolang::import::<quickprt>
+build->f<T>(xs:[T])->T{return xs[0];}}
+struct_placeholder_never
+stack->main(){
+let x:=1+2*3;
+let ok:=x<10&&true||false;
+let f:=|v:i64|->i64{return v+1;}};
+let arr:=[1,2,3];
+prt_("{} {} {} {}",x,ok,f(41),arr[1]);
+}}
+EOF
+sed -i '/struct_placeholder_never/d' "$TMP/fmt_space_in.ro"
+cat > "$TMP/fmt_space_expected.ro" <<'EOF'
+rolang::import::<quickprt>
+build-> f<T>(xs: [T]) -> T { return xs[0]; }}
+stack->main() {
+    let x := 1 + 2 * 3;
+    let ok := x < 10 && true || false;
+    let f := |v: i64| -> i64 { return v + 1; }};
+    let arr := [1, 2, 3];
+    prt_("{} {} {} {}", x, ok, f(41), arr[1]);
+  }}
+EOF
+"$BIN" fmt --stdout "$TMP/fmt_space_in.ro" >"$TMP/fmt_space_got.ro" 2>/dev/null
+if diff -q "$TMP/fmt_space_expected.ro" "$TMP/fmt_space_got.ro" >/dev/null; then
+    pass "D: rolang fmt token spacing normalization"
+else
+    bad "D: rolang fmt token spacing normalization"; diff "$TMP/fmt_space_expected.ro" "$TMP/fmt_space_got.ro" 2>/dev/null | head -10
+fi
+
+cat > "$TMP/fmt_bad.ro" <<'EOF'
+enum E {
+    A
+}
+}
+}
+EOF
+if "$BIN" fmt "$TMP/fmt_bad.ro" >/dev/null 2>&1; then
+    bad "D: rolang fmt rejects unmatched brace"
+elif grep -q "unmatched" "$TMP/fmt_bad.ro" 2>/dev/null; then
+    bad "D: rolang fmt rejects unmatched brace"
+else
+    pass "D: rolang fmt rejects unmatched brace"
+fi
+if command -v tree-sitter >/dev/null 2>&1; then
+    tsfail=0
+    for f in "$ROOT"/examples/*.ro; do
+        if (cd "$ROOT/editor/tree-sitter" && timeout 30 tree-sitter parse "$f" 2>/dev/null) | grep -q "(ERROR"; then
+            tsfail=1
+        fi
+    done
+    if [ "$tsfail" = "0" ]; then
+        pass "D: tree-sitter grammar parses all examples"
+    else
+        bad "D: tree-sitter grammar parses all examples"
+    fi
+else
+    pass "D: tree-sitter grammar parses all examples (skipped: no CLI)"
+fi
+
+# --- REPL (D) ------------------------------------------------------------------
+printf '1 + 2\nlet x := 41;\nx + 1\nbuild-> add(a: i64, b: i64) -> i64 { return a + b; }}\nadd(x, 1)\nprt_("hi {}", x)\nlet bad := unknown_var;\nx\n1 / 0\nx + 100\n' \
+  | "$BIN" repl >"$TMP/repl.out" 2>"$TMP/repl.err"; repl_rc=$?
+cat > "$TMP/repl.expected" <<'EOF'
+3
+42
+42
+hi 41
+41
+141
+EOF
+if [ "$repl_rc" = "0" ] && diff -q "$TMP/repl.expected" "$TMP/repl.out" >/dev/null \
+   && grep -q "undefined variable 'unknown_var'" "$TMP/repl.err" \
+   && grep -q "error\[divzero\]" "$TMP/repl.err"; then
+    pass "D: REPL persistence, echo, error recovery"
+else
+    bad "D: REPL persistence/echo/recovery"
+    cat "$TMP/repl.out" "$TMP/repl.err" 2>/dev/null
+fi
+printf 'class Box<T> {\n    mut value: T;\n}}\nroply Box {\n    build-> get(self) -> T { return self.value; }}\n}}\nBox(42).get()\nlet mut count := 0;\nlet inc := || -> i64 { count += 1; return count; }};\ninc()\ninc()\n' \
+  | "$BIN" repl >"$TMP/repl2.out" 2>"$TMP/repl2.err"; repl2_rc=$?
+cat > "$TMP/repl2.expected" <<'EOF'
+42
+1
+2
+EOF
+if [ "$repl2_rc" = "0" ] && diff -q "$TMP/repl2.expected" "$TMP/repl2.out" >/dev/null; then
+    pass "D: REPL multiline, generics, mutable captures"
+else
+    bad "D: REPL multiline/generics/captures"
+    cat "$TMP/repl2.out" "$TMP/repl2.err" 2>/dev/null
+fi
+
+# REPL dot-commands + long lines
+printf '.vars\nlet x := 41;\n.vars\n.type x + 1\n.defs\nbuild-> add(a: i64) -> i64 { return a; }}\n.defs\n.clear\n.vars\n' \
+  | "$BIN" repl >"$TMP/repl3.out" 2>"$TMP/repl3.err"; repl3_rc=$?
+cat > "$TMP/repl3.expected" <<'EOF'
+  (no globals)
+  x: i64 = 41
+i64
+functions:
+classes:
+enums:
+interfaces:
+functions: add
+classes:
+enums:
+interfaces:
+state cleared
+  (no globals)
+EOF
+{ printf 'let s := "%5000s";\n' ""; printf 's.len\n'; } | "$BIN" repl >>"$TMP/repl3.out" 2>>"$TMP/repl3.err"
+if [ "$repl3_rc" = "0" ] && diff -q "$TMP/repl3.expected" <(head -n 13 "$TMP/repl3.out") >/dev/null \
+   && tail -1 "$TMP/repl3.out" | grep -q "^5000$"; then
+    pass "D: REPL .vars/.defs/.type/.clear + long lines"
+else
+    bad "D: REPL dot-commands/long lines"; cat "$TMP/repl3.out" "$TMP/repl3.err" 2>/dev/null
+fi
+
+# --- LSP (D) -------------------------------------------------------------------
+if command -v python3 >/dev/null 2>&1; then
+python3 - "$BIN" <<'PYEOF'
+import subprocess, json, sys
+binpath = sys.argv[1]
+p = subprocess.Popen([binpath, 'lsp'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+def send(obj):
+    body = json.dumps(obj).encode()
+    p.stdin.write(b'Content-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
+    p.stdin.flush()
+def readmsg():
+    headers = {}
+    while True:
+        line = p.stdout.readline()
+        if not line: return None
+        line = line.strip()
+        if not line: break
+        k, v = line.decode().split(':', 1); headers[k.strip()] = v.strip()
+    return json.loads(p.stdout.read(int(headers['Content-Length'])))
+ok = True
+send({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})
+m = readmsg()
+ok = ok and m is not None and m.get('result', {}).get('serverInfo', {}).get('name') == 'rolang'
+send({"jsonrpc":"2.0","method":"initialized","params":{}})
+send({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/t.ro","languageId":"rolang","version":1,"text":"stack->main() { prt_(\"{}\", unknown_var); }}\n"}}})
+m = readmsg()
+ok = ok and m is not None and len(m['params']['diagnostics']) >= 1 and 'quickprt' in m['params']['diagnostics'][0]['message']
+send({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///tmp/t.ro","version":2},"contentChanges":[{"text":"rolang::import::<quickprt>\nstack->main() { prt_(\"ok\"); }}\n"}]}})
+m = readmsg()
+ok = ok and m is not None and m['params']['diagnostics'] == []
+# incremental edit: prt_ -> nope on line 1
+send({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///tmp/t.ro","version":3},"contentChanges":[{"range":{"start":{"line":1,"character":16},"end":{"line":1,"character":20}},"text":"nope"}]}})
+m = readmsg()
+ok = ok and m is not None and len(m['params']['diagnostics']) == 1 and 'nope' in m['params']['diagnostics'][0]['message']
+# second document + hover over the add() call
+doc2 = 'build-> add(a: i64, b: i64) -> i64 { return a + b; }}\nstack->main() { prt_("{}", add(1, 2)); }}\n'
+send({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/h.ro","languageId":"rolang","version":1,"text":doc2}}})
+m = readmsg()
+send({"jsonrpc":"2.0","id":7,"method":"textDocument/hover","params":{"textDocument":{"uri":"file:///tmp/h.ro"},"position":{"line":1,"character":28}}})
+m = readmsg()
+ok = ok and m is not None and m.get('id') == 7 and 'build-> add' in str(m.get('result', {}).get('contents', {}).get('value', ''))
+# multi-diagnostic: errors in two functions plus a top-level stmt
+doc3 = 'build-> f(x: i64) -> i64 { return unknown_a; }}\nbuild-> g(y: i64) -> i64 { return unknown_b; }}\nlet z := unknown_c;\n'
+send({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/m.ro","languageId":"rolang","version":1,"text":doc3}}})
+m = readmsg()
+msgs = ' '.join(d['message'] for d in m['params']['diagnostics']) if m else ''
+ok = ok and m is not None and len(m['params']['diagnostics']) >= 3 and 'unknown_a' in msgs and 'unknown_b' in msgs and 'unknown_c' in msgs
+send({"jsonrpc":"2.0","id":9,"method":"shutdown"})
+m = readmsg()
+ok = ok and m is not None and m.get('id') == 9 and m.get('result') is None
+send({"jsonrpc":"2.0","method":"exit"})
+rc = p.wait(timeout=10)
+ok = ok and rc == 0
+print("ok   - D: LSP initialize/diagnostics/shutdown" if ok else "FAIL - D: LSP initialize/diagnostics/shutdown")
+sys.exit(0 if ok else 1)
+PYEOF
+    if [ "$?" = "0" ]; then :; else bad "D: LSP (see above)"; fi
+else
+    pass "D: LSP initialize/diagnostics/shutdown (skipped: no python3)"
+fi
+
+# --- project infrastructure (E) ----------------------------------------------
+"$BIN" new "$TMP/myapp" >/dev/null 2>&1
+if [ -f "$TMP/myapp/README.md" ] && [ -f "$TMP/myapp/.gitignore" ] \
+   && "$BIN" run "$TMP/myapp" >"$TMP/proj.out" 2>/dev/null \
+   && grep -q "hello from lib.ro" "$TMP/proj.out" \
+   && (cd "$TMP/myapp" && "$BIN" run >"$TMP/proj2.out" 2>/dev/null) \
+   && diff -q "$TMP/proj.out" "$TMP/proj2.out" >/dev/null; then
+    pass "E: new scaffold + run project dir / in-dir"
+else
+    bad "E: new scaffold + run project dir / in-dir"
+fi
+if "$BIN" check "$TMP/myapp" >/dev/null 2>&1 \
+   && "$BIN" compile "$TMP/myapp" -o "$TMP/myapp-bin" >/dev/null 2>&1 \
+   && "$TMP/myapp-bin" >"$TMP/proj3.out" 2>/dev/null \
+   && diff -q "$TMP/proj.out" "$TMP/proj3.out" >/dev/null; then
+    pass "E: check/compile accept project dirs"
+else
+    bad "E: check/compile accept project dirs"
+fi
+if "$BIN" build "$TMP/myapp" -o "$TMP/custom.bundle.ro" >/dev/null 2>&1 \
+   && "$BIN" run "$TMP/custom.bundle.ro" >"$TMP/proj4.out" 2>/dev/null \
+   && diff -q "$TMP/proj.out" "$TMP/proj4.out" >/dev/null \
+   && "$BIN" build "$TMP/myapp" --stdout >"$TMP/stdout.bundle.ro" 2>/dev/null \
+   && head -1 "$TMP/stdout.bundle.ro" | grep -q "^//!ro" \
+   && "$BIN" run "$TMP/stdout.bundle.ro" >"$TMP/proj5.out" 2>/dev/null \
+   && diff -q "$TMP/proj.out" "$TMP/proj5.out" >/dev/null; then
+    pass "E: build -o and --stdout bundles run"
+else
+    bad "E: build -o/--stdout"
+fi
+mkdir -p "$TMP/emptydir"
+if "$BIN" run "$TMP/emptydir" >"$TMP/proj6.out" 2>"$TMP/proj6.err"; then
+    bad "E: dir without rolang.toml is a clear error"
+elif grep -q "no rolang.toml" "$TMP/proj6.err"; then
+    pass "E: dir without rolang.toml is a clear error"
+else
+    bad "E: dir without rolang.toml is a clear error"; cat "$TMP/proj6.err"
+fi
+if command -v cc >/dev/null 2>&1; then
+    if cc -std=c11 -O1 -g -DEM_FORCE_TMPFILE -o "$TMP/rolang-tmpf" "$ROOT/src/rolang.c" -lm 2>/dev/null \
+       && "$TMP/rolang-tmpf" compile "$ROOT/examples/hello.ro" -o "$TMP/hello-tmpf" >/dev/null 2>&1 \
+       && "$TMP/hello-tmpf" >"$TMP/hello-tmpf.out" 2>/dev/null \
+       && diff -q "$TMP/hello.expected" "$TMP/hello-tmpf.out" >/dev/null; then
+        pass "E: forced-tmpfile emitter fallback compiles and runs"
+    else
+        bad "E: forced-tmpfile emitter fallback"
+    fi
+else
+    pass "E: forced-tmpfile emitter fallback (skipped: no cc)"
+fi
+
+# --- check mode ------------------------------------------------------------
+if "$BIN" check "$ROOT/examples/hello.ro" >/dev/null 2>&1; then
+    pass "rolang check accepts hello.ro"
+else
+    bad "rolang check accepts hello.ro"
+fi
+
+# --- init -------------------------------------------------------------------
+( cd "$TMP" && "$BIN" init demo >/dev/null 2>&1 && "$BIN" run demo.ro > init_out.txt 2>&1 )
+if grep -qF "Hello, world!" "$TMP/init_out.txt" 2>/dev/null; then
+    pass "rolang init creates a runnable hello-world"
+else
+    bad "rolang init creates a runnable hello-world"
+    cat "$TMP/init_out.txt" 2>/dev/null
+fi
+
+# --- summary ------------------------------------------------------------------
+echo
+if [ "$failures" = 0 ]; then
+    echo "All RoLang tests passed."
+    exit 0
+else
+    echo "$failures test(s) FAILED."
+    exit 1
+fi
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 

@@ -1,0 +1,104 @@
+// classes.ro -- classes like Rust structs + impl, but RoLang style:
+//   class Point { ... }   declares the fields (the data)
+//   roply Point { ... }   adds the methods (the behavior) -- Rust's `impl`, renamed
+// Run it with: rolang run examples/classes.ro
+rolang::import::<quickprt>
+
+// --- the class block: fields only ---
+class Point {
+    x: i64;
+    y: i64;
+  }
+}
+
+class Line {
+    a: Point;  // a field whose type is another class
+    b: Point;
+  }
+}
+
+class Counter {
+    mut value: i64;  // a `mut` field can be assigned later
+  }
+}
+
+class BankAccount {
+    mut balance: i64;
+    owner: string;
+  }
+}
+
+// --- the roply block: methods only, `self` is the object ---
+roply Point {
+    build-> dist2(self) -> i64 {
+        return self.x * self.x + self.y * self.y;
+      }
+    }
+  }
+}
+
+roply Line {
+    build-> length2(self) -> i64 {
+        let dx: i64 = self.b.x - self.a.x;
+        let dy: i64 = self.b.y - self.a.y;
+        return dx * dx + dy * dy;
+      }
+    }
+  }
+}
+
+roply Counter {
+    build-> inc(self) {
+        self.value += 1;  // mut field: fine through a plain `self`
+      }
+    }
+    build-> add(mut self, by: i64) {
+        self.value += by;
+      }
+    }
+    build-> get(self) -> i64 {
+        return self.value;
+      }
+    }
+  }
+}
+
+roply BankAccount {
+    build-> deposit(mut self, amount: i64) {
+        self.balance += amount;
+      }
+    }
+    build-> balance_now(self) -> i64 {
+        return self.balance;
+      }
+    }
+  }
+}
+
+stack->main() {
+    // construction: ClassName(args) in field order, or ClassName.new(args)
+    let p := Point(3, 4);
+    let q := Point.new(6, 8);
+    prt_("p = ({}, {}) dist2={}", p.x, p.y, p.dist2());
+    prt_("q = ({}, {}) dist2={}", q.x, q.y, q.dist2());
+
+    // objects compare by identity with == / !=
+    let p2 := p;
+    prt_("p == p2 (same object): {}   p == q: {}", p == p2, p == q);
+
+    // a class-typed field, and a method call chained through it
+    let line := Line(Point(0, 0), Point(3, 4));
+    prt_("line length2={}", line.length2());
+
+    // mutating methods
+    let counter := Counter(10);
+    counter.inc();
+    counter.add(5);
+    prt_("counter = {}", counter.get());
+    // counter.value++;     // would also work (mut field) -- try it!
+
+    let acct := BankAccount(100, "Ada");
+    acct.deposit(50);
+    prt_("{} balance = {}", acct.owner, acct.balance_now());
+  }
+}

@@ -1,0 +1,62 @@
+// esp32.ro -- the ESP32 device vocabulary: GPIO, PWM, analog, touch, sensors, buses, WiFi, Bluetooth.
+// Run it with: rolang run examples/esp32.ro
+rolang::mod::<esp32>
+rolang::import::<quickprt>
+stack->main() {
+    esp32 {
+        pin 2 as output;
+        led on pin 2;
+        read pin 2 as level;
+        prt_("led={}", level);
+        set analog pin 34 to 3000;
+        read analog pin 34 as raw;
+        prt_("analog={}", raw);
+        pwm pin 4 duty 128;
+        set dac pin 25 to 200;
+        touch pin 4;
+        read touch pin 4 as th;
+        prt_("touch={}", th);
+        release touch pin 4;
+        read touch pin 4 as th2;
+        prt_("released={}", th2);
+        set temperature to 31.5;
+        read temperature as temp;
+        prt_("temp={}", temp);
+        set hall sensor to - 42;
+        read hall sensor as hall;
+        prt_("hall={}", hall);
+        wifi connect "home" "secret";
+        wifi status as ws;
+        prt_("wifi={}", ws);
+        wifi disconnect;
+        wifi status as ws2;
+        prt_("wifi2={}", ws2);
+        bluetooth advertise "RoLangESP";
+        bluetooth name as bn;
+        prt_("bt={}", bn);
+        serial begin 115200;
+        serial print "from serial";
+        simulate i2c 104 with "pong";
+        i2c begin;
+        i2c send to 105 "ping";
+        i2c receive from 105 as sent;
+        prt_("i2c-sent={}", sent);
+        i2c receive from 104 as data;
+        prt_("i2c={}", data);
+        spi begin;
+        spi send "loopback";
+        spi receive as echoed;
+        prt_("spi={}", echoed);
+        watchdog on;
+        wait 1 milliseconds;
+        every 1 milliseconds 2 times {
+            prt_("tick");
+          }
+        }
+        deep sleep;
+        prt_("unreachable");
+      }
+    }
+    prt_("done");
+  }
+}

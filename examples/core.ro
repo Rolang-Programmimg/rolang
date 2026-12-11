@@ -1,0 +1,27 @@
+// core.ro -- integer widths/wrapping, operators, precedence and truthiness.
+// Run it with: rolang run examples/core.ro
+rolang::import::<quickprt>
+stack->main() {
+    let a: i8 = 127;
+    let b: i8 = a + 1;
+    let c: u8 = 255;
+    let d: u8 = c + 1;
+    let e: i32 = 2000000000;
+    let f: f32 = 0.1;
+    let g: u64 = 0xFFFFFFFFFFFFFFFF;
+    prt_("i8={} u8={} i32={} f32={} u64={}", b, d, e + e, f, g);
+    let mut x: i64 = 17;
+    x += 3; x -= 5; x *= 4; x /= 3; x %= 7;
+    x++; x--;
+    prt_("x={} prec={}", x, 2 + 3 * 4 - 10 / 2);
+    prt_("cmp={} {} {} {} {}", 1 < 2, 2 <= 2, 3 > 4, 4 >= 4, 5 == 5);
+    prt_("logic={} {} {}", true && false, true || false, !true);
+    prt_("bit-scale={}", 1_000_000 + 0x10 + 5);
+    if 0 { prt_("zero-true"); }
+    } else { prt_("zero-falsy"); }
+    }
+    if "" { prt_("empty-true"); }
+    } else { prt_("empty-falsy"); }
+    }
+  }
+}

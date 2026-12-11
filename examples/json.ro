@@ -1,0 +1,40 @@
+// json.ro -- JSON in plain English (Python's json library, reimagined).
+// Run it with: rolang run examples/json.ro
+rolang::import::<json>
+rolang::import::<quickprt>
+
+stack->main() {
+    from json "{\"name\": \"Ada\", \"age\": 36, \"score\": 9.5, \"active\": true, \"tags\": [\"math\", \"code\"], \"address\": {\"city\": \"London\", \"zip\": \"E1\"}, \"nick\": null}" as data;
+    let name: string = data.name;
+    let age: i64 = data.age;
+    let score: f64 = data.score;
+    let active: bool = data.active;
+    let city: string = data.address.city;
+    let zip: string = data.address["zip"];
+    let first_tag: string = data.tags[0];
+    prt_("name={} age={} score={} active={}", name, age, score, active);
+    prt_("city={} zip={} tag={}", city, zip, first_tag);
+    prt_("tags={} keys={}", data.tags.len, data.len);
+    prt_("address={}", data.address);
+    to json data as text;
+    prt_("text={}", text);
+    to pretty json data as pretty;
+    prt_("pretty=\n{}", pretty);
+    let lit = json { "name": "Bo", "age": 7, "ok": true };
+    let lname: string = lit.name;
+    let lage: i64 = lit["age"];
+    prt_("lit {} {} {}", lname, lage, lit.ok);
+    let nums = json[1, 2.5, "three", true];
+    to json nums as ntext;
+    prt_("nums={}", ntext);
+    let arr = [1, 2, 3];
+    to json arr as atext;
+    prt_("arr={}", atext);
+    prt_("age+1={} name==Ada={} age>30={}", data.age + 1, data.name == "Ada", data.age > 30);
+    if data.active { prt_("active branch"); }}
+    write json file "example.json" with data;
+    read json file "example.json" as loaded;
+    let loaded_name: string = loaded.name;
+    prt_("loaded={}", loaded_name);
+  }
+}

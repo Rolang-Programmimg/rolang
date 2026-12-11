@@ -1,0 +1,892 @@
+// Tree-sitter grammar for RoLang 1.0.
+// Covers the full syntax in SPEC.md: functions (build->/stack->), classes
+// and roply, inheritance/interfaces, enums + consultate, closures,
+// generics, imports, and the errors/io builtins (as plain calls).
+// Regenerate with: tree-sitter generate (in this directory).
+
+module.exports = grammar({
+  name: "rolang",
+
+  extras: $ => [
+    /\s/,
+    $.comment,
+    $.preprocessor_line,
+  ],
+
+  word: $ => $.identifier,
+
+  conflicts: $ => [
+    [$.for_statement],
+    [$.expression],
+    [$.primary_expression, $.enum_value],
+    [$.primary_expression, $.postfix_expression],
+    [$.lambda_literal],
+    [$.import_statement],
+    [$.for_statement, $.expression_statement],
+    [$.for_statement, $.let_statement, $.assign_statement, $.incdec_statement, $.expression_statement],
+    [$.let_statement, $.expression_statement],
+    [$.assign_statement, $.expression_statement],
+    [$.enum_value],
+    [$.enum_value, $.postfix_expression],
+    [$.consultate_pattern],
+    [$.lambda_parameter],
+    [$.identifier_type, $.primary_expression],
+    [$.named_type, $.primary_expression],
+    [$.type, $.expression],
+    [$.identifier_type, $.primary_expression, $.enum_value],
+    [$.named_type, $.primary_expression, $.enum_value],
+    [$.postfix_expression, $.primary_expression, $.enum_value],
+    [$.unary_expression, $.brace_path],
+    [$.esp_op, $.expression_statement],
+    [$.fs_op, $.expression_statement],
+    [$.ai_op, $.expression_statement],
+    [$.sql_op, $.expression_statement],
+    [$.sql_select, $.expression_statement],
+    [$.sys_op, $.expression_statement],
+    [$.ai_op, $.esp_op, $.fs_op, $.sql_op, $.sys_op, $.hash_op],
+    [$.json_op, $.expression_statement],
+    [$.conc_op, $.expression_statement],
+    [$.time_op, $.expression_statement],
+    [$.json_op, $.conc_op, $.time_op, $.expression_statement],
+    [$.conc_op, $.esp_op],
+    [$.conc_op, $.sleep_op],
+    [$.json_op, $.esp_op],
+    [$.time_op, $.esp_op],
+    [$.json_op, $.sql_op],
+    [$.conc_op, $.sql_op],
+    [$.time_op, $.sys_op],
+    [$.conc_op, $.sys_op],
+    [$.time_op, $.conc_op],
+    [$.json_op, $.fs_op],
+    [$.conc_op, $.fs_op],
+    [$.json_op, $.conc_op],
+    [$.json_op, $.time_op],
+    [$.code_block, $.empty_statement],
+    [$.code_block],
+    [$.esp_op, $.sql_op],
+    [$.esp_op, $.ai_op],
+    [$.fs_op, $.ai_op],
+    [$.fs_op, $.postfix_expression],
+    [$.fs_op, $.primary_expression],
+    [$.esp_every, $.expression_statement],
+    [$.socket_send, $.expression_statement],
+    [$.socket_statement],
+  ],
+
+  rules: {
+    program: $ => repeat(choice(
+      $.import_statement,
+      $.function_definition,
+      $.class_definition,
+      $.roply_block,
+      $.enum_definition,
+      $.interface_definition,
+      $.statement,
+    )),
+
+    comment: $ => token(choice(
+      seq('//', /.*/),
+      seq('/*', /[^*]*\*+([^/*][^*]*\*+)*/, '/'),
+    )),
+
+    // ---- imports -----------------------------------------------------
+    import_statement: $ => seq(
+      choice('rolang::import::<', 'rolang::mod::<'),
+      $.import_target,
+      '>',
+      optional(';'),
+    ),
+    import_target: $ => choice(
+      'quickprt', 'errors', 'io',
+      token(prec(1, /[A-Za-z0-9_.\/-]+/)),
+    ),
+
+    // ---- declarations ------------------------------------------------
+    function_definition: $ => seq(
+      optional('pub'),
+      choice('build->', 'stack->'),
+      field('name', $.identifier),
+      optional($.type_parameters),
+      '(',
+      optional(commaSep($.parameter)),
+      ')',
+      optional(seq('->', field('return_type', $.type))),
+      field('body', $.block),
+    ),
+
+    method_definition: $ => seq(
+      optional('pub'),
+      'build->',
+      field('name', $.identifier),
+      optional($.type_parameters),
+      '(',
+      optional(commaSep(choice($.self_parameter, $.parameter))),
+      ')',
+      optional(seq('->', field('return_type', $.type))),
+      field('body', $.block),
+    ),
+
+    parameter: $ => seq(
+      optional('mut'),
+      field('name', $.identifier),
+      ':',
+      field('type', $.type),
+    ),
+
+    self_parameter: $ => seq(
+      optional('mut'),
+      'self',
+      optional(seq(':', $.type)),
+    ),
+
+    type_parameters: $ => seq(
+      '<',
+      commaSep(seq($.identifier, optional(seq(':', $.type)))),
+      '>',
+    ),
+
+    class_definition: $ => seq(
+      optional('pub'),
+      'class',
+      field('name', $.identifier),
+      optional($.type_parameters),
+      optional(seq(':', commaSep($.named_type))),
+      '{',
+      repeat(choice($.field_definition, $.comment)),
+      '}',
+      '}',
+    ),
+
+    field_definition: $ => seq(
+      optional('mut'),
+      field('name', $.identifier),
+      ':',
+      field('type', $.type),
+      ';',
+    ),
+
+    roply_block: $ => seq(
+      'roply',
+      field('name', $.identifier),
+      '{',
+      repeat($.method_definition),
+      '}',
+      '}',
+    ),
+
+    enum_definition: $ => seq(
+      optional('pub'),
+      'enum',
+      field('name', $.identifier),
+      optional($.type_parameters),
+      '{',
+      commaSep($.variant),
+      optional(','),
+      '}',
+      '}',
+    ),
+
+    variant: $ => seq(
+      field('name', $.identifier),
+      optional(seq('(', commaSep($.type), ')')),
+    ),
+
+    interface_definition: $ => seq(
+      optional('pub'),
+      'interface',
+      field('name', $.identifier),
+      optional($.type_parameters),
+      '{',
+      repeat($.interface_method),
+      '}',
+      '}',
+    ),
+
+    interface_method: $ => seq(
+      optional('pub'),
+      'build->',
+      field('name', $.identifier),
+      '(',
+      optional(commaSep(choice($.self_parameter, $.parameter))),
+      ')',
+      optional(seq('->', field('return_type', $.type))),
+      ';',
+    ),
+
+    // ---- types ---------------------------------------------------------
+    type: $ => choice(
+      $.function_type,
+      $.array_type,
+      $.result_type,
+      $.named_type,
+    ),
+
+    function_type: $ => seq(
+      '(',
+      optional(commaSep($.type)),
+      ')',
+      '->',
+      $.type,
+    ),
+
+    array_type: $ => seq('[', $.type, ']'),
+
+    result_type: $ => seq(
+      'Result',
+      '[',
+      $.type,
+      ',',
+      $.identifier,
+      ']',
+    ),
+
+    named_type: $ => seq(
+      $.identifier_type,
+      optional(seq('<', commaSep($.type), '>')),
+    ),
+
+    identifier_type: $ => $.identifier,
+
+    // ---- statements ----------------------------------------------------
+    statement: $ => choice(
+      $.block,
+      $.let_statement,
+      $.assign_statement,
+      $.incdec_statement,
+      $.if_statement,
+      $.while_statement,
+      $.for_statement,
+      $.return_statement,
+      $.break_statement,
+      $.continue_statement,
+      $.defer_statement,
+      $.consultate_statement,
+      $.cli_statement,
+      $.gui_statement,
+      $.socket_statement,
+      $.socket_send,
+      $.socket_receive,
+      $.socket_timeout,
+      $.esp32_statement,
+      $.esp_every,
+      $.esp_op,
+      $.fs_op,
+      $.ai_op,
+      $.sql_op,
+      $.sql_select,
+      $.sys_op,
+      $.hash_op,
+      $.json_op,
+      $.conc_op,
+      $.time_op,
+      $.code_block,
+      $.end_code_statement,
+      $.setup_statement,
+      $.loop_statement,
+      $.expression_statement,
+      $.empty_statement,
+    ),
+
+    cli_statement: $ => seq(
+      'cli',
+      $.string_literal,
+      optional(seq('about', $.string_literal)),
+      '{',
+      repeat($.cli_command),
+      '}',
+      '}',
+    ),
+
+    cli_command: $ => seq(
+      'command',
+      $.string_literal,
+      optional(seq('about', $.string_literal)),
+      '{',
+      repeat(choice($.cli_param, $.statement)),
+      '}',
+      '}',
+    ),
+
+    cli_param: $ => seq(
+      choice('flag', 'option', 'argument'),
+      $.string_literal,
+      optional(seq('about', $.string_literal)),
+      optional(seq('default', $.string_literal)),
+    ),
+
+    gui_statement: $ => seq(
+      'window',
+      $.string_literal,
+      optional(seq('about', $.string_literal)),
+      '{',
+      repeat($.gui_widget),
+      '}',
+      '}',
+    ),
+
+    socket_statement: $ => seq(
+      choice('set_client', 'set_server'),
+      optional('('),
+      $.string_literal,
+      optional(')'),
+      optional('udp'),
+      '{',
+      repeat($.statement),
+      '}',
+      '}',
+    ),
+
+    socket_send: $ => seq(
+      'send',
+      $.expression,
+      ';',
+    ),
+
+    socket_receive: $ => seq(
+      'receive',
+      'as',
+      $.identifier,
+      ';',
+    ),
+
+    socket_timeout: $ => seq(
+      'timeout',
+      $.expression,
+      ';',
+    ),
+
+    setup_statement: $ => seq('setup', $.block),
+
+    loop_statement: $ => seq('loop', $.block),
+
+    esp32_statement: $ => seq(
+      choice('esp32', 'arduino', 'raspberrypi'),
+      '{',
+      repeat($.statement),
+      '}',
+      '}',
+    ),
+
+    esp_every: $ => seq(
+      'every',
+      $.expression,
+      choice('seconds', 'milliseconds'),
+      $.expression,
+      'times',
+      $.block,
+    ),
+
+    sleep_op: $ => seq(
+      'sleep',
+      repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '(', ')', '+', '-', '*', '/', '%', '=', ',', '.', ':', '!', '&', '|',
+                    '..', '->', '==', '!=', '<=', '>=', '&&', '||')),
+      ';',
+    ),
+
+    esp_op: $ => choice(
+      seq(
+      choice('pin', 'led', 'read', 'pwm', 'touch', 'release', 'wait',
+             'deep', 'restart', 'watchdog', 'serial', 'i2c', 'spi',
+             'wifi', 'bluetooth', 'simulate', 'camera', 'display'),
+      repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '(', ')', '+', '-', '*', '/', '%', '=', ',', '.', ':', '!', '&', '|',
+                    '..', '->', '==', '!=', '<=', '>=', '&&', '||')),
+      ';',
+      ),
+      seq('set', choice('pin', 'analog', 'dac', 'temperature', 'hall'), repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '(', ')', '+', '-', '*', '/', '%', '=', ',', '.', ':', '!', '&', '|',
+                    '..', '->', '==', '!=', '<=', '>=', '&&', '||')), ';'),
+      prec(1, $.sleep_op),
+    ),
+
+    fs_op: $ => choice(
+      seq(
+        choice('create_file', 'open_file', 'write_file', 'write_file_newline',
+               'read_text', 'list_files', 'file_exists', 'file_size',
+               'change_folder', 'make_folder', 'remove_folder', 'delete_file'),
+        '(',
+        repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                      '(', ')', '+', '-', '*', '/', '%', '.', ':', '!', '&', '|', '..', '->')),
+        ')',
+        optional(seq('as', $.identifier)),
+        ';',
+      ),
+      seq(
+        choice('copy_file', 'move_file', 'rename_file'),
+        '(',
+        repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                      '(', ')', '+', '-', '*', '/', '%', '.', ':', '!', '&', '|', '..', '->')),
+        ',',
+        repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                      '(', ')', '+', '-', '*', '/', '%', '.', ':', '!', '&', '|', '..', '->')),
+        ')',
+        ';',
+      ),
+      seq('close_file', optional(seq('(', ')')), ';'),
+      seq('current_folder', 'as', $.identifier, ';'),
+    ),
+
+    ai_op: $ => choice(
+      seq(
+      choice('ask', 'stream', 'embed', 'similarity', 'model', 'status', 'forget'),
+      repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '(', ')', '+', '-', '*', '/', '%', '.', ':', '!', '&', '|', '..', '->', ',')),
+      ';',
+      ),
+      seq('set', 'system', repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '(', ')', '+', '-', '*', '/', '%', '.', ':', '!', '&', '|', '..', '->', ',')), ';'),
+    ),
+
+    sql_op: $ => seq(
+      choice('open_database', 'close_database', 'create', 'table', 'insert', 'into',
+             'values', 'update', 'delete', 'from', 'drop', 'execute', 'begin',
+             'commit', 'rollback', 'transaction'),
+      repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '(', ')', '+', '-', '*', '/', '%', '.', ':', '<', '>', '!', '&', '|', '..', '->', ',', '=')),
+      ';',
+    ),
+
+    sql_select: $ => seq(
+      'select',
+      repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '(', ')', '+', '-', '*', '/', '%', '.', ':', '<', '>', '!', '&', '|', '..', '->', ',', '=')),
+      $.block,
+    ),
+
+    sys_op: $ => choice(
+      seq(
+      choice('platform', 'machine', 'node', 'kernel', 'processor', 'process',
+             'parent', 'home', 'working', 'environment', 'run',
+             'is', 'file', 'join', 'folder', 'absolute', 'system', 'rolang',
+             'program', 'change', 'walk', 'exit', 'arguments'),
+      repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '(', ')', '+', '-', '*', '/', '%', '.', ':', '!', '&', '|', '..', '->', ',', '=')),
+      ';',
+      ),
+      seq('set', 'environment', repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '(', ')', '+', '-', '*', '/', '%', '.', ':', '!', '&', '|', '..', '->', ',', '=')), ';'),
+      seq('argument', 'count', repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '(', ')', '+', '-', '*', '/', '%', '.', ':', '!', '&', '|', '..', '->', ',', '=')), ';'),
+      $.sleep_op,
+    ),
+
+    preprocessor_line: $ => token(/#.*/),
+
+    code_block: $ => seq(
+      'start_coding',
+      '(',
+      $.string_literal,
+      ')',
+      '{',
+      repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '{', '}', '(', ')', ',', '.', ';', '+', '-', '*', '/', '%', '=', ':', '!', '<', '>', '&', '|', '..', '->', '==', '!=', '<=', '>=', '&&', '||', 'return')),
+      '}',
+    ),
+
+    end_code_statement: $ => seq('end_code', '(', ')', ';'),
+
+    hash_op: $ => seq(
+      choice('hash', 'start', 'add', 'hex', 'digest', 'copy', 'derive'),
+      repeat(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '(', ')', '+', '-', '*', '/', '%', '.', ':', '!', '&', '|', '..', '->', ',', '=')),
+      ';',
+    ),
+
+    json_op: $ => seq(
+      choice('to', 'from', 'read', 'write'),
+      repeat1(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '(', ')', '[', ']', '{', '}', '+', '-', '*', '/', '%', '.', ':', '!', '&', '|', '..', '->', ',', '=')),
+      ';',
+    ),
+
+    conc_op: $ => seq(
+      choice('start', 'wait', 'result', 'await', 'gather', 'cancel', 'sleep', 'shared',
+             'increase', 'decrease', 'set', 'read', 'make', 'lock', 'unlock', 'signal',
+             'clear', 'acquire', 'release', 'put', 'take', 'size', 'worker', 'current',
+             'is', 'run', 'broadcast'),
+      repeat1(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '(', ')', '[', ']', '{', '}', '+', '-', '*', '/', '%', '.', ':', '!', '&', '|', '..', '->', ',', '=')),
+      ';',
+    ),
+
+    time_op: $ => seq(
+      choice('now', 'monotonic', 'performance', 'process', 'thread', 'format', 'parse',
+             'readable', 'year', 'month', 'day', 'hour', 'minute', 'second', 'weekday',
+             'yearday', 'daylight', 'utc', 'timezone', 'observes'),
+      repeat1(choice($.identifier, $.string_literal, $.number_literal, $.float_literal, $.char_literal,
+                    '(', ')', '[', ']', '{', '}', '+', '-', '*', '/', '%', '.', ':', '!', '&', '|', '..', '->', ',', '=')),
+      ';',
+    ),
+
+    json_literal: $ => seq('json', choice($.json_object, $.json_array)),
+
+    json_object: $ => seq(
+      '{',
+      commaSep(seq(choice($.string_literal, $.identifier), ':', $.expression)),
+      optional(','),
+      '}',
+    ),
+
+    json_array: $ => seq(
+      '[',
+      commaSep($.expression),
+      optional(','),
+      ']',
+    ),
+
+    gui_widget: $ => choice(
+      seq(
+        'label',
+        $.string_literal,
+        optional(seq('as', $.identifier)),
+      ),
+      seq(
+        'entry',
+        $.string_literal,
+        'as',
+        $.identifier,
+        optional(seq('default', $.string_literal)),
+      ),
+      seq(
+        'checkbox',
+        $.string_literal,
+        'as',
+        $.identifier,
+        optional('checked'),
+      ),
+      seq(
+        'button',
+        $.string_literal,
+        $.block,
+      ),
+    ),
+
+    block: $ => seq(
+      '{',
+      repeat($.statement),
+      '}',
+      '}',
+    ),
+
+    let_statement: $ => seq(
+      optional('pub'),
+      choice(
+        seq(
+          'let',
+          optional('mut'),
+          field('name', $.identifier),
+          optional(seq(':', field('type', $.type))),
+          choice('=', ':='),
+        ),
+        seq(field('name', $.identifier), ':='),
+      ),
+      field('value', $.expression),
+      ';',
+    ),
+
+    assign_statement: $ => seq(
+      field('target', $.expression),
+      choice('=', '+=', '-=', '*=', '/=', '%='),
+      field('value', $.expression),
+      ';',
+    ),
+
+    incdec_statement: $ => seq(
+      field('target', $.expression),
+      choice('++', '--'),
+      ';',
+    ),
+
+    if_statement: $ => prec.right(seq(
+      'if',
+      field('condition', $.expression),
+      field('consequence', $.block),
+      optional(seq('else', choice($.if_statement, $.block))),
+    )),
+
+    while_statement: $ => seq(
+      'while',
+      field('condition', $.expression),
+      field('body', $.block),
+    ),
+
+    for_statement: $ => choice(
+      // for i in a..b { } / a..=b
+      seq(
+        'for',
+        field('variable', $.identifier),
+        'in',
+        field('start', $.expression),
+        choice('..', '..='),
+        field('end', $.expression),
+        field('body', $.block),
+      ),
+      // for x in xs { }
+      seq(
+        'for',
+        field('variable', $.identifier),
+        'in',
+        field('collection', $.expression),
+        field('body', $.block),
+      ),
+      // for init; cond; post { }
+      seq(
+        'for',
+        optional(seq(
+          choice($.let_statement, $.assign_statement, $.incdec_statement, $.expression_statement),
+        )),
+        optional(field('condition', $.expression)),
+        ';',
+        optional(choice(
+          seq($.expression, choice('=', '+=', '-=', '*=', '/=', '%='), $.expression),
+          seq($.expression, choice('++', '--')),
+          $.expression,
+        )),
+        field('body', $.block),
+      ),
+      // for cond { }
+      seq(
+        'for',
+        field('condition', $.expression),
+        field('body', $.block),
+      ),
+    ),
+
+    return_statement: $ => seq(
+      'return',
+      optional(field('value', $.expression)),
+      ';',
+    ),
+
+    break_statement: $ => seq('break', ';'),
+    continue_statement: $ => seq('continue', ';'),
+
+    defer_statement: $ => seq(
+      'defer',
+      field('call', $.expression),
+      ';',
+    ),
+
+    consultate_statement: $ => seq(
+      'consultate::',
+      '(',
+      field('value', $.expression),
+      ')',
+      '{',
+      repeat($.consultate_arm),
+      '}',
+      '}',
+    ),
+
+    consultate_arm: $ => seq(
+      $.consultate_pattern,
+      '=>',
+      $.block,
+    ),
+
+    consultate_pattern: $ => choice(
+      '_',
+      seq(
+        $.identifier,
+        optional(seq('<', commaSep($.type), '>')),
+        '::',
+        $.identifier,
+        optional(seq('(', commaSep($.identifier), ')')),
+      ),
+      seq(
+        $.identifier,
+        optional(seq('(', commaSep($.identifier), ')')),
+      ),
+    ),
+
+    expression_statement: $ => seq($.expression, ';'),
+
+    empty_statement: $ => ';',
+
+    // ---- expressions ---------------------------------------------------
+    expression: $ => choice(
+      prec(-1, $.try_expression),
+      prec(1, $.or_expression),
+      prec(2, $.and_expression),
+      prec(3, $.equality_expression),
+      prec(4, $.comparison_expression),
+      prec(5, $.additive_expression),
+      prec(6, $.multiplicative_expression),
+      prec(7, $.unary_expression),
+      prec(8, $.postfix_expression),
+      $.primary_expression,
+    ),
+
+    try_expression: $ => prec.left(seq(
+      $.expression,
+      '?',
+    )),
+
+    or_expression: $ => prec.left(seq(
+      $.expression, '||', $.expression,
+    )),
+
+    and_expression: $ => prec.left(seq(
+      $.expression, '&&', $.expression,
+    )),
+
+    equality_expression: $ => prec.left(seq(
+      $.expression, choice('==', '!='), $.expression,
+    )),
+
+    comparison_expression: $ => prec.left(seq(
+      $.expression, choice('<', '<=', '>', '>='), $.expression,
+    )),
+
+    additive_expression: $ => prec.left(seq(
+      $.expression, choice('+', '-'), $.expression,
+    )),
+
+    multiplicative_expression: $ => prec.left(seq(
+      $.expression, choice('*', '/', '%'), $.expression,
+    )),
+
+    unary_expression: $ => prec.right(seq(
+      choice('-', '!'),
+      $.expression,
+    )),
+
+    postfix_expression: $ => prec.left(choice(
+      seq(
+        $.expression,
+        '.',
+        field('field', $.identifier),
+      ),
+      prec(1, seq(
+        $.expression,
+        '.',
+        field('method', $.identifier),
+        optional(seq('<', commaSep($.type), '>')),
+        '(',
+        optional(commaSep($.expression)),
+        ')',
+      )),
+      seq(
+        $.expression,
+        '[',
+        field('index', $.expression),
+        ']',
+      ),
+      seq(
+        $.expression,
+        '[',
+        optional($.expression),
+        choice('..', '..='),
+        optional($.expression),
+        ']',
+      ),
+      seq(
+        $.expression,
+        optional(seq('<', commaSep($.type), '>')),
+        '(',
+        optional(commaSep($.expression)),
+        ')',
+      ),
+    )),
+
+    primary_expression: $ => choice(
+      'super',
+      'ex_cmd_&_lang',
+      $.brace_path,
+      $.number_literal,
+      $.float_literal,
+      $.string_literal,
+      $.char_literal,
+      $.bool_literal,
+      $.identifier,
+      seq($.identifier, seq('<', commaSep($.type), '>')),
+      $.enum_value,
+      $.json_literal,
+      $.array_literal,
+      $.lambda_literal,
+      $.parenthesized_expression,
+    ),
+
+    brace_path: $ => prec(1, seq(
+      '{',
+      choice('.', '/', $.identifier),
+      repeat(choice($.identifier, '.', '/')),
+      '}',
+    )),
+
+    enum_value: $ => seq(
+      field('enum', $.identifier),
+      optional(seq('<', commaSep($.type), '>')),
+      '::',
+      field('variant', $.identifier),
+      optional(seq('(', commaSep($.expression), ')')),
+    ),
+
+    array_literal: $ => seq(
+      '[',
+      optional(commaSep($.expression)),
+      optional(','),
+      ']',
+    ),
+
+    lambda_literal: $ => choice(
+      seq(
+        '|',
+        $.type_parameters,
+        '|',
+        optional(commaSep($.lambda_parameter)),
+        '|',
+        optional(seq('->', field('return_type', $.type))),
+        field('body', $.block),
+      ),
+      seq(
+        '|',
+        $.type_parameters,
+        '||',
+        optional(seq('->', field('return_type', $.type))),
+        field('body', $.block),
+      ),
+      seq(
+        '|',
+        $.type_parameters,
+        commaSep($.lambda_parameter),
+        '|',
+        optional(seq('->', field('return_type', $.type))),
+        field('body', $.block),
+      ),
+      seq(
+        '|',
+        optional(commaSep($.lambda_parameter)),
+        '|',
+        optional(seq('->', field('return_type', $.type))),
+        field('body', $.block),
+      ),
+      seq(
+        '||',
+        optional(seq('->', field('return_type', $.type))),
+        field('body', $.block),
+      ),
+    ),
+
+    lambda_parameter: $ => seq(
+      optional('mut'),
+      field('name', $.identifier),
+      optional(seq(':', field('type', $.type))),
+    ),
+
+    parenthesized_expression: $ => seq('(', $.expression, ')'),
+
+    number_literal: $ => /\d[\d_]*|0x[0-9a-fA-F_]+/,
+    float_literal: $ => /\d[\d_]*\.\d+([eE][+-]?\d+)?|\d+(\.\d+)?[eE][+-]?\d+/,
+    string_literal: $ => /"([^"\\\n]|\\.)*"/,
+    char_literal: $ => /'([^'\\\n]|\\.)'/,
+    bool_literal: $ => choice('true', 'false'),
+
+    identifier: $ => /[A-Za-z_][A-Za-z0-9_]*/,
+  },
+});
+
+function commaSep(rule) {
+  return seq(rule, repeat(seq(',', rule)));
+}

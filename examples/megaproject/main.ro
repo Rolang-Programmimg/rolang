@@ -1,0 +1,281 @@
+// megaproject/main.ro -- one large systems program using every
+// RoLang import and mod: quickprt, errors, io, linux, CLI, GUI,
+// socket, filesys, ai, sql, systemproc, hashit, json,
+// thread/multiproc/asyncio, time, and the esp32, arduino,
+// raspberrypi and code mods, plus the ./report module.
+//
+// Run it (headless GUI + simulated AI, as in CI):
+//   ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 rolang run examples/megaproject/main.ro status
+// With a display and a local Ollama server the GUI/AI sections
+// run for real instead.
+rolang::import::<quickprt>
+rolang::import::<errors>
+rolang::import::<io>
+rolang::import::<linux>
+rolang::import::<CLI>
+rolang::import::<GUI>
+rolang::import::<socket>
+rolang::import::<filesys>
+rolang::import::<ai>
+rolang::import::<sql>
+rolang::import::<systemproc>
+rolang::import::<hashit>
+rolang::import::<json>
+rolang::import::<thread/multiproc/asyncio>
+rolang::import::<time>
+rolang::import::<./report>
+rolang::mod::<esp32>
+rolang::mod::<arduino>
+rolang::mod::<raspberrypi>
+rolang::mod::<code>
+
+shared mega_total = 0;
+make lock mega_guard;
+make event listening;
+make queue mega_jobs;
+let mut blink_count: i64 = 0;
+
+build-> square(x: i64) -> i64 {
+    return x * x;
+  }
+}
+build-> bump(n: i64) -> i64 {
+    for i in 0..n {
+        lock mega_guard;
+        increase mega_total by 1;
+        unlock mega_guard;
+      }
+    }
+    return 0;
+  }
+}
+build-> serve() -> i64 {
+    set_server("127.0.0.1:19147") {
+        signal listening;
+        accept;
+        receive as msg;
+        send "pong";
+        close;
+      }
+    }
+    return 0;
+  }
+}
+build-> device_esp() {
+    esp32 {
+        pin 2 as output;
+        led on pin 2;
+        read pin 2 as level;
+        prt_("esp led={}", level);
+        set analog pin 34 to 3000;
+        read analog pin 34 as raw;
+        prt_("esp analog={}", raw);
+        set temperature to 31.5;
+        read temperature as temp;
+        prt_("esp temp={}", temp);
+      }
+    }
+  }
+}
+build-> device_arduino() {
+    arduino {
+        setup {
+            pin 13 as output;
+            serial begin 9600;
+          }
+        }
+        loop {
+            led on pin 13;
+            wait 1 milliseconds;
+            led off pin 13;
+            blink_count += 1;
+            if blink_count >= 2 {
+                deep sleep;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+build-> device_pi() {
+    raspberrypi {
+        pin 17 as output;
+        led on pin 17;
+        read temperature as cpu;
+        prt_("pi cpu={}", cpu);
+        camera capture "shot1.jpg";
+        camera last as shot;
+        prt_("pi shot={}", shot);
+      }
+    }
+  }
+}
+build-> foreign_python() -> code {
+    start_coding("python") {
+        print("hello from python", 20 + 22)
+    }
+    end_code();
+  }
+}
+stack->main() {
+    prt_("{}", section_title("megaproject"));
+    prt_("double={}", double_it(21));
+
+    prt_("{}", section_title("time"));
+    parse time "%Y-%m-%d %H:%M:%S" from "2026-06-15 12:30:45" as t;
+    year of t as y;
+    month of t as mo;
+    day of t as d;
+    format time "%Y-%m-%d" from t as ds;
+    prt_("date {}-{}-{} ({})", y, mo, d, ds);
+    now as n;
+    prt_("now sane={}", n > 0);
+    sleep for 1 milliseconds;
+
+    prt_("{}", section_title("json and filesys"));
+    read json file "examples/megaproject/data.json" as cfg;
+    let service: string = cfg.service;
+    let port: i64 = cfg.port;
+    let first_tag: string = cfg.tags[0];
+    prt_("service={} port={} tag={}", service, port, first_tag);
+    make_folder("examples/megaproject/work");
+    create_file("examples/megaproject/work/hello.py");
+    write_file_newline("print('hello from script') ");
+    close_file;
+    ex_lang({./examples/megaproject/work/hello.py});
+    create_file("examples/megaproject/work/notes.txt");
+    write_file("notes");
+    close_file;
+    file_exists("examples/megaproject/work/notes.txt") as exists;
+    prt_("notes exist={}", exists);
+
+    prt_("{}", section_title("hashit and io"));
+    hash "sha256" of file "examples/megaproject/data.json" as fh;
+    prt_("data sha256={}", fh);
+    derive key from "megapassword" with salt "salt" for 1000 rounds as key;
+    prt_("key len={}", key.len);
+    let w := write_file("examples/megaproject/work/io.txt", "logged");
+    let rc := read_file("examples/megaproject/work/io.txt");
+    let content := rc.value;
+    prt_("io wrote={} read={}", w.ok, content);
+
+    prt_("{}", section_title("errors and systemproc"));
+    eprt_state("tour warning (non-fatal)");
+    let bad := parse_i64("NaN-ish");
+    prt_("bad parse ok={} kind={}", bad.ok, bad.kind);
+    platform as plat;
+    processor count as cpus;
+    run command "true" as code;
+    prt_("platform={} cpus>0={} cmd={}", plat, cpus > 0, code);
+    set environment "MEGA_TOUR" to "on";
+    environment "MEGA_TOUR" as envv;
+    prt_("env={}", envv);
+
+    prt_("{}", section_title("sql"));
+    open_database(":memory:");
+    create table jobs(id integer primary key, name text, done integer);
+    insert into jobs(id, name, done) values(1, "build", 1);
+    insert into jobs(id, name, done) values(2, "test", 0);
+    insert into jobs(id, name, done) values(3, "ship", 1);
+    select name from jobs where done = 1 order by id {
+        prt_("done job {}", name);
+      }
+    }
+    update jobs set done = 1 where id = 2;
+    select count(*) as n from jobs where done = 1 {
+        prt_("done count={}", n);
+      }
+    }
+    close_database;
+
+    prt_("{}", section_title("ai"));
+    status as st;
+    prt_("ai status: {}", st);
+    ask "Say hello in one word" as reply;
+    prt_("ai reply len={}", reply.len);
+    embed "the cat sat on the mat" as v1;
+    embed "the cat sat on the mat" as v2;
+    similarity between v1 and v2 as score;
+    prt_("embed dims={} self-similarity={:.4}", v1.len, score);
+    forget;
+
+    prt_("{}", section_title("concurrency"));
+    start thread square(7) as tj;
+    result of tj as a;
+    start process square(9) as pj;
+    wait for pj as b;
+    start task square(11) as aj;
+    await aj as c;
+    prt_("jobs {} {} {}", a, b, c);
+    gather jobs tj, pj, aj as all;
+    prt_("gather={}", all);
+    run square in parallel process over[1, 2, 3, 4] as squares;
+    prt_("parallel={}", squares);
+    start thread bump(30) as w1;
+    start thread bump(30) as w2;
+    start process bump(40) as wp;
+    wait for w1;
+    wait for w2;
+    wait for wp;
+    read mega_total as total;
+    prt_("shared total={}", total);
+    put 7 into mega_jobs;
+    put 8 into mega_jobs;
+    take from mega_jobs as q1;
+    take from mega_jobs as q2;
+    prt_("queue {} {}", q1, q2);
+
+    prt_("{}", section_title("socket"));
+    start thread serve() as srv;
+    wait for signal listening;
+    set_client("127.0.0.1:19147") {
+        connect;
+        send "ping";
+        receive as answer;
+        prt_("socket answer={}", answer);
+        close;
+      }
+    }
+    wait for srv;
+
+    prt_("{}", section_title("devices and foreign code"));
+    device_esp();
+    device_arduino();
+    prt_("arduino blinks={}", blink_count);
+    device_pi();
+    let src: code = foreign_python();
+    prt_("python snippet chars={}", src.len);
+    start_coding("c") {
+        #include <stdio.h>
+        int main(void) { printf("hello from c %d\n", 41 + 1); return 0; }
+    }
+
+    prt_("{}", section_title("gui"));
+    window "Megaproject" about "tour window" {
+        label "Everything works" as greeting
+        entry "Name" as name
+        checkbox "Subscribe" as subscribed
+        button "Quit" {
+            close;
+          }
+        }
+      }
+    }
+    prt_("window closed");
+
+    delete_file("examples/megaproject/work/hello.py");
+    delete_file("examples/megaproject/work/notes.txt");
+    delete_file("examples/megaproject/work/io.txt");
+    remove_folder("examples/megaproject/work");
+
+    cli "mega" about "megaproject tour" {
+        command "status" about "report status" {
+            prt_("mega status ok");
+          }
+        }
+      }
+    }
+  }
+}

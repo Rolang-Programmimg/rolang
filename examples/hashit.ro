@@ -1,0 +1,30 @@
+// hashit.ro -- hashes in plain English (hashlib, reimagined).
+// Run it with: rolang run examples/hashit.ro
+rolang::import::<hashit>
+rolang::import::<quickprt>
+
+stack->main() {
+    hash "sha256" of "hello" as h;
+    prt_("sha256(hello)={}", h);
+    hash "md5" of "hello" as m;
+    prt_("md5(hello)={}", m);
+    start hash "sha256" as acc;
+    add to acc "hel";
+    add to acc "lo";
+    hex of acc as acchex;
+    prt_("incremental match={}", acchex == h);
+    digest of acc as bytes;
+    prt_("digest bytes={} first={}", bytes.len, bytes[0]);
+    copy hash acc as acc2;
+    hex of acc2 as acc2hex;
+    prt_("copy match={}", acc2hex == acchex);
+    hash "sha256" of file "examples/hashit.ro" as fh;
+    prt_("file hash len={}", fh.len);
+    derive key from "password" with salt "salt" for 100000 rounds as key;
+    prt_("pbkdf2={}", key);
+    derive scrypt key from "password" with salt "salt" as skey;
+    prt_("scrypt len={}", skey.len);
+    hash "blake2b" of "hello" as b2;
+    prt_("blake2b={}", b2);
+  }
+}

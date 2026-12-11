@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- RoLang MIME type: install to ~/.local/share/mime/packages/rolang.xml
+     then run: update-mime-database ~/.local/share/mime -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-rolang">
+    <comment>RoLang source file</comment>
+    <glob pattern="*.ro"/>
+    <glob pattern="*.rolang"/>
+    <glob pattern="*.rol"/>
+    <glob pattern="*.bundle.ro"/>
+    <icon name="application-x-rolang"/>
+  </mime-type>
+</mime-info>

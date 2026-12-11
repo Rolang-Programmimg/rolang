@@ -1,0 +1,25 @@
+// ai_cli.ro -- an AI command-line tool: CLI structure, AI answers.
+// Run it with: rolang run examples/ai_cli.ro ask "Why is the sky blue?"
+//              rolang run examples/ai_cli.ro status
+// Needs a local Ollama server (or ROLANG_AI_SIM=1 for the simulator).
+rolang::import::<ai>
+rolang::import::<CLI>
+rolang::import::<quickprt>
+
+stack->main() {
+    cli "assistant" about "ask the local model" {
+        command "ask" about "ask a question" {
+            argument "question" about "what to ask"
+            ask question as reply;
+            prt_("AI: {}", reply);
+          }
+        }
+        command "status" about "is the model reachable?" {
+            status as s;
+            prt_("ai={}", s);
+          }
+        }
+      }
+    }
+  }
+}

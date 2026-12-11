@@ -1,0 +1,26 @@
+// linux.ro -- run linux commands and code files (the linux import).
+// Run it with: rolang run examples/linux.ro
+// (paths below are relative to the working directory)
+rolang::import::<quickprt>
+rolang::import::<linux>
+
+stack->main() {
+    // A linux command: program + arguments, executed directly.
+    ex_cmd = ["echo", "hello from a linux command"];
+
+    // A code file, run with the interpreter for its extension.
+    ex_lang({./examples/hello.py});
+
+    // Command and code file, one after another: plain strings form
+    // the command, a {braced} element is the code file.
+    ex_cmd_&_lang = ["echo", "and then a python file:", "{./examples/hello.py}"];
+
+    // The array form runs several code files in order.
+    ex_lang = [{./examples/hello.py}];
+
+    // Every form returns the exit code (first nonzero wins).
+    let rc := ex_cmd(["true"]);
+    let rc2 := ex_cmd(["false"]);
+    prt_("true exit code = {} false exit code = {}", rc, rc2);
+  }
+}

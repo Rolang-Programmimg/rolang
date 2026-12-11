@@ -1,0 +1,19 @@
+// socket_echo_server.ro -- TCP echo server (pair with socket_echo_client.ro).
+// Run it with: rolang run examples/socket_echo_server.ro
+rolang::import::<quickprt>
+rolang::import::<socket>
+stack->main() {
+    set_server("127.0.0.1:19121") {
+        accept;
+        receive as msg;
+        prt_("server got: {}", msg);
+        send "pong";
+        receive as msg2;
+        prt_("server got2: {}", msg2);
+        send "bye";
+        close;
+      }
+    }
+    prt_("server done");
+  }
+}

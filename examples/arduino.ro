@@ -1,0 +1,32 @@
+// arduino.ro -- an Arduino sketch (setup/loop) in English.
+// Run it with: rolang run examples/arduino.ro
+rolang::mod::<arduino>
+rolang::import::<quickprt>
+let mut n: i64 = 0;
+stack->main() {
+    arduino {
+        setup {
+            pin 13 as output;
+            serial begin 9600;
+          }
+        }
+        loop {
+            led on pin 13;
+            wait 1 milliseconds;
+            led off pin 13;
+            set analog A1 to 777;
+            read analog A1 as raw;
+            serial print raw;
+            serial print "blink";
+            n += 1;
+            if n >= 2 {
+                deep sleep;
+              }
+            }
+          }
+        }
+      }
+    }
+    prt_("stopped {}", n);
+  }
+}

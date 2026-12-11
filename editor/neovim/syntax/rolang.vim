@@ -1,0 +1,99 @@
+" Vim syntax file for RoLang
+" Language: RoLang (mix of C, Rust and Go syntax)
+" Maintainer: RoLang contributors
+if exists("b:current_syntax")
+  finish
+endif
+
+" Function definition name: build-> name(...) / stack->main(...)
+" (defined first: at the same start position, the first item defined wins)
+syn match roFunctionName "\(build-> \)\@<=[A-Za-z_][A-Za-z0-9_]*"
+syn match roFunctionName "\(build->\)\@<=[A-Za-z_][A-Za-z0-9_]*"
+syn match roFunctionName "\(stack->\)\@<=[A-Za-z_][A-Za-z0-9_]*"
+
+" Class names: in class/roply headers, and Capitalized type/constructor names
+syn match roClassName "\(class \)\@<=[A-Za-z_][A-Za-z0-9_]*"
+syn match roClassName "\(roply \)\@<=[A-Za-z_][A-Za-z0-9_]*"
+syn match roClassName "\(enum \)\@<=[A-Za-z_][A-Za-z0-9_]*"
+syn match roClassName "\(interface \)\@<=[A-Za-z_][A-Za-z0-9_]*"
+syn match roEnumVariant "\<[A-Z][A-Za-z0-9_]*::[A-Za-z_][A-Za-z0-9_]*"
+syn match roClassName "\<[A-Z][A-Za-z0-9_]*"
+
+" Keywords: RoLang build->/stack->/class/roply, Rust let/mut, Go defer, shared if/else/while/for/in
+syn keyword roKeyword let mut build stack class roply pub enum consultate interface super return if else while for in break continue defer
+" CLI / GUI blocks (English-like syntax)
+syn keyword roKeyword cli command flag option argument window label button entry checkbox close about as default checked
+" Booleans
+syn keyword roBoolean true false
+" Types (all three parent languages' spellings)
+syn keyword roType i8 i16 i32 i64 u8 u16 u32 u64 isize usize f32 f64 bool string str char void int float
+
+" Imports: builtin names, and module paths (rolang::import::<./path>)
+syn match roImport "rolang::import::<[a-zA-Z_][a-zA-Z0-9_]*\ze>"
+" ex_lang brace paths: {./file.py}, {/abs/path}, {script.sh}
+syn match roBracePath "{[A-Za-z0-9_./-]\+}"
+syn match roImport "rolang::import::<\.\.\?/[a-zA-Z0-9_./-]*\ze>"
+" prt_ / prt / eprt_ / eprt printing builtins (called like prt_("..."))
+syn match roQuickprt "\<\(eprt_\|prt_\|eprt\|prt\)\ze\s*("
+syn match roQuickprt "\<\(eprt_\|prt_\|eprt\|prt\)\ze?"
+" errors import: eprt_<kind> error printing, and the fatal '?' form
+syn match roErrorPrint "\<eprt_[a-z][a-z0-9_]*\ze\s*("
+syn match roErrorPrint "\<eprt_[a-z][a-z0-9_]*\ze?"
+syn match roErrorMark "?"
+" io builtins and Result constructors
+syn match roIoBuiltin "\<\(readln\|read_file\|write_file\|file_exists\|parse_i64\|parse_f64\)\ze\s*("
+syn match roIoBuiltin "\<ok\ze\s*("
+syn match roResultCtor "\<err_[a-z][a-z0-9_]*\ze\s*("
+" method calls: obj.method(...), xs.push(...), xs.len(), r.unwrap()
+syn match roMethodCall "\(\.\)\@<=[A-Za-z_][A-Za-z0-9_]*\ze\s*("
+" Numbers (decimal, hex, floats, underscores like 1_000)
+syn match roNumber "\<0[xX][0-9a-fA-F_]\+\>"
+syn match roNumber "\<[0-9][0-9_]*\>"
+syn match roFloat "\<[0-9][0-9_]*\.[0-9][0-9_]*\([eE][+-]\?[0-9]\+\)\?\>"
+
+" Strings, with the {} format placeholders inside highlighted
+syn match roEscape contained "\\."
+syn match roPlaceholder contained "{[^{}]*}" "{{" "}}"
+syn region roString start=+"+ skip=+\\"+ end=+"+ contains=roEscape,roPlaceholder
+
+" Character literals
+syn match roChar "'\\.'\|'[^'\\]'"
+
+" Comments
+syn match roComment "//.*$"
+syn region roCommentBlock start="/\*" end="\*/"
+
+" Operators, including RoLang's :=, .., ..=, -> and ::
+syn match roOperator ":=\|->\|::\|+=\|-=\|\*=\|/=\|%=\|==\|!=\|<=\|>=\|&&"
+syn match roOperator "||"
+syn match roLambdaBar "|"          " closure parameter bars: |x: i64|
+syn match roOperator "++\|--"
+syn match roRange "\.\.\=\|\.\."
+
+hi def link roKeyword     Keyword
+hi def link roBoolean     Boolean
+hi def link roType        Type
+hi def link roImport      PreProc
+hi def link roBracePath   String
+hi def link roQuickprt    Function
+hi def link roErrorPrint  ErrorMsg
+hi def link roErrorMark   ErrorMsg
+hi def link roMethodCall  Function
+hi def link roIoBuiltin   Function
+hi def link roResultCtor  ErrorMsg
+hi def link roFunctionName Function
+hi def link roClassName   Type
+hi def link roEnumVariant Type
+hi def link roNumber      Number
+hi def link roFloat       Float
+hi def link roString      String
+hi def link roEscape      SpecialChar
+hi def link roPlaceholder SpecialChar
+hi def link roChar        Character
+hi def link roComment     Comment
+hi def link roCommentBlock Comment
+hi def link roOperator    Operator
+hi def link roLambdaBar   Operator
+hi def link roRange       Operator
+
+let b:current_syntax = "rolang"

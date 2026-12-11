@@ -1,0 +1,22 @@
+// strings.ro -- string methods, slicing and Unicode codepoints.
+// Run it with: rolang run examples/strings.ro
+rolang::import::<quickprt>
+stack->main() {
+    let s := "  Héllo→World  ";
+    prt_("len={} first={} at2={}", s.len, s[0], s[4]);
+    prt_("trim='{}'", s.trim());
+    prt_("upper={} lower={}", "aBc".to_upper(), "AbC".to_lower());
+    prt_("contains={} starts={} ends={}", s.contains("→"), s.trim_start().starts_with("Hé"), s.trim_end().ends_with("d"));
+    prt_("replace={}", "a-b-a".replace("-", "+"));
+    let parts := "one,two,three".split(',');
+    prt_("parts={} joined={}", parts, parts.join(";"));
+    prt_("slice={} {} {} {}", s[2..7], s[..3], s[9..], s[..]);
+    let mut count: i64 = 0;
+    for ch in "héllo" { count += 1; prt_("{} ", ch); }
+    }
+    prt_("");
+    prt_("count={} eq={} cmp={}", count, "abc" == "abc", "abc" < "abd");
+    prt_("concat={}", "con" + "cat" + "enate");
+    prt_("ord={} chr={}", ord('A'), chr(937));
+  }
+}

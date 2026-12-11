@@ -1,0 +1,38 @@
+// systemproc.ro -- Python's os/sys/platform, in English (one import).
+// Run it with: rolang run examples/systemproc.ro one two
+rolang::import::<systemproc>
+rolang::import::<quickprt>
+
+stack->main() {
+    platform as p;
+    machine as m;
+    system name as sn;
+    node name as node;
+    kernel release as rel;
+    processor count as cpus;
+    process id as pid;
+    arguments as args;
+    argument count as na;
+    prt_("platform={} machine={} system={} node={}", p, m, sn, node);
+    prt_("kernel={} cpus={} pid>0={} argc={}", rel, cpus, pid > 0, na);
+    prt_("args={}", args);
+    set environment "ROLANG_DEMO_VAR" to "hello-env";
+    environment "ROLANG_DEMO_VAR" as val;
+    prt_("env={}", val);
+    join path "/tmp" "sub/file.txt" as joined;
+    folder of "/a/b/c.txt" as dir;
+    file name of "/a/b/c.txt" as base;
+    prt_("joined={} dir={} base={}", joined, dir, base);
+    is file "examples/systemproc.ro" as isf;
+    is folder "examples" as isdir;
+    prt_("isfile={} isfolder={}", isf, isdir);
+    run command "exit 3" as code;
+    prt_("run code={}", code);
+    rolang version as rv;
+    prt_("rolang={}", rv);
+    home folder as home;
+    prt_("home set={}", home.len > 0);
+    sleep 1 milliseconds;
+    prt_("done");
+  }
+}

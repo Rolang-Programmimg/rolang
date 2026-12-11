@@ -1,0 +1,214 @@
+[
+  "let"
+  "mut"
+  "pub"
+  "build->"
+  "stack->"
+  "class"
+  "roply"
+  "enum"
+  "interface"
+  "consultate::"
+  "return"
+  "if"
+  "else"
+  "while"
+  "for"
+  "in"
+  "break"
+  "continue"
+  "defer"
+  "super"
+  "cli"
+  "command"
+  "flag"
+  "option"
+  "argument"
+  "window"
+  "label"
+  "button"
+  "entry"
+  "checkbox"
+  "close"
+  "set_client"
+  "set_server"
+  "udp"
+  "connect"
+  "accept"
+  "send"
+  "receive"
+  "timeout"
+  "hostname"
+  "esp32"
+  "arduino"
+  "raspberrypi"
+  "setup"
+  "loop"
+  "camera"
+  "display"
+  "pin"
+  "led"
+  "pwm"
+  "wait"
+  "sleep"
+  "deep"
+  "restart"
+  "watchdog"
+  "serial"
+  "i2c"
+  "spi"
+  "wifi"
+  "bluetooth"
+  "simulate"
+  "every"
+  "times"
+  "create_file"
+  "open_file"
+  "write_file"
+  "write_file_newline"
+  "close_file"
+  "read_text"
+  "list_files"
+  "file_exists"
+  "file_size"
+  "current_folder"
+  "change_folder"
+  "make_folder"
+  "remove_folder"
+  "copy_file"
+  "move_file"
+  "rename_file"
+  "delete_file"
+  "ask"
+  "stream"
+  "embed"
+  "similarity"
+  "model"
+  "forget"
+  "status"
+  "exit"
+  "arguments"
+  "argument"
+  "platform"
+  "machine"
+  "node"
+  "kernel"
+  "processor"
+  "process"
+  "parent"
+  "home"
+  "working"
+  "environment"
+  "run"
+  "sleep"
+  "join"
+  "absolute"
+  "rolang"
+  "program"
+  "change"
+  "walk"
+  "hash"
+  "start"
+  "add"
+  "hex"
+  "digest"
+  "copy"
+  "derive"
+  "now"
+  "monotonic"
+  "performance"
+  "counter"
+  "nanoseconds"
+  "gather"
+  "await"
+  "cancel"
+  "shared"
+  "increase"
+  "decrease"
+  "signal"
+  "acquire"
+  "broadcast"
+  "barrier"
+  "queue"
+  "timezone"
+  "observes"
+  "format"
+  "parse"
+  "readable"
+  "start_coding"
+  "end_code"
+] @keyword
+
+[
+  "rolang::import::<"
+  "rolang::mod::<"
+  ">"
+] @keyword.import
+
+(import_target) @string.special
+
+(string_literal) @string
+(char_literal) @character
+(number_literal) @number
+(float_literal) @number.float
+(bool_literal) @boolean
+(comment) @comment
+
+(identifier_type) @type
+
+(function_definition
+  name: (identifier) @function)
+
+(method_definition
+  name: (identifier) @function.method)
+
+(class_definition
+  name: (identifier) @type.class)
+
+(enum_definition
+  name: (identifier) @type.enum)
+
+(interface_definition
+  name: (identifier) @type.interface)
+
+(field_definition
+  name: (identifier) @property)
+
+(variant
+  name: (identifier) @constant)
+
+(parameter
+  name: (identifier) @variable.parameter)
+
+(lambda_parameter
+  name: (identifier) @variable.parameter)
+
+(enum_value
+  variant: (identifier) @constant)
+
+(postfix_expression
+  method: (identifier) @function.method)
+
+(postfix_expression
+  field: (identifier) @property)
+
+[
+  "=="
+  "!="
+  "<="
+  ">="
+  "&&"
+  "||"
+  ":="
+  "->"
+  "=>"
+  ".."
+  "..="
+  "+="
+  "-="
+  "*="
+  "/="
+  "%="
+  "++"
+  "--"
+] @operator

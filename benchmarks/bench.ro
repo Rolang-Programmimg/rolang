@@ -1,0 +1,81 @@
+// bench.ro -- the RoLang entry in the benchmarks/ speed test.
+// Same work in every language: recursive fib(32), a 5,000,000 sieve,
+// and a 600x600 Mandelbrot (max 200 iterations). All must print the
+// same three lines. Run via benchmarks/run_benchmarks.py, or manually:
+//   rolang compile benchmarks/bench.ro -o bench_ro -O3 && ./bench_ro
+rolang::import::<quickprt>
+
+build-> fib(n: i64) -> i64 {
+    if n < 2 {
+        return n;
+      }
+    }
+    return fib(n - 1) + fib(n - 2);
+  }
+}
+
+build-> sieve(n: i64) -> i64 {
+    let mut is_prime: [bool] = [];
+    for i in 0..n + 1 {
+        is_prime.push(true);
+      }
+    }
+    let mut p: i64 = 2;
+    while p * p <= n {
+        if is_prime[p] {
+            let mut m: i64 = p * p;
+            while m <= n {
+                is_prime[m] = false;
+                m += p;
+              }
+            }
+          }
+        }
+        p++;
+      }
+    }
+    let mut count: i64 = 0;
+    let mut sum: i64 = 0;
+    for i in 2..n + 1 {
+        if is_prime[i] {
+            count++;
+            sum += i;
+          }
+        }
+      }
+    }
+    return count * 100000000 + sum % 100000000;
+  }
+}
+
+build-> mandel(w: i64, h: i64, max_iter: i64) -> i64 {
+    let mut total: i64 = 0;
+    for y in 0..h {
+        for x in 0..w {
+            let cx: f64 = x * 3.5 / w - 2.5;
+            let cy: f64 = y * 3.5 / h - 1.75;
+            let mut zx: f64 = 0.0;
+            let mut zy: f64 = 0.0;
+            let mut iter: i64 = 0;
+            while zx * zx + zy * zy <= 4.0 && iter < max_iter {
+                let nx: f64 = zx * zx - zy * zy + cx;
+                zy = 2.0 * zx * zy + cy;
+                zx = nx;
+                iter++;
+              }
+            }
+            total += iter;
+          }
+        }
+      }
+    }
+    return total;
+  }
+}
+
+stack->main() {
+    prt_("fib={}", fib(32));
+    prt_("sieve={}", sieve(5000000));
+    prt_("mandel={}", mandel(600, 600, 200));
+  }
+}

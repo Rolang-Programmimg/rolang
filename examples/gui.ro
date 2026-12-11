@@ -1,0 +1,29 @@
+// gui.ro -- build a little window with English-like syntax (GUI import).
+// Run it with: rolang run examples/gui.ro
+// Click into the Name box and type, tick Subscribe, then press Greet
+// and Quit. No display handy? ROLANG_GUI_HEADLESS=1 prints the window
+// layout instead of opening it (handy in CI).
+rolang::import::<quickprt>
+rolang::import::<GUI>
+
+stack->main() {
+    prt_("opening the Counter window...");
+    window "Counter" about "a tiny greeter" {
+        label "Who are you?" as greeting
+        entry "Name" as name
+        checkbox "Subscribe" as subscribed
+        button "Greet" {
+            greeting = "Hello, " + name + "!";
+            prt_("greeting={}", greeting);
+          }
+        }
+        button "Quit" {
+            prt_("subscribed={} name={}", subscribed, name);
+            close;
+          }
+        }
+      }
+    }
+    prt_("window closed");
+  }
+}

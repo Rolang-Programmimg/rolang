@@ -1,0 +1,49 @@
+// errors.ro -- the errors import: categorized error printing.
+//
+//   eprt_<kind>("...")   warns: error[<kind>]: ... to stderr, program keeps going
+//   eprt_<kind>?("...")  fatal: same line to stderr, then the program exits
+//                        with that kind's exit code (see README for all kinds)
+//
+// Run it:  rolang run examples/errors.ro
+// The last lines are never reached: loading "missing" is fatal (exit code 2).
+rolang::import::<quickprt>
+rolang::import::<errors>
+
+build-> load(name: string) -> string {
+    if name == "" {
+        eprt_file("no config name given, using defaults");  // warning only (no ?)
+        return "defaults";
+      }
+    }
+    if name == "missing" {
+        eprt_file? ("could not open '{}'", name);  // fatal: exits with code 2
+      }
+    }
+    return "loaded " + name;
+  }
+}
+
+build-> divide(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        eprt_divzero? ("cannot divide {} by {}", a, b);  // fatal: exits with code 3
+      }
+    }
+    return a / b;
+  }
+}
+
+stack->main() {
+    eprt_state("demo started (this warning does not stop the program)");
+    prt_("config: {}", load(""));
+    prt_("17 / 5 = {}", divide(17, 5));
+
+    let hp: i64 = 80;
+    if hp < 0 {
+        eprt_assert? ("hp must not be negative, got {}", hp);  // would exit with code 11
+      }
+    }
+
+    prt_("now loading the missing file...");
+    prt_("result: {}", load("missing"));  // never prints: eprt_file? exits first (code 2)
+  }
+}

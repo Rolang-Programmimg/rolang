@@ -1,0 +1,26 @@
+// ai.ro -- talk to a local AI model in plain English (ai import).
+// Run it with: rolang run examples/ai.ro
+// Needs a local Ollama server (http://127.0.0.1:11434) with a pulled
+// model (the default is llama3.2); set ROLANG_AI_SIM=1 to run the
+// same program against the built-in simulated model instead.
+rolang::import::<ai>
+rolang::import::<quickprt>
+
+stack->main() {
+    status as st;
+    prt_("ai status: {}", st);
+    set system "You are concise.";
+    ask "Say hello in one word" as reply;
+    prt_("ask: {}", reply);
+    stream "Count to three" as tale;
+    prt_("");
+    prt_("streamed {} chars", tale.len);
+    embed "the cat sat on the mat" as v1;
+    embed "the cat sat on the mat" as v2;
+    similarity between v1 and v2 as score;
+    prt_("embedding dims={} self-similarity={:.4}", v1.len, score);
+    forget;
+    ask "What did I say before?" as again;
+    prt_("after forget: {}", again);
+  }
+}

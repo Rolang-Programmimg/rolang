@@ -1,0 +1,527 @@
+// everything.ro -- EVERYTHING RoLang 1.0 can do, in one program.
+//
+// Imports (all seven), functions, classes + roply, generics (interfaces,
+// bounds, generic methods), closures, enums + consultate::, arrays,
+// strings, loops in all forms, defer, Result + `?` propagation, io
+// builtins, linux execution, CLI blocks, GUI windows, error kinds,
+// formatting placeholders.
+//
+// Run interpreted:  rolang run examples/everything.ro
+// Run compiled:     rolang compile examples/everything.ro -o everything && ./everything
+rolang::import::<quickprt>
+rolang::import::<errors>
+rolang::import::<io>
+rolang::import::<linux>
+rolang::import::<CLI>
+rolang::import::<GUI>
+rolang::import::<socket>
+rolang::import::<filesys>
+rolang::import::<ai>
+rolang::import::<sql>
+rolang::import::<systemproc>
+rolang::import::<hashit>
+rolang::import::<json>
+rolang::import::<thread/multiproc/asyncio>
+rolang::import::<time>
+rolang::mod::<code>
+rolang::mod::<esp32>
+rolang::mod::<arduino>
+rolang::mod::<raspberrypi>
+
+// ---------- globals ----------
+let mut score: i64 = 0;               // Rust-style let mut global
+pub let app_name: string = "RoLang";  // pub global (visible to modules)
+
+// ---------- classes: `class` = fields, `roply` = methods (Rust impl, renamed) ----------
+class Point {
+    x: i64;
+    y: i64;
+  }
+}
+
+roply Point {
+    build-> dist2(self) -> i64 {
+        return self.x * self.x + self.y * self.y;
+      }
+    }
+  }
+}
+
+class BankAccount {
+    mut balance: i64;
+    owner: string;
+    history: [i64];  // a field typed as an array of i64
+  }
+}
+
+roply BankAccount {
+    build-> deposit(mut self, amount: i64) {
+        self.balance += amount;
+        self.history.push(amount);
+      }
+    }
+    build-> withdraw(mut self, amount: i64) -> Result[bool, assert] {
+        if amount > self.balance {
+            return err_assert("insufficient funds");
+          }
+        }
+        self.balance -= amount;
+        self.history.push(-amount);
+        return ok(true);
+      }
+    }
+  }
+}
+
+// ---------- generics: interface, class, generic method, enum, bounds ----------
+interface Getter<T> {
+    build-> get(self) -> T;
+  }
+}
+
+class Box<T>: Getter<T> {
+    mut value: T;
+  }
+}
+
+roply Box {
+    build-> get(self) -> T { return self.value; }}
+    build-> wrap<U>(x: U) -> Box<U> { return Box(x); }}
+  }
+}
+
+enum Option<T> { Some(T), None }}
+
+build-> unwrap_get<T, G: Getter<T>>(g: G) -> T { return g.get(); }}
+
+// ---------- functions: build-> with typed params and -> return ----------
+build-> factorial(n: i64) -> i64 {
+    if n <= 1 {
+        return 1;
+      }
+    }
+    return n * factorial(n - 1);  // recursion
+  }
+}
+
+build-> sum(xs: [i64]) -> i64 {
+    let mut total: i64 = 0;
+    for x in xs {
+        total += x;
+      }
+    }
+    return total;
+  }
+}
+
+// ---------- Result helpers with `?` propagation ----------
+build-> parse_positive(s: string) -> Result[i64, parse] {
+    let n := parse_i64(s)?;  // propagates parse errors up
+    if n < 0 {
+        return err_parse("negative number");
+      }
+    }
+    return ok(n);
+  }
+}
+
+build-> load_score(path: string) -> Result[i64, file] {
+    let content := read_file(path)?;
+    let parsed := parse_i64(content);
+    if parsed.ok {
+        return ok(parsed.value);
+      }
+    }
+    return err_file(parsed.message);
+  }
+}
+
+build-> load_score_wrap(path: string) -> Result[i64, file] {
+    let r := load_score(path);  // inspect manually instead of ?
+    if r.ok {
+        return ok(r.value);
+      }
+    }
+    return r;
+  }
+}
+
+// ---------- CLI + GUI demos (defined, not called here) ----------
+// Runnable versions live in examples/cli.ro and examples/gui.ro. They
+// are only defined (never called) in this tour: a live cli block
+// dispatches on argv and exits, and a live window blocks until closed.
+build-> cli_demo() {
+    cli "demo" about "example CLI" {
+        command "go" about "say go" {
+            prt_("go!");
+          }
+        }
+      }
+    }
+  }
+}
+build-> gui_demo() {
+    window "Demo" {
+        label "Demo window" as note
+        button "Close" {
+            close;
+          }
+        }
+      }
+    }
+  }
+}
+
+// Socket demo (defined, not called: runnable version is socket.ro).
+build-> sock_demo() {
+    set_client("127.0.0.1:9000") {
+        connect;
+        send "hello";
+        receive as reply;
+        prt_("reply: {}", reply);
+        close;
+      }
+    }
+  }
+}
+
+// ESP32 demo (defined, not called: runnable version is esp32.ro).
+build-> esp_demo() {
+    esp32 {
+        pin 2 as output;
+        led on pin 2;
+        pin 34 as input;
+        read analog pin 34 as raw;
+        prt_("analog={}", raw);
+        deep sleep;
+      }
+    }
+  }
+}
+
+// Arduino + Raspberry Pi demos (defined, not called: see arduino.ro
+// and raspberrypi.ro for the runnable versions).
+build-> arduino_demo() {
+    arduino {
+        setup {
+            pin 13 as output;
+          }
+        }
+        loop {
+            led on pin 13;
+            deep sleep;
+          }
+        }
+      }
+    }
+  }
+}
+build-> pi_demo() {
+    raspberrypi {
+        pin 17 as output;
+        led on pin 17;
+        deep sleep;
+      }
+    }
+  }
+}
+
+// Filesys demo (defined, not called: runnable version is filesys.ro).
+build-> filesys_demo() {
+    create_file("/tmp/opencode/filesys_demo/demo.txt");
+    write_file("hello");
+    write_file_newline("filesys");
+    close_file;
+    read_text("/tmp/opencode/filesys_demo/demo.txt") as content;
+    prt_("demo='{}'", content);
+  }
+}
+
+// AI demo (defined, not called: runnable versions are ai.ro,
+// ai_cli.ro and ai_gui.ro).
+build-> ai_demo() {
+    ask "Say hello" as reply;
+    prt_("AI: {}", reply);
+  }
+}
+
+// SQL demo (defined, not called: runnable version is sql.ro).
+build-> sql_demo() {
+    open_database(":memory:");
+    create table notes(text text);
+    insert into notes values("hello sql");
+    select text from notes {
+        prt_("note: {}", text);
+      }
+    }
+    close_database;
+  }
+}
+
+// Systemproc demo (defined, not called: runnable version is systemproc.ro).
+build-> sysproc_demo() {
+    platform as p;
+    processor count as cpus;
+    prt_("{} on {} cores", p, cpus);
+  }
+}
+
+// Hashit demo (defined, not called: runnable version is hashit.ro).
+build-> hash_demo() {
+    hash "sha256" of "hello" as h;
+    prt_("sha256={}", h);
+  }
+}
+
+// JSON demo (defined, not called: runnable version is json.ro).
+build-> json_demo() {
+    let lit = json { "name": "Ada", "age": 36 };
+    to json lit as text;
+    prt_("json={}", text);
+  }
+}
+// Concurrency demo (defined, not called: runnable version is concurrency.ro).
+build-> conc_square(x: i64) -> i64 {
+    return x * x;
+  }
+}
+build-> conc_demo() {
+    start thread conc_square(3) as j;
+    result of j as r;
+    prt_("square={}", r);
+  }
+}
+// Time demo (defined, not called: runnable version is time.ro).
+build-> time_demo() {
+    parse time "%Y-%m-%d" from "2026-06-15" as t;
+    year of t as y;
+    prt_("year={}", y);
+  }
+}
+
+// Code demo (defined, not called: runnable version is code.ro).
+build-> code_demo() -> code {
+    start_coding("python") {
+        print("hello from python")
+    }
+    end_code();
+  }
+}
+
+// ---------- main: stack->main ----------
+stack->main() -> Result[i64, file] {
+    defer prt_("defer: cleanup ran (registered first, runs last)");
+    defer prt_("defer: cleanup ran (registered second, runs first)");
+
+    // ----- variables: Rust let / let mut, Go := -----
+    let player := "Ada";    // := inferred + mutable
+    let mut hp: i64 = 100;  // let mut with type
+    let pi: f64 = 3.14159265;
+    let alive: bool = true;
+    let grade: char = 'S';
+    prt_("{} {} hp={} alive={} grade={}", app_name, player, hp, alive, grade);
+
+    // ----- C-style arithmetic and precedence -----
+    let a: i64 = 17;
+    let b: i64 = 5;
+    prt_("arith: {} {} {} {} {} (2+3*4={})", a + b, a - b, a * b, a / b, a % b, 2 + 3 * 4);
+    hp -= 25;
+    prt_("hp after -= 25: {}", hp);
+
+    // ----- strings: concat, compare, .len, indexing, chars -----
+    let word := "RoLang";
+    let greeting := "Hello, " + player + "!";
+    if greeting == "Hello, Ada!" {
+        prt_("{} len={} [0]={} vowels check", greeting, word.len, word[0]);
+      }
+    }
+    let mut vowels: i64 = 0;
+    for ch in word {
+        if ch == 'o' || ch == 'a' {
+            vowels++;
+          }
+        }
+      }
+    }
+    prt_("vowels in {} = {}", word, vowels);
+
+    // ----- arrays: literal, push/pop, len, index, assignment, iteration -----
+    let mut scores := [10, 42, 7, 99, 23];
+    prt_("scores={} len={} sum={}", scores, scores.len, sum(scores));
+    scores.push(100);
+    prt_("push -> {} pop -> {}", scores, scores.pop());
+    scores[0] = 11;
+    scores[1]++;
+    prt_("mutated {}", scores);
+    let floats: [f64] = [1, 2.5, 3];
+    prt_("floats={} first={:.1}", floats, floats[0]);
+
+    // ----- nested arrays + objects in arrays -----
+    let points := [Point(3, 4), Point(6, 8)];
+    prt_("points={}", points);
+    let mut t2: i64 = 0;
+    for p in points {
+        t2 += p.dist2();
+      }
+    }
+    prt_("sum of dist2 = {}", t2);
+
+    // ----- classes and methods -----
+    let acct := BankAccount(100, "Ada", [50]);
+    acct.deposit(25);
+    let w := acct.withdraw(200);
+    if w.ok {
+        prt_("withdraw ok, balance={}", acct.balance);
+      }
+    } else {
+        eprt_assert("withdraw failed: {} [kind={}]", w.message, w.kind);
+      }
+    }
+    acct.withdraw(30);
+    prt_("account {} balance={} history={}", acct.owner, acct.balance, acct.history);
+
+    // ----- recursion + functions -----
+    prt_("factorial(6)={}", factorial(6));
+    score += 40;
+    prt_("global score={}", score);
+
+    // ----- loops: range-for, C-for, condition-for, while -----
+    prt_("range: ");
+    for i in 1..4 {
+        prt("{} ", i);
+      }
+    }
+    prt_("");
+    let mut total: i64 = 0;
+    for j := 0; j < 10; j++ {
+        if j == 2 {
+            continue;
+          }
+        }
+        if j == 5 {
+            break;
+          }
+        }
+        total += j;
+      }
+    }
+    prt_("C-for total={}", total);
+    let mut k: i64 = 0;
+    for k < 2 {
+        prt_("cond-for k={}", k);
+        k++;
+      }
+    }
+    let mut n: i64 = 3;
+    while n > 0 {
+        prt_("countdown {}", n);
+        n--;
+      }
+    }
+
+    // ----- boolean logic -----
+    if alive && hp > 0 || !alive {
+        prt_("still in the game");
+      }
+    }
+
+    // ----- io + Result: read/parse with ? and manual inspection -----
+    let input := "score=99";
+    let parsed := parse_i64("99");
+    if parsed.ok {
+        prt_("parse_i64 ok value={} kind='{}'", parsed.value, parsed.kind);
+      }
+    } else {
+        eprt_parse("parse failed: {} [kind={}]", parsed.message, parsed.kind);
+      }
+    }
+    let bad := parse_i64("xyz");
+    if bad.ok {
+        prt_("bad parsed {}", bad.value);
+      }
+    } else {
+        eprt_parse("bad parse handled: {} [kind={}]", bad.message, bad.kind);
+      }
+    }
+    let pos := parse_positive("42");
+    if pos.ok {
+        prt_("parse_positive ok={}", pos.value);
+      }
+    }
+    let neg := parse_positive("-5");
+    if neg.ok {
+        prt_("neg ok={}", neg.value);
+      }
+    } else {
+        eprt_parse("neg handled: {}", neg.message);
+      }
+    }
+
+    // write then read back (propagating file errors with ?)
+    let wres := write_file("/tmp/opencode/rolang-everything.txt", "12345");
+    if wres.ok {
+        prt_("wrote demo file exists={}", file_exists("/tmp/opencode/rolang-everything.txt"));
+      }
+    } else {
+        eprt_file? ("write failed: {}", wres.message);
+      }
+    }
+    let via := read_file("/tmp/opencode/rolang-everything.txt")?;
+    prt_("read_file -> '{}' len={}", via, via.len);
+    let sc := load_score_wrap("/tmp/opencode/rolang-everything.txt");
+    if sc.ok {
+        prt_("load_score_wrap={}", sc.value);
+      }
+    } else {
+        prt_("load_score_wrap err kind={}", sc.kind);
+      }
+    }
+    let missing := load_score_wrap("/tmp/opencode/rolang-everything-missing.txt");
+    if missing.ok {
+        prt_("missing ok={}", missing.value);
+      }
+    } else {
+        eprt_file("missing handled (continuing): {} [kind={}]", missing.message, missing.kind);
+      }
+    }
+
+    // ----- generics: inference, interfaces, bounds, generic methods -----
+    let bx := Box(42);
+    let gg: Getter<i64> = bx;
+    let oo := Option::Some(7);
+    prt_("generic box={} iface={} bound={} wrap={} opt={}", bx.get(), gg.get(), unwrap_get<i64, Box<i64>>(bx), bx.wrap("hi").get(), oo);
+
+    // ----- closures: capture-by-value, stored generic lambda -----
+    let base2 := 10;
+    let add2 := |x: i64| -> i64 { return x + base2; }};
+    let id2 := |<T>|x: T| -> T { return x; }};
+    let incl := |<T>|x: T, inc: T| -> T { return x + inc; }};
+    prt_("closure={} id={} {} incl={}", add2(5), id2(1), id2("s"), incl(40, 2));
+
+    // ----- enums + consultate:: -----
+    consultate::(oo) {
+        Option::Some(v) => { prt_("some {}", v); }}
+        Option::None => { prt_("none"); }}
+      }
+    }
+
+    // ----- linux: run a command, then a code file -----
+    ex_cmd = ["echo", "ran via ex_cmd"];
+    ex_lang({./examples/hello.py});
+    ex_cmd_&_lang = ["echo", "combined:", "{./examples/hello.py}"];
+
+    // ----- CLI + GUI + socket: demos above (see cli.ro/gui.ro/socket.ro) -----
+
+    // ----- formatting: every placeholder kind -----
+    prt_("pi={:.2} full={}", pi, pi);
+    prt_("hex={:#x} bin={:b} oct={:o} bin8={:08b}", 255, 5, 8, 10);
+    prt_("padded={:05} wide=[{:6}] braces={{{}}}", 42, 42, "{}");
+
+    // ----- eprt_ plain stderr -----
+    eprt_("plain stderr line (eprt_)");
+    eprt_state("state warning (continues)");
+
+    // ----- return from main via Result -----
+    return ok(score);
+  }
+}

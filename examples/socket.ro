@@ -1,0 +1,24 @@
+// socket.ro -- a tiny TCP server with English-like socket syntax.
+// Run it with: rolang run examples/socket.ro
+// It starts the client (examples/socket_client.ro) in the background,
+// accepts the connection, answers "ping" with "pong", and exits.
+// Add `udp` after the address for a datagram socket instead:
+//   set_server("127.0.0.1:19099") udp { receive as msg; ... }
+rolang::import::<quickprt>
+rolang::import::<linux>
+rolang::import::<socket>
+
+stack->main() {
+    prt_("listening on {} (127.0.0.1:19099)", hostname());
+    ex_cmd = ["sh", "-c", "sleep 0.3; rolang run examples/socket_client.ro &"];
+    set_server("127.0.0.1:19099") {
+        accept;
+        receive as msg;
+        prt_("server got: {}", msg);
+        send "pong";
+        close;
+      }
+    }
+    prt_("server done");
+  }
+}

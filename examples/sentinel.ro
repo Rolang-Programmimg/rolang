@@ -1,0 +1,270 @@
+// sentinel.ro -- SENTINEL//NET network integrity monitor, in RoLang 1.0.
+//
+// Rust original mapped to RoLang:
+//   enum SystemStatus        -> enum SystemStatus + consultate:: dispatch
+//   struct Network           -> class Network (fields)
+//   struct SystemCheck       -> class SystemCheck (fields)
+//   impl-style free fns      -> build-> functions taking the object
+//   &Network references      -> aliases (objects are reference-like)
+//   println!/print!          -> prt_/prt
+//   io::stdin().read_line    -> readln()        (io import)
+//   match menu               -> if/else-if on chars; consultate:: for enums
+//   String helpers           -> RoLang builtins (trim/case/contains/
+//                               starts_with/ends_with/replace/split/join)
+//
+// Run it:   echo 1 | rolang run examples/sentinel.ro   (then it reads EOF and exits)
+//           printf '1\n2\n3\n4\n5\n0\n' | rolang run examples/sentinel.ro
+rolang::import::<quickprt>
+rolang::import::<errors>
+rolang::import::<io>
+
+// ==========================================
+// STATUS (was: enum SystemStatus -- now a real RoLang enum, B7)
+// ==========================================
+
+enum SystemStatus { Operational, Warning, Offline }}
+
+// ==========================================
+// CLASSES (were: structs)
+// ==========================================
+
+class Network {
+    name: string;
+    ip: string;
+    firewall: bool;
+    encryption: bool;
+    connection: bool;
+  }
+}
+
+class SystemCheck {
+    firewall_ok: bool;
+    encryption_ok: bool;
+    connection_ok: bool;
+  }
+}
+
+// ==========================================
+// BUILD NETWORK
+// ==========================================
+
+build-> build_network() -> Network {
+    return Network("SENTINEL-NODE", "192.168.1.100", true, true, true);
+  }
+}
+
+// ==========================================
+// SECURITY CHECKS
+// ==========================================
+
+build-> check_firewall(network: Network) -> bool {
+    return network.firewall;
+  }
+}
+
+build-> check_encryption(network: Network) -> bool {
+    return network.encryption;
+  }
+}
+
+build-> check_connection(network: Network) -> bool {
+    return network.connection;
+  }
+}
+
+// ==========================================
+// AGGREGATE CHECK
+// ==========================================
+
+build-> run_checks(network: Network) -> SystemCheck {
+    return SystemCheck(
+    check_firewall(network),
+    check_encryption(network),
+    check_connection(network)
+    );
+  }
+}
+
+// ==========================================
+// CENTRAL STATUS (was: get_status returning SystemStatus)
+// ==========================================
+
+build-> get_status(checks: SystemCheck) -> SystemStatus {
+    if !checks.connection_ok {
+        return SystemStatus::Offline;
+      }
+    } else if !checks.firewall_ok || !checks.encryption_ok {
+        return SystemStatus::Warning;
+      }
+    } else {
+        return SystemStatus::Operational;
+      }
+    }
+  }
+}
+
+// ==========================================
+// STRING HELPERS (now builtins, 0.9/B11)
+// ==========================================
+// s.trim()/to_upper()/to_lower()/contains()/starts_with()/ends_with()/
+// replace()/split(), chr()/ord() and s[a..b] slicing are all builtin
+// methods/functions now -- no hand-rolling needed.
+
+// describe_status via consultate:: (Rust: match on the enum)
+build-> describe_status(st: SystemStatus) {
+    consultate::(st) {
+        SystemStatus::Operational => { prt_("  -> all systems nominal"); }}
+        SystemStatus::Warning => { prt_("  -> degraded: check firewall/encryption"); }}
+        SystemStatus::Offline => { prt_("  -> OFFLINE: connection lost"); }}
+      }
+    }
+  }
+}
+
+// ==========================================
+// DISPLAY DASHBOARD
+// ==========================================
+
+build-> display_network(network: Network, checks: SystemCheck) {
+    prt_("\n================================");
+    prt_("       SENTINEL//NET");
+    prt_("================================");
+    prt_("Network:     {}", network.name);
+    prt_("IP Address:  {}", network.ip);
+    prt_("Firewall:    {}", checks.firewall_ok);
+    prt_("Encryption:  {}", checks.encryption_ok);
+    prt_("Connection:  {}", checks.connection_ok);
+    prt_("--------------------------------");
+    prt_("STATUS:      {}", get_status(checks));
+    prt_("================================");
+  }
+}
+
+// ==========================================
+// FOR LOOP DEMO (was: array of tuples + for-in destructuring)
+// ==========================================
+
+build-> for_loop_demo(checks: SystemCheck) {
+    // RoLang has no tuples; parallel arrays + index loop say the same thing.
+    let names := ["Firewall", "Encryption", "Connection"];
+    let mut results: [bool] = [];
+    results.push(checks.firewall_ok);
+    results.push(checks.encryption_ok);
+    results.push(checks.connection_ok);
+
+    prt_("\nSECURITY CHECK REPORT");
+    for i in 0..names.len {
+        prt_("{}: {}", names[i], results[i]);
+      }
+    }
+  }
+}
+
+// ==========================================
+// WHILE LOOP DEMO
+// ==========================================
+
+build-> while_loop_demo() {
+    let mut scan: i64 = 1;
+    while scan <= 3 {
+        prt_("Monitoring cycle: {}", scan);
+        scan += 1;
+      }
+    }
+  }
+}
+
+// ==========================================
+// STRING LAB
+// ==========================================
+
+build-> string_lab() {
+    let hostname := "  SENTINEL-NODE  ";
+
+    prt_("\\nSTRING LAB");
+    prt_("Original:     '{}'", hostname);
+    prt_("is_empty:     {}", hostname.len == 0);
+    prt_("len:          {}", hostname.len);
+    prt_("trim:         '{}'", hostname.trim());
+    prt_("trim_start:   '{}'", hostname.trim_start());
+    prt_("trim_end:     '{}'", hostname.trim_end());
+    prt_("to_string:    {}", hostname.trim());
+    prt_("lowercase:    {}", hostname.to_lower());
+    prt_("uppercase:    {}", hostname.to_upper());
+    prt_("contains:     {}", hostname.contains("NODE"));
+    prt_("replace:      {}", hostname.replace("NODE", "SERVER"));
+    prt_("starts_with:  {}", hostname.trim().starts_with("SENTINEL"));
+    prt_("ends_with:    {}", hostname.trim().ends_with("NODE"));
+    prt_("split:        {}", hostname.trim().split('-'));
+    prt_("slice[2..9]:  '{}'", hostname[2..9]);
+  }
+}
+
+// ==========================================
+// MAIN MENU (was: loop + match on stdin line)
+// ==========================================
+
+stack->main() {
+    let network := build_network();
+
+    let mut running: bool = true;
+    while running {
+        prt_("\n================================");
+        prt_("       SENTINEL//NET CLI");
+        prt_("================================");
+        prt_("1. Display Network");
+        prt_("2. Run Security Checks");
+        prt_("3. For Loop Demo");
+        prt_("4. While Loop Demo");
+        prt_("5. String Lab");
+        prt_("0. Exit");
+        prt("\nSelect: ");
+
+        let input := readln();
+        let trimmed := input.trim();
+        let mut choice: char = '?';
+        if trimmed.len == 1 {
+            choice = trimmed[0];
+          }
+        }
+
+        if choice == '1' {
+            let checks := run_checks(network);
+            display_network(network, checks);
+          }
+        } else if choice == '2' {
+            let checks := run_checks(network);
+            prt_("\nSecurity checks completed.");
+            prt_("Firewall: {}", checks.firewall_ok);
+            prt_("Encryption: {}", checks.encryption_ok);
+            prt_("Connection: {}", checks.connection_ok);
+            prt_("Status: {}", get_status(checks));
+            describe_status(get_status(checks));
+          }
+        } else if choice == '3' {
+            let checks := run_checks(network);
+            for_loop_demo(checks);
+          }
+        } else if choice == '4' {
+            while_loop_demo();
+          }
+        } else if choice == '5' {
+            string_lab();
+          }
+        } else if choice == '0' {
+            prt_("Shutting down SENTINEL//NET...");
+            running = false;
+          }
+        } else if trimmed.len == 0 {
+            // EOF on stdin (scripted runs): exit cleanly instead of looping.
+            prt_("Shutting down SENTINEL//NET...");
+            running = false;
+          }
+        } else {
+            prt_("Invalid selection.");
+          }
+        }
+      }
+    }
+  }
+}

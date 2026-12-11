@@ -1,0 +1,30 @@
+// sql.ro -- a tiny database in plain English (sql import, SQLite).
+// Run it with: rolang run examples/sql.ro
+rolang::import::<sql>
+rolang::import::<quickprt>
+
+stack->main() {
+    open_database(":memory:");
+    create table users(id integer primary key, name text, age integer);
+    insert into users values(1, "Ada", 36);
+    let who := "Bob";
+    insert into users(name, age) values(who, 31);
+    insert into users(name, age) values("Cid", 17);
+    select name, age from users where age > 21 order by age {
+        prt_("row {} {}", name, age);
+      }
+    }
+    update users set age = 37 where id = 1;
+    select age from users where name = "Ada" {
+        prt_("ada age={}", age);
+      }
+    }
+    delete from users where age < 18;
+    select count(*) as n from users {
+        prt_("count={}", n);
+      }
+    }
+    close_database;
+    prt_("done");
+  }
+}

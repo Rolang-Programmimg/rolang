@@ -1,0 +1,273 @@
+// A tour of the RoLang mix: C operators and semicolons,
+// Rust let/mut/fn/range-for, Go := /defer/for-header,
+// generics, closures, enums + consultate::, CLI blocks, GUI windows,
+// sockets (set_client/set_server).
+rolang::import::<quickprt>
+rolang::import::<CLI>
+rolang::import::<GUI>
+rolang::import::<socket>
+rolang::import::<filesys>
+rolang::import::<ai>
+rolang::import::<sql>
+rolang::import::<systemproc>
+rolang::import::<hashit>
+rolang::import::<json>
+rolang::import::<thread/multiproc/asyncio>
+rolang::import::<time>
+rolang::mod::<code>
+rolang::mod::<esp32>
+rolang::mod::<arduino>
+rolang::mod::<raspberrypi>
+
+build-> first<T>(xs: [T]) -> T { return xs[0]; }}
+
+class Box<T> { mut value: T; }}
+roply Box { build-> get(self) -> T { return self.value; }} }}
+
+enum Option<T> { Some(T), None }}
+
+build-> describe(label: string, n: i64) -> string {
+    if n % 2 == 0 {
+        return label + " is even";
+      }
+    } else {
+        return label + " is odd";
+      }
+    }
+  }
+}
+
+build-> cleanup(tag: string) {
+    prt_("cleanup: {}", tag);
+  }
+}
+
+// CLI + GUI demos (defined, not called: runnable versions are
+// examples/cli.ro and examples/gui.ro).
+build-> cli_demo() {
+    cli "demo" about "example CLI" {
+        command "go" about "say go" {
+            prt_("go!");
+          }
+        }
+      }
+    }
+  }
+}
+build-> gui_demo() {
+    window "Demo" {
+        label "Demo window" as note
+        button "Close" {
+            close;
+          }
+        }
+      }
+    }
+  }
+}
+
+// Socket demo (defined, not called: runnable version is socket.ro).
+build-> sock_demo() {
+    set_client("127.0.0.1:9000") {
+        connect;
+        send "hello";
+        receive as reply;
+        prt_("reply: {}", reply);
+        close;
+      }
+    }
+  }
+}
+
+// ESP32 demo (defined, not called: runnable version is esp32.ro).
+build-> esp_demo() {
+    esp32 {
+        pin 2 as output;
+        led on pin 2;
+        pin 34 as input;
+        read analog pin 34 as raw;
+        prt_("analog={}", raw);
+        deep sleep;
+      }
+    }
+  }
+}
+
+// Arduino + Raspberry Pi demos (defined, not called: see arduino.ro
+// and raspberrypi.ro for the runnable versions).
+build-> arduino_demo() {
+    arduino {
+        setup {
+            pin 13 as output;
+          }
+        }
+        loop {
+            led on pin 13;
+            deep sleep;
+          }
+        }
+      }
+    }
+  }
+}
+build-> pi_demo() {
+    raspberrypi {
+        pin 17 as output;
+        led on pin 17;
+        deep sleep;
+      }
+    }
+  }
+}
+
+// Filesys demo (defined, not called: runnable version is filesys.ro).
+build-> filesys_demo() {
+    create_file("/tmp/opencode/filesys_demo/demo.txt");
+    write_file("hello");
+    write_file_newline("filesys");
+    close_file;
+    read_text("/tmp/opencode/filesys_demo/demo.txt") as content;
+    prt_("demo='{}'", content);
+  }
+}
+
+// AI demo (defined, not called: runnable versions are ai.ro,
+// ai_cli.ro and ai_gui.ro).
+build-> ai_demo() {
+    ask "Say hello" as reply;
+    prt_("AI: {}", reply);
+  }
+}
+
+// SQL demo (defined, not called: runnable version is sql.ro).
+build-> sql_demo() {
+    open_database(":memory:");
+    create table notes(text text);
+    insert into notes values("hello sql");
+    select text from notes {
+        prt_("note: {}", text);
+      }
+    }
+    close_database;
+  }
+}
+
+// Systemproc demo (defined, not called: runnable version is systemproc.ro).
+build-> sysproc_demo() {
+    platform as p;
+    processor count as cpus;
+    prt_("{} on {} cores", p, cpus);
+  }
+}
+
+// Hashit demo (defined, not called: runnable version is hashit.ro).
+build-> hash_demo() {
+    hash "sha256" of "hello" as h;
+    prt_("sha256={}", h);
+  }
+}
+
+// JSON demo (defined, not called: runnable version is json.ro).
+build-> json_demo() {
+    let lit = json { "name": "Ada", "age": 36 };
+    to json lit as text;
+    prt_("json={}", text);
+  }
+}
+// Concurrency demo (defined, not called: runnable version is concurrency.ro).
+build-> conc_square(x: i64) -> i64 {
+    return x * x;
+  }
+}
+build-> conc_demo() {
+    start thread conc_square(3) as j;
+    result of j as r;
+    prt_("square={}", r);
+  }
+}
+// Time demo (defined, not called: runnable version is time.ro).
+build-> time_demo() {
+    parse time "%Y-%m-%d" from "2026-06-15" as t;
+    year of t as y;
+    prt_("year={}", y);
+  }
+}
+
+// Code demo (defined, not called: runnable version is code.ro).
+build-> code_demo() -> code {
+    start_coding("python") {
+        print("hello from python")
+    }
+    end_code();
+  }
+}
+
+stack->main() {
+    defer cleanup("main is done");  // Go-style defer (runs last, LIFO)
+
+    // Rust range-for, exclusive and inclusive
+    for i in 1..4 {
+        prt("{} ", i);
+      }
+    }
+    prt_("");
+    for i in 1..=3 {
+        prt("{} ", i);
+      }
+    }
+    prt_("");
+
+    // C/Go-style for with init, condition and post statement
+    let mut total: i64 = 0;
+    for j := 0; j < 4; j++ {
+        total += j;
+        if j == 2 {
+            continue;
+          }
+        }
+        prt_("j={} total={}", j, total);
+      }
+    }
+
+    // while loop
+    let mut n: i64 = 3;
+    while n > 0 {
+        prt_("countdown {}", n);
+        n--;
+        if n == 1 {
+            break;
+          }
+        }
+      }
+    }
+
+    // Go-style condition-only for (like while)
+    let mut k: i64 = 0;
+    for k < 2 {
+        prt_("k={}", k);
+        k++;
+      }
+    }
+
+    // Generics (inferred or explicit) + a stored generic lambda
+    let bx := Box(42);
+    let id := |<T>|x: T| -> T { return x; }};
+    prt_("first={} box={} id={} {}", first([10, 20]), bx.get(), id(1), id("s"));
+
+    // Enums + consultate::
+    let oo := Option::Some(7);
+    consultate::(oo) {
+        Option::Some(v) => { prt_("some {}", v); }}
+        Option::None => { prt_("none"); }}
+      }
+    }
+
+    // Strings, bools, chars and every prt_ placeholder kind
+    let ok: bool = true;
+    let grade: char = 'A';
+    prt_("{}", describe("4", 4));
+    prt_("{} {} {} {:b} {:o}", ok, grade, 2.5, 5, 8);
+    prt_("escaped braces: {{}}");
+    prt_("wide={:6} zero={:04}", 42, 7);
+  }
+}

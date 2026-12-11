@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test (glibc / open_memstream)
+        run: |
+          make clean all
+          make test
+
+  tmpfile-fallback:
+    # Forces the tmpfile-backed emitter streams (the macOS/BSD path)
+    # on Linux, so the fallback is exercised on every push.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test with EM_FORCE_TMPFILE
+        run: |
+          make clean
+          make CFLAGS="-std=c11 -O1 -g -DEM_FORCE_TMPFILE" test
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test (native tmpfile fallback)
+        run: |
+          make clean all
+          make test

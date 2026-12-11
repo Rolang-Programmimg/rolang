@@ -1,0 +1,19 @@
+// socket_client.ro -- the client half of the socket demo (GUI-free zone:
+// see socket.ro, which runs this in the background, then serves it).
+// Run standalone only while examples/socket.ro is listening:
+//   rolang run examples/socket_client.ro
+rolang::import::<quickprt>
+rolang::import::<socket>
+
+stack->main() {
+    set_client("127.0.0.1:19099") {
+        connect;
+        send "ping";
+        receive as reply;
+        prt_("client got: {}", reply);
+        close;
+      }
+    }
+    prt_("client done");
+  }
+}

@@ -1,0 +1,34 @@
+// raspberrypi.ro -- GPIO, camera and display on a Raspberry Pi, in English.
+// Run it with: rolang run examples/raspberrypi.ro
+rolang::mod::<raspberrypi>
+rolang::import::<quickprt>
+stack->main() {
+    raspberrypi {
+        pin 17 as output;
+        pin 27 as input;
+        set pin 27 high;
+        read pin 27 as level;
+        prt_("gpio27={}", level);
+        led on pin 17;
+        read temperature as cpu;
+        prt_("cpu={}", cpu);
+        set temperature to 52.25;
+        read temperature as cpu2;
+        prt_("cpu2={}", cpu2);
+        camera capture "shot1.jpg";
+        camera last as shot;
+        prt_("shot={}", shot);
+        display text "hello pi";
+        pwm pin 18 duty 99;
+        wifi connect "home" "secret";
+        wifi status as ws;
+        prt_("wifi={}", ws);
+        bluetooth advertise "RoLangPi";
+        bluetooth name as bn;
+        prt_("bt={}", bn);
+        deep sleep;
+      }
+    }
+    prt_("done");
+  }
+}

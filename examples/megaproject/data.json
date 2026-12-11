@@ -1,0 +1,7 @@
+{
+  "service": "megaproject",
+  "port": 19147,
+  "enabled": true,
+  "tags": ["systems", "english", "fast"],
+  "limits": {"workers": 4, "timeout_ms": 250}
+}

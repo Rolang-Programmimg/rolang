@@ -1,0 +1,4 @@
+# RoLang study project
+name = "rolang-study"
+version = "1.0.0"
+entry = "main.ro"

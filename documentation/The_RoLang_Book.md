@@ -1,0 +1,4399 @@
+# The RoLang Book
+
+### Learn RoLang by running it: core syntax, fifteen imports, four mods, and one very large program
+
+*RoLang 1.0.0 — a tiny language built in C, mixing the best syntax of C, Rust and Go.*
+
+![RoLang at a glance: core, imports, mods](images/language-map.svg)
+
+This book teaches RoLang the way RoLang itself works: **run the code**.
+Every chapter is built from the runnable programs in
+[`../examples/`](../examples) — small snippets you can type, compare
+against the full programs, and run yourself. Appendix B reprints
+*every* example program in full, so the book and the examples can
+never drift apart: if a snippet here teaches it, the whole program
+is one `rolang run` away.
+
+**How to read this book**
+
+1. Work through Chapters 1–3 for the core language.
+2. Skim Chapter 4's import map, then read the sections for the
+   imports you need — each one ends with a tiny program to try.
+3. Chapter 5 covers the four mods (devices and foreign code).
+4. Chapter 6 walks the megaproject: one program using everything.
+5. Chapter 7 shows how RoLang stays fast and honest — the same
+   checker guards both engines, and 430+ programs verify they agree.
+
+**Prerequisites** — a terminal. Build RoLang and install it:
+
+```sh
+make -C ~/Projects/rolang        # builds ./rolang (single C11 file, src/rolang.c)
+make -C ~/Projects/rolang install # installs ~/.local/bin/rolang
+rolang --version                 # rolang 1.0.0
+```
+
+---
+
+## Chapter 1 — Hello, RoLang
+
+Every RoLang program has one entry point, `stack->main()`. (There
+is no `fn` keyword.) Printing needs the `quickprt` import:
+
+```ro
+rolang::import::<quickprt>
+
+stack->main() {
+    let name := "world";     // Go-style := , type inferred, mutable
+    let mut count: i64 = 0;  // Rust-style let mut with a type
+    count += 2;              // C-style compound assignment
+
+    prt_("Hello, {}!", name);
+    prt_("count = {}", count);
+    prt_("pi = {:.2}", 3.14159265);
+    prt_("answer in hex = {:#x}", 255);
+    prt_("padded = {:05}", 42);
+  }
+}
+```
+
+Run it — interpreted, checked, compiled, formatted:
+
+```sh
+rolang run examples/hello.ro     # run now (tree-walking interpreter)
+rolang check examples/hello.ro   # static checks only
+rolang compile examples/hello.ro -o hello   # native binary (via C)
+rolang fmt examples/hello.ro     # re-indent to canonical style
+rolang repl                      # poke at expressions interactively
+```
+
+Output:
+
+```
+Hello, world!
+count = 2
+pi = 3.14
+answer in hex = 0xff
+padded = 00042
+```
+
+Three habits to learn on day one:
+
+- **Imports go on their own lines at the top.** Using a feature
+  without its import is a compile error that prints the line to add.
+- **Blocks close with two braces.** RoLang writes block endings as
+  `}}` — the first brace indented two spaces past the block, the
+  second at the block's own level:
+
+  ```ro
+  stack->main() {
+      if ready {
+          prt_("go");
+        }
+      }
+    }
+  ```
+- **The checker runs before everything.** `run`, `compile` and
+  `check` all type-check first, so a program that checks cannot
+  fail later for shape reasons — and the interpreter and the
+  compiled binary produce *identical* stdout, stderr and exit code.
+  That parity is tested everywhere in this book (Chapter 7).
+
+### Functions
+
+`build->` defines a function; `-> type` after the parameters is the
+return type (omit it for `void`, written with no return type):
+
+```ro
+build-> square(x: i64) -> i64 {
+    return x * x;
+  }
+}
+build-> greet(name: string) {          // no return type = void
+    prt_("hello, {}", name);
+  }
+}
+```
+
+Try it: `examples/fib.ro` (recursion), `examples/control.ro`
+(`defer`, loop forms, deep recursion).
+
+---
+
+## Chapter 2 — The core language
+
+### Variables and types
+
+```ro
+let a: i8 = 127;            // fixed-width integers wrap on overflow
+let b: i8 = a + 1;          // -128
+let g: u64 = 0xFFFFFFFFFFFFFFFF;
+let f: f32 = 0.1;           // f32 rounds through float precision
+let mut x: i64 = 17;        // `mut` = assignable later
+x += 3; x -= 5; x *= 4; x /= 3; x %= 7; x++; x--;
+```
+
+Integer types: `i8 i16 i32 i64 u8 u16 u32 u64 isize usize`, floats
+`f32 f64`, plus `bool`, `char` (a Unicode codepoint), `string`,
+`void`, and `code` (foreign-code source, Chapter 5). `:=` infers
+the type and is mutable; `let` is immutable unless `mut`. See
+`examples/core.ro` for wrapping, precedence and truthiness
+(`0` and `""` are falsy).
+
+### Control flow
+
+```ro
+for j := 0; j < 20; j++ {        // C-style loop
+    if j == 3 { continue; }
+    }
+    if j == 7 { break; }
+    }
+  }
+while n > 0 { prt_("while {}", n); n--; }
+for i in 0..10 { ... }           // ranges (0..10, 0..=9, a..b)
+for x in xs { ... }              // arrays and strings (codepoints)
+consultate::(ev) { ... }        // exhaustive enum dispatch (below)
+defer cleanup("early");          // Go-style defer, runs LIFO at exit
+```
+
+### Strings
+
+Strings are Unicode-aware: `.len` counts codepoints, indexing
+`s[i]` yields a `char`, and slicing is `s[a..b]`, `s[..b]`, `s[a..]`.
+
+```ro
+let s := "  Héllo→World  ";
+prt_("len={} first={}", s.len, s[0]);
+prt_("trim='{}'", s.trim());
+prt_("upper={}", "aBc".to_upper());
+prt_("contains={}", s.contains("→"));
+prt_("replace={}", "a-b-a".replace("-", "+"));
+let parts := "one,two,three".split(',');
+prt_("joined={}", parts.join(";"));
+prt_("concat={}", "con" + "cat");
+prt_("ord={} chr={}", ord('A'), chr(937));
+```
+
+Methods: `len`, `trim`, `trim_start`, `trim_end`, `to_upper`,
+`to_lower`, `contains`, `starts_with`, `ends_with`, `replace`,
+`split`. Full tour: `examples/strings.ro`.
+
+### Arrays
+
+`[T]` is a dynamically sized slice type. Array literals infer
+their element type; `[unknown]` is refused — annotate it.
+
+```ro
+let xs = [1, 2, 3];
+xs.push(4);
+prt_("len={} last={}", xs.len, xs[xs.len - 1]);
+prt_("slice={}", xs[1..3]);
+prt_("pop={}", xs.pop());
+prt_("joined={}", ["a", "b"].join("-"));
+```
+
+### Formatting with `prt_`
+
+`prt_("...", args)` fills `{}` placeholders; `prt` is the same
+without the trailing newline, `eprt_` writes to stderr.
+
+```ro
+prt_("pi={:.2} exp={}", 3.14159265, 1e3);
+prt_("hex={:#x} bin={:08b} oct={:o}", 255, 10, 8);
+prt_("pad={:05} wide=[{:6}] left=[{:6}]", 42, 42, -42);
+prt_("str={:.3} braces={{{}}}", "hello", "{}");
+prt_("arr={} point={}", [1, 2, 3], Point(3, 4));
+```
+
+Every spec is in `examples/formats.ro`. A wrong placeholder count
+or spec is a *compile-time* error.
+
+### Classes and `roply`
+
+Data and behavior are declared separately, C++-style:
+
+```ro
+class Point {
+    x: i64;
+    y: i64;
+  }
+}
+class Counter {
+    mut value: i64;  // a `mut` field can be assigned later
+  }
+}
+roply Point {
+    build-> dist2(self) -> i64 {
+        return self.x * self.x + self.y * self.y;
+      }
+    }
+  }
+}
+let p := Point(3, 4);
+prt_("dist2={}", p.dist2());
+```
+
+`class` may extend (`class B: A`) and implement interfaces
+(`class C: Getter<i64>`); `roply` methods dispatch virtually.
+Construction is `Point(3, 4)` or `Point.new(3, 4)`. See
+`examples/classes.ro` and the `Point` at the top of
+`examples/arrays.ro`.
+
+### Enums and `consultate::`
+
+```ro
+enum Status { Operational, Warning, Offline }
+}
+enum Event { Hit(i64), Miss, Respawn(string) }
+}
+let ev := Event::Hit(42);
+consultate::(ev) {
+    Event::Hit(n) => { prt_("hit {}", n); }}
+    Event::Miss => { prt_("miss"); }}
+    Event::Respawn(at) => { prt_("respawn {}", at); }}
+  }
+}
+```
+
+`consultate::` is exhaustive: forgetting a variant is a compile
+error unless you add a `_` arm. Payloads bind in the arm.
+`examples/enums.ro` has the whole tour.
+
+### Closures
+
+```ro
+let base := 10;
+let add := |x: i64| -> i64 { return x + base; }};
+let mut cnt: i64 = 0;
+let bump := || -> i64 { cnt += 1; return cnt; }};   // mutable capture cell
+let fib := |n: i64| -> i64 {
+    if n < 2 { return n; }}
+    return fib(n - 1) + fib(n - 2);
+  }};
+prt_("{} {} {}", add(5), bump(), fib(10));
+```
+
+Closures capture by value; a captured variable that the body
+assigns is shared through a cell (that's why `bump()` and `cnt`
+stay in sync). Function types are written `(i64) -> i64`.
+`examples/closures.ro`.
+
+### Generics
+
+```ro
+interface Getter<T> { build-> get(self) -> T; }
+}
+class Box<T>: Getter<T> { mut value: T; }
+}
+enum Option<T> { Some(T), None }
+}
+build-> first<T>(xs: [T]) -> T { return xs[0]; }}
+build-> id<T>(x: T) -> T { return x; }}
+let b := Box(42);
+let s: Box<string> = Box("hello");
+prt_("{} {} {}", b.get(), s.get(), first(["a", "b"]));
+prt_("explicit={}", id<i64>(9));
+```
+
+Functions, classes, methods, enums and interfaces can all be
+generic; bounds are written `G: Getter<T>`. Instantiation is
+inferred from arguments (or given explicitly: `id<i64>(9)`).
+`examples/generics.ro`.
+
+---
+
+## Chapter 3 — Modules and projects
+
+A module is just another `.ro` file whose `pub` items are visible
+to its importers:
+
+```ro
+// modules_lib.ro
+pub let mut counter: i64 = 0;
+pub build-> greeting(name: string) -> string {
+    return "hello, " + name + "!";
+  }
+}
+```
+
+```ro
+// main.ro
+rolang::import::<./modules_lib>
+stack->main() {
+    prt_("greeting: {}", greeting("Ada"));
+    prt_("counter now {}", counter);
+  }
+}
+```
+
+Private helpers and globals stay inside their file — using them
+from outside is a compile error. Bundle a whole project into one
+runnable file with `rolang build main.ro`, or scaffold one with
+`rolang new myapp` (a `rolang.toml` + `src/` layout). Chapter 6's
+megaproject uses a `./report` module exactly like this.
+`examples/modules.ro` + `examples/modules_lib.ro`.
+
+---
+
+## Chapter 4 — The fifteen imports
+
+![Core, imports and mods](images/language-map.svg)
+
+Each import is one line at the top of the file. Nothing else can
+be imported — `rolang::import::<fmt>` is rejected with the full
+list. Using a feature without its import tells you the line to add.
+
+### 4.1 `quickprt` — printing
+
+`prt_`, `prt`, `eprt_`, `eprt` (Chapter 2's formatting). No other
+printing builtin exists; the old `quickprt::println` is rejected.
+
+### 4.2 `errors` — categorized failures and `Result`
+
+`Result[T, kind]` values carry `ok`, `value`, `kind` and
+`message`. `?` propagates an error out of a Result-returning
+function; `eprt_<kind>("...")` warns and continues,
+`eprt_<kind>?("...")` warns and exits with the kind's code
+(file=2, divzero=3, type=4, range=5, parse=6, input=7, network=8,
+permission=9, state=10, assert=11, math=12, memory=13, timeout=14).
+
+```ro
+rolang::import::<errors>
+rolang::import::<io>
+rolang::import::<quickprt>
+
+build-> double_it(s: string) -> Result[i64, parse] {
+    let n := parse_i64(s)?;
+    return ok(n * 2);
+  }
+}
+stack->main() {
+    let r := double_it("21");
+    if r.ok { prt_("double={}", r.value); }
+    }
+    let bad := double_it("xyz");
+    if bad.ok { prt_("bad={}", bad.value); }
+    } else { eprt_parse("handled: {}", bad.message); }
+    }
+  }
+}
+```
+
+Exit codes are part of the language: `main` returning an error
+exits with its kind's code, in both engines. `examples/errors.ro`,
+`examples/errors_io.ro`.
+
+### 4.3 `io` — files and parsing as values
+
+`read_file`, `write_file` and `parse_i64`/`parse_f64` return
+`Result`s; `readln()` reads a line; `file_exists` answers directly.
+
+```ro
+let w := write_file("note.txt", "hello io");
+let rc := read_file("note.txt");
+prt_("wrote={} read={}", w.ok, rc.value);
+let f := parse_f64("2.5");
+prt_("f={:.1}", f.value);
+let line := readln();
+```
+
+### 4.4 `filesys` — whole files in English sentences
+
+A session model: create/open a file, write to it, close it, then
+read/list/copy/move/delete. Folders and the current folder too.
+
+```ro
+rolang::import::<filesys>
+    create_file("notes.txt");
+    write_file("hello");
+    write_file_newline(" world");
+    close_file;
+    read_text("notes.txt") as content;
+    file_exists("notes.txt") as ok;
+    file_size("notes.txt") as sz;
+    copy_file("notes.txt", "copy.txt");
+    move_file("copy.txt", "moved.txt");
+    list_files(".") as names;
+    make_folder("sub");
+    change_folder("sub");
+    current_folder as here;
+    delete_file("moved.txt");
+```
+
+Paths are relative to the process working directory.
+`examples/filesys.ro`.
+
+### 4.5 `linux` — run commands and code files
+
+```ro
+rolang::import::<linux>
+    ex_cmd("true");                       // returns exit code (i64)
+    let code := ex_cmd("exit 3");         // 3
+    ex_cmd = ["printf", "hi"];            // argv-list form
+    ex_lang({./script.py});               // run a script file
+    ex_lang = [{./main.go}];
+    ex_cmd_&_lang = ["printf", "A"];      // command, then language file
+```
+
+`examples/linux.ro`.
+
+### 4.6 `json` — Python's `json`, in English
+
+Values are `json` trees. Parse, build literals, read fields with
+`.name`/`["name"]`/`[0]`, extract typed values by assigning to a
+typed variable, and serialize compact or pretty.
+
+```ro
+rolang::import::<json>
+    from json "{\"name\": \"Ada\", \"age\": 36}" as data;
+    let name: string = data.name;
+    let age: i64 = data.age;
+    let lit = json {"name": "Bo", "age": 7, "ok": true};
+    to json lit as text;
+    to pretty json lit as pretty;
+    read json file "data.json" as loaded;
+    write json file "data.json" with lit;
+    prt_("{} {} {}", name, age, lit.ok);
+```
+
+Dynamic rules, identical in both engines: wrong-kind extraction
+is `error[type]` (4), a missing key is `error[range]` (5),
+malformed JSON is `error[parse]` (6) with the byte position.
+`examples/json.ro`.
+
+### 4.7 `hashit` — Python's `hashlib`, in English
+
+OpenSSL-backed (dlopen'd — no link dependency unless used), so
+digests match Python's `hashlib` byte for byte.
+
+```ro
+rolang::import::<hashit>
+    hash "sha256" of "hello" as h;
+    start hash "sha256" as acc;
+    add to acc "hel";
+    add to acc "lo";
+    hex of acc as hx;              // == h
+    digest of acc as bytes;        // [i64] raw bytes
+    copy hash acc as acc2;
+    hash "sha256" of file "data.bin" as fh;
+    derive key from "password" with salt "salt" for 100000 rounds as k;
+    derive scrypt key from "password" with salt "salt" as sk;
+```
+
+Algorithms: `md5`, `sha1`, `sha224/256/384/512`, `sha3-224/256/384/512`,
+`blake2b`, `blake2s`, `shake128/256`. Finishing a hasher and then
+adding to it is `error[state]`. `examples/hashit.ro`.
+
+### 4.8 `socket` — TCP and UDP blocks
+
+```ro
+rolang::import::<socket>
+    set_server("127.0.0.1:19121") {
+        accept;
+        receive as msg;
+        send "pong";
+        close;
+      }
+    }
+    // client side:
+    set_client("127.0.0.1:19121") {
+        connect;
+        send "ping";
+        receive as reply;
+        close;
+      }
+    }
+    // append `udp` after the address for datagrams
+    prt_("host={}", hostname());
+```
+
+`examples/socket.ro`, `socket_echo_server.ro`, `socket_echo_client.ro`,
+`socket_client.ro`.
+
+### 4.9 `sql` — SQLite in English
+
+```ro
+rolang::import::<sql>
+    open_database(":memory:");
+    create table users(id integer primary key, name text, age integer);
+    insert into users(id, name, age) values(1, "Ada", 36);
+    let who := "Bob";
+    insert into users(name, age) values(who, 31);
+    select name, age from users where age > 21 order by age {
+        prt_("row {} {}", name, age);
+      }
+    }
+    update users set age = 37 where id = 1;
+    delete from users where age < 18;
+    execute "create table r(a integer)";
+    select count(*) as n from users {
+        prt_("count={}", n);
+      }
+    }
+    close_database;
+```
+
+Row variables are dynamically typed columns. `examples/sql.ro`.
+
+### 4.10 `systemproc` — Python's `os` / `sys` / `platform`
+
+```ro
+rolang::import::<systemproc>
+    platform as p;
+    machine as m;
+    processor count as cpus;
+    process id as pid;
+    arguments as args;
+    argument count as na;
+    set environment "K" to "v";
+    environment "K" as v;
+    join path "/tmp" "f.txt" as joined;
+    folder of "/a/b/c.txt" as dir;
+    file name of "/a/b/c.txt" as base;
+    absolute path "rel.txt" as ap;
+    is file "x.txt" as isf;
+    is folder "examples" as isdir;
+    run command "exit 3" as code;
+    home folder as home;
+    rolang version as rv;
+    sleep 1 milliseconds;
+    exit with 3;
+```
+
+`walk folder "examples" as files;` walks a tree. `examples/systemproc.ro`
+(run it with extra words: `rolang run examples/systemproc.ro one two`).
+
+### 4.11 `CLI` — command-line tools
+
+```ro
+rolang::import::<CLI>
+    cli "deploy" about "ship things" {
+        command "push" about "push to prod" {
+            flag "force" about "skip checks"
+            option "env" about "target env" default "staging"
+            argument "target" about "what to push"
+            if force {
+                prt_("FORCE push {} to {}", target, env);
+              }
+            } else {
+                prt_("push {} to {}", target, env);
+              }
+            }
+          }
+        }
+        command "status" about "show status" {
+            prt_("all systems go");
+          }
+        }
+      }
+    }
+```
+
+Generated `--help`, usage errors exit 2, identical in both
+engines. Program arguments arrive after the file/binary name:
+`rolang run examples/cli.ro push app --env prod`. `examples/cli.ro`.
+
+### 4.12 `GUI` — real X11 windows, headless transcripts
+
+```ro
+rolang::import::<GUI>
+    window "Counter" about "a tiny greeter" {
+        label "Who are you?" as greeting
+        entry "Name" as name
+        checkbox "Subscribe" as subscribed
+        button "Greet" {
+            greeting = "Hello, " + name + "!";
+          }
+        }
+        button "Quit" {
+            close;
+          }
+        }
+      }
+    }
+```
+
+With a display this opens a real window (X11 via dlopen). With
+`ROLANG_GUI_HEADLESS=1` it prints the window layout instead —
+that's how the test suite runs it everywhere. `examples/gui.ro`.
+
+### 4.13 `ai` — talk to a local model
+
+Against any Ollama-compatible server (default
+`http://127.0.0.1:11434`, model `llama3.2`):
+
+```ro
+rolang::import::<ai>
+    model "llama3.2" at "http://127.0.0.1:11434";
+    set system "You are concise.";
+    ask "Say hello in one word" as reply;
+    stream "Count to three" as tale;
+    embed "the cat sat on the mat" as v1;
+    similarity between v1 and v2 as score;
+    status as st;
+    forget;
+```
+
+`ROLANG_AI_SIM=1` swaps in a deterministic built-in simulator —
+the same program then runs identically in CI, in tests, and in
+this book's megaproject. Real mode needs the server; sim mode
+needs nothing. `examples/ai.ro`, `ai_cli.ro`, `ai_gui.ro`.
+
+### 4.14 `thread/multiproc/asyncio` — jobs, shared state, queues
+
+One import, three Python libraries, one model: **jobs**.
+
+![Threads, processes and async tasks](images/concurrency.svg)
+
+```ro
+rolang::import::<thread/multiproc/asyncio>
+build-> square(x: i64) -> i64 {
+    return x * x;
+  }
+}
+    start thread square(7) as tj;       // real thread
+    start process square(9) as pj;      // forked child process
+    start task square(11) as aj;        // async task
+    result of tj as a;
+    wait for pj as b;
+    await aj as c;
+    gather jobs tj, pj, aj as all;
+    run square in parallel process over [1, 2, 3, 4] as squares;
+    start timer square(2) after 10 milliseconds as tm;
+    cancel aj;                          // tasks/timers/processes
+    wait for aj within 2 seconds as r;  // timed wait
+```
+
+Synchronization mirrors Python's names:
+
+```ro
+    shared total = 0;                   // works across processes too
+    increase total by 1;
+    read total as cur;
+    make lock guard;                    // lock guard; ... unlock guard;
+    make event ready;                   // signal ready; wait for signal ready;
+    make semaphore permits = 2;         // acquire / release
+    make condition changed with lock guard;
+    make barrier gate = 3;              // wait at barrier gate;
+    make queue jobs;                    // put 7 into jobs; take from jobs as x;
+    sleep for 200 milliseconds;         // fractions welcome
+    worker count as cpus;
+```
+
+Process results are limited to numbers/text/bool/char/json
+(checked statically); threads and tasks return anything.
+Canceling a task is cooperative and taking its result is
+`error[state]`. `examples/concurrency.ro` runs the whole tour.
+
+### 4.15 `time` — Python's `time` module
+
+```ro
+rolang::import::<time>
+    now as t;                            // time.time()
+    now in nanoseconds as ns;            // time.time_ns()
+    monotonic as m;
+    performance counter as pc;
+    process time as pt;
+    thread time as tt;
+    parse time "%Y-%m-%d %H:%M:%S" from "2026-06-15 12:30:45" as t2;
+    year of t2 as y;                     // broken-down fields (local)
+    utc month of t2 as mo;               // ... in UTC
+    weekday of t2 as wd;                 // Monday = 0
+    yearday of t2 as yd;
+    format time "%Y-%m-%d" from t2 as ds;
+    format utc time "%H:%M" as now_text;
+    readable time from t2 as s;          // time.ctime
+    timezone offset as tz;
+    daylight saving offset as alt;
+    observes daylight as od;
+    sleep for 0.005 seconds;
+```
+
+`sleep for` is shared with the concurrency import (either import
+enables it). `examples/time.ro`.
+
+---
+
+## Chapter 5 — The four mods
+
+Mods are broader than imports: `rolang::mod::<name>`. Exactly
+four exist.
+
+### 5.1 `esp32` — device blocks in English
+
+```ro
+rolang::mod::<esp32>
+    esp32 {
+        pin 2 as output;
+        led on pin 2;
+        read pin 2 as level;
+        set analog pin 34 to 3000;
+        read analog pin 34 as raw;
+        pwm pin 4 duty 128;
+        set dac pin 25 to 200;
+        touch pin 4;
+        read touch pin 4 as th;
+        release touch pin 4;
+        set temperature to 31.5;
+        read temperature as temp;
+        set hall sensor to - 42;
+        read hall sensor as hall;
+        wifi connect "home" "secret";
+        wifi status as ws;
+        bluetooth advertise "RoLangESP";
+        serial begin 115200;
+        serial print "from serial";
+        simulate i2c 104 with "pong";
+        i2c begin;
+        i2c send to 105 "ping";
+        i2c receive from 104 as data;
+        spi begin;
+        spi send "loopback";
+        spi receive as echoed;
+        watchdog on;
+        wait 1 milliseconds;
+        every 1 milliseconds 2 times {
+            prt_("tick");
+          }
+        }
+        deep sleep;
+      }
+    }
+```
+
+On this machine the device is simulated identically in both
+engines (same ranges, same checker rules) — the vocabulary is
+the ESP32's. `examples/esp32.ro`.
+
+### 5.2 `arduino` — setup/loop sketches
+
+```ro
+rolang::mod::<arduino>
+let mut n: i64 = 0;
+    arduino {
+        setup {
+            pin 13 as output;
+            serial begin 9600;
+          }
+        }
+        loop {
+            led on pin 13;
+            wait 1 milliseconds;
+            led off pin 13;
+            set analog A1 to 777;
+            read analog A1 as raw;
+            serial print raw;
+            n += 1;
+            if n >= 2 {
+                deep sleep;
+              }
+            }
+          }
+        }
+      }
+    }
+```
+
+`setup` runs once, `loop` repeats until `deep sleep;`.
+`examples/arduino.ro`.
+
+### 5.3 `raspberrypi` — GPIO, camera, display
+
+```ro
+rolang::mod::<raspberrypi>
+    raspberrypi {
+        pin 17 as output;
+        pin 27 as input;
+        set pin 27 high;
+        read pin 27 as level;
+        led on pin 17;
+        read temperature as cpu;
+        set temperature to 52.25;
+        camera capture "shot1.jpg";
+        camera last as shot;
+        display text "hello pi";
+        pwm pin 18 duty 99;
+        wifi connect "home" "secret";
+        bluetooth advertise "RoLangPi";
+        deep sleep;
+      }
+    }
+```
+
+`examples/raspberrypi.ro`.
+
+### 5.4 `code` — foreign languages inside a function
+
+`start_coding("lang") { ... }` captures the block verbatim,
+runs it with the real toolchain, and `end_code();` returns the
+captured source as a `code` value from a `-> code` function.
+Languages: `python`, `c`, `c++`, `c#`, `golang`, `rust`
+(compiled foreign code is cached by content hash).
+
+```ro
+rolang::mod::<code>
+build-> python_snippet() -> code {
+    start_coding("python") {
+        print("hello from python", 20 + 22)
+    }
+    end_code();
+  }
+}
+    let src: code = python_snippet();
+    start_coding("c") {
+        #include <stdio.h>
+        int main(void) { printf("hello from c %d\n", 41 + 1); return 0; }
+    }
+    start_coding("golang") {
+        package main
+        import "fmt"
+        func main() { fmt.Println("hello from go", 41+1) }
+    }
+```
+
+`examples/code.ro`.
+
+---
+
+## Chapter 6 — The megaproject: everything at once
+
+[`examples/megaproject/main.ro`](../examples/megaproject/main.ro)
+is a large systems program that uses **all fifteen imports, all
+four mods, and a local module** (`./report`) in one program:
+configuration from JSON, hashing, SQLite, a socket loopback
+between a worker thread and the main thread, threads/processes/
+tasks with a cross-process shared counter, device blocks,
+foreign Python and C, a GUI window, a simulated-or-real AI
+conversation, and a CLI `status` command at the end.
+
+![Megaproject architecture](images/megaproject.svg)
+
+Run it exactly as the test suite does (deterministic headless
+GUI + simulated AI):
+
+```sh
+ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 \
+  rolang run examples/megaproject/main.ro status
+ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 \
+  rolang compile examples/megaproject/main.ro -o mega && ./mega status
+```
+
+Both runs print the same 40-line tour — sections for time, json
+and filesys (it writes and cleans up its own `work/` folder),
+hashit and io, errors and systemproc, sql, ai, concurrency,
+socket, devices and foreign code, and the GUI — and exit 0.
+Drop the environment variables (with a display and Ollama
+running) and the same binary opens a real window and talks to
+a real model.
+
+---
+
+## Chapter 7 — Fast, and honest about it
+
+![From source to running program](images/pipeline.svg)
+
+RoLang is a single C11 translation unit: lexer → parser →
+static checker → tree-walking interpreter, with a RoLang-to-C
+emitter (`src/emit.c`) for `rolang compile`. The checker runs
+before *both* engines, and the test suite treats
+stdout/stderr/exit-code equality between them as a hard rule:
+
+- **242 suite tests** (`make test`) — language, every
+  import/mod, error cases, and compile-parity for every example.
+- **Seeded parity fuzzing** (`tests/fuzz_parity.py`) — hundreds
+  of generated programs across integer widths, floats, strings,
+  classes, `Result`/`?` and error exits; latest spot check:
+  60/60 agreeing (seed 20261211).
+- **Ten programs per import and mod** (`tests/run_ten_each.py`) —
+  190 programs, each run interpreted and compiled; all 190 agree.
+
+### The speed test
+
+Same workload in nine languages — recursive `fib(32)`, a sieve
+of 5,000,000, and a 600×600 Mandelbrot — identical output,
+optimized builds everywhere, medians of 11 fresh processes,
+three rounds two minutes apart
+(`benchmarks/run_benchmarks.py`):
+
+![Benchmark: median-of-medians by language](images/benchmark.svg)
+
+| # | Language | Mode | Median-of-medians |
+|---|----------|------|-------------------|
+| 1 | C | `cc -O3` | 64.3 ms |
+| 2 | C++ | `c++ -O3` | 65.2 ms |
+| 3 | **RoLang** | `rolang compile -O3` | **65.3 ms** |
+| 4 | Rust | `rustc -O3` | 68.0 ms |
+| 5 | Go | `go build` | 75.8 ms |
+| 6 | C# | dotnet Release, cold JIT | 122.7 ms |
+| 7 | Java | javac + java, cold JIT | 225.6 ms |
+| 8 | JavaScript | Node, cold JIT | 237.8 ms |
+| 9 | Python | script | 4902.9 ms |
+
+RoLang ranked **2nd, 3rd and 1st** by round — top 3 every round,
+within about a millisecond of the leader by median. The compiled
+cluster (C, C++, Rust, Go, RoLang) trades places with machine
+load on every rerun; the full tables live in
+[`../benchmarks/README.md`](../benchmarks/README.md). The
+optimizations behind it cost no syntax: `bool` is a C `_Bool`,
+direct plain-function recursion carries its depth counter in a
+register, and counted literal `push` loops compile to a direct
+fill. Syntax never changes for speed — only the emitter does.
+
+### Where to go next
+
+- [`../SPEC.md`](../SPEC.md) — the normative language definition.
+- [`../GUIDE.md`](../GUIDE.md) — the crash-course guide this book
+  grows out of.
+- [`../examples/`](../examples) — every program in Appendix A/B,
+  runnable as-is.
+- `rolang --help` — commands; `editor/tree-sitter/` — highlighting
+  grammar for editors (generate with `tree-sitter generate`).
+
+---
+
+## Appendix A — Example index
+
+Every program in [`../examples/`](../examples), with the one-line purpose from its header comment. Run any of them with `rolang run <file>` (megaproject: see Chapter 6).
+
+| Example | What it shows |
+|---|---|
+| [`examples/ai.ro`](../examples/ai.ro) | ai.ro -- talk to a local AI model in plain English (ai import) |
+| [`examples/ai_cli.ro`](../examples/ai_cli.ro) | ai_cli.ro -- an AI command-line tool: CLI structure, AI answers |
+| [`examples/ai_gui.ro`](../examples/ai_gui.ro) | ai_gui.ro -- an AI desktop window: ask the model from a button |
+| [`examples/arduino.ro`](../examples/arduino.ro) | arduino.ro -- an Arduino sketch (setup/loop) in English |
+| [`examples/arrays.ro`](../examples/arrays.ro) | arrays.ro -- arrays/slices and string operations |
+| [`examples/classes.ro`](../examples/classes.ro) | classes.ro -- classes like Rust structs + impl, but RoLang style: |
+| [`examples/cli.ro`](../examples/cli.ro) | cli.ro -- build a command-line tool with English-like syntax (CLI import) |
+| [`examples/closures.ro`](../examples/closures.ro) | closures.ro -- capture-by-value, mutable cells, recursive lambdas |
+| [`examples/code.ro`](../examples/code.ro) | code.ro -- write real Python, C, Go, Rust, C++ or C# inside RoLang (code mod) |
+| [`examples/concurrency.ro`](../examples/concurrency.ro) | concurrency.ro -- threads, processes and async tasks in English: |
+| [`examples/control.ro`](../examples/control.ro) | control.ro -- every loop form, break/continue, defer ordering, deep recursion |
+| [`examples/core.ro`](../examples/core.ro) | core.ro -- integer widths/wrapping, operators, precedence and truthiness |
+| [`examples/enums.ro`](../examples/enums.ro) | enums.ro -- payload enums and exhaustive consultate:: dispatch |
+| [`examples/errors.ro`](../examples/errors.ro) | errors.ro -- the errors import: categorized error printing |
+| [`examples/errors_io.ro`](../examples/errors_io.ro) | errors_io.ro -- Result/? propagation and the io builtins |
+| [`examples/esp32.ro`](../examples/esp32.ro) | esp32.ro -- the ESP32 device vocabulary: GPIO, PWM, analog, touch, sensors, buses, WiFi, Bluetooth |
+| [`examples/everything.ro`](../examples/everything.ro) | everything.ro -- EVERYTHING RoLang 1.0 can do, in one program |
+| [`examples/features.ro`](../examples/features.ro) | A tour of the RoLang mix: C operators and semicolons, |
+| [`examples/fib.ro`](../examples/fib.ro) | Recursive Fibonacci: build-> functions, a Rust range loop, |
+| [`examples/filesys.ro`](../examples/filesys.ro) | filesys.ro -- create, write, read, list, copy and move files (filesys import) |
+| [`examples/formats.ro`](../examples/formats.ro) | formats.ro -- every prt_ placeholder kind |
+| [`examples/generics.ro`](../examples/generics.ro) | generics.ro -- generic classes/functions/methods/interfaces and bounds |
+| [`examples/gui.ro`](../examples/gui.ro) | gui.ro -- build a little window with English-like syntax (GUI import) |
+| [`examples/hashit.ro`](../examples/hashit.ro) | hashit.ro -- hashes in plain English (hashlib, reimagined) |
+| [`examples/hello.ro`](../examples/hello.ro) | Hello from RoLang! Run it with: rolang run examples/hello.ro |
+| [`examples/io.ro`](../examples/io.ro) | io.ro -- the io import + Result error propagation with `?` |
+| [`examples/json.ro`](../examples/json.ro) | json.ro -- JSON in plain English (Python's json library, reimagined) |
+| [`examples/linux.ro`](../examples/linux.ro) | linux.ro -- run linux commands and code files (the linux import) |
+| [`examples/megaproject/main.ro`](../examples/megaproject/main.ro) | megaproject/main.ro -- one large systems program using every |
+| [`examples/megaproject/report.ro`](../examples/megaproject/report.ro) | report.ro -- helper module for the megaproject (see main.ro) |
+| [`examples/modules.ro`](../examples/modules.ro) | modules.ro -- multi-file programs with `rolang::import::<./path>` |
+| [`examples/modules_lib.ro`](../examples/modules_lib.ro) | modules_lib.ro -- a module imported by modules.ro |
+| [`examples/raspberrypi.ro`](../examples/raspberrypi.ro) | raspberrypi.ro -- GPIO, camera and display on a Raspberry Pi, in English |
+| [`examples/sentinel.ro`](../examples/sentinel.ro) | sentinel.ro -- SENTINEL//NET network integrity monitor, in RoLang 1.0 |
+| [`examples/showcase.ro`](../examples/showcase.ro) | showcase.ro -- everything RoLang can do so far, in one program |
+| [`examples/socket.ro`](../examples/socket.ro) | socket.ro -- a tiny TCP server with English-like socket syntax |
+| [`examples/socket_client.ro`](../examples/socket_client.ro) | socket_client.ro -- the client half of the socket demo (GUI-free zone: |
+| [`examples/socket_echo_client.ro`](../examples/socket_echo_client.ro) | socket_echo_client.ro -- TCP echo client (pair with socket_echo_server.ro) |
+| [`examples/socket_echo_server.ro`](../examples/socket_echo_server.ro) | socket_echo_server.ro -- TCP echo server (pair with socket_echo_client.ro) |
+| [`examples/sql.ro`](../examples/sql.ro) | sql.ro -- a tiny database in plain English (sql import, SQLite) |
+| [`examples/strings.ro`](../examples/strings.ro) | strings.ro -- string methods, slicing and Unicode codepoints |
+| [`examples/systemproc.ro`](../examples/systemproc.ro) | systemproc.ro -- Python's os/sys/platform, in English (one import) |
+| [`examples/time.ro`](../examples/time.ro) | time.ro -- telling time in English (Python's time library) |
+
+## Appendix B — The full example gallery
+
+Every example program, complete and verbatim, so this book is self-contained. Open an entry to read the code; run it from the repo root with `rolang run <path>`.
+
+<details><summary><code>examples/ai.ro</code> — ai.ro -- talk to a local AI model in plain English (ai import)</summary>
+
+```ro
+// ai.ro -- talk to a local AI model in plain English (ai import).
+// Run it with: rolang run examples/ai.ro
+// Needs a local Ollama server (http://127.0.0.1:11434) with a pulled
+// model (the default is llama3.2); set ROLANG_AI_SIM=1 to run the
+// same program against the built-in simulated model instead.
+rolang::import::<ai>
+rolang::import::<quickprt>
+
+stack->main() {
+    status as st;
+    prt_("ai status: {}", st);
+    set system "You are concise.";
+    ask "Say hello in one word" as reply;
+    prt_("ask: {}", reply);
+    stream "Count to three" as tale;
+    prt_("");
+    prt_("streamed {} chars", tale.len);
+    embed "the cat sat on the mat" as v1;
+    embed "the cat sat on the mat" as v2;
+    similarity between v1 and v2 as score;
+    prt_("embedding dims={} self-similarity={:.4}", v1.len, score);
+    forget;
+    ask "What did I say before?" as again;
+    prt_("after forget: {}", again);
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/ai_cli.ro</code> — ai_cli.ro -- an AI command-line tool: CLI structure, AI answers</summary>
+
+```ro
+// ai_cli.ro -- an AI command-line tool: CLI structure, AI answers.
+// Run it with: rolang run examples/ai_cli.ro ask "Why is the sky blue?"
+//              rolang run examples/ai_cli.ro status
+// Needs a local Ollama server (or ROLANG_AI_SIM=1 for the simulator).
+rolang::import::<ai>
+rolang::import::<CLI>
+rolang::import::<quickprt>
+
+stack->main() {
+    cli "assistant" about "ask the local model" {
+        command "ask" about "ask a question" {
+            argument "question" about "what to ask"
+            ask question as reply;
+            prt_("AI: {}", reply);
+          }
+        }
+        command "status" about "is the model reachable?" {
+            status as s;
+            prt_("ai={}", s);
+          }
+        }
+      }
+    }
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/ai_gui.ro</code> — ai_gui.ro -- an AI desktop window: ask the model from a button</summary>
+
+```ro
+// ai_gui.ro -- an AI desktop window: ask the model from a button.
+// Run it with: rolang run examples/ai_gui.ro
+// Type a question, press Ask. Needs a local Ollama server (or
+// ROLANG_AI_SIM=1). With ROLANG_GUI_HEADLESS=1 it prints the layout.
+rolang::import::<ai>
+rolang::import::<GUI>
+rolang::import::<quickprt>
+
+stack->main() {
+    window "AI Assistant" about "ask the local model" {
+        label "Answer" as answer
+        entry "Question" as question
+        button "Ask" {
+            ask question as reply;
+            answer = reply;
+          }
+        }
+        button "Quit" {
+            close;
+          }
+        }
+      }
+    }
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/arduino.ro</code> — arduino.ro -- an Arduino sketch (setup/loop) in English</summary>
+
+```ro
+// arduino.ro -- an Arduino sketch (setup/loop) in English.
+// Run it with: rolang run examples/arduino.ro
+rolang::mod::<arduino>
+rolang::import::<quickprt>
+let mut n: i64 = 0;
+stack->main() {
+    arduino {
+        setup {
+            pin 13 as output;
+            serial begin 9600;
+          }
+        }
+        loop {
+            led on pin 13;
+            wait 1 milliseconds;
+            led off pin 13;
+            set analog A1 to 777;
+            read analog A1 as raw;
+            serial print raw;
+            serial print "blink";
+            n += 1;
+            if n >= 2 {
+                deep sleep;
+              }
+            }
+          }
+        }
+      }
+    }
+    prt_("stopped {}", n);
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/arrays.ro</code> — arrays.ro -- arrays/slices and string operations</summary>
+
+```ro
+// arrays.ro -- arrays/slices and string operations.
+// Run it with: rolang run examples/arrays.ro
+rolang::import::<quickprt>
+rolang::import::<errors>
+
+class Point {
+    x: i64;
+    y: i64;
+  }
+}
+
+roply Point {
+    build-> dist2(self) -> i64 {
+        return self.x * self.x + self.y * self.y;
+      }
+    }
+  }
+}
+
+// typed array parameters: [i64] is "an array of i64", any length
+build-> sum(xs: [i64]) -> i64 {
+    let mut total: i64 = 0;
+    for x in xs {
+        total += x;
+      }
+    }
+    return total;
+  }
+}
+
+build-> max(xs: [i64]) -> i64 {
+    if xs.len == 0 {
+        eprt_range? ("max of an empty array");  // exit code 5 if reached
+      }
+    }
+    let mut best: i64 = xs[0];
+    for i in 1..xs.len {
+        if xs[i] > best {
+            best = xs[i];
+          }
+        }
+      }
+    }
+    return best;
+  }
+}
+
+stack->main() {
+    // array literals + .len + printing whole arrays
+    let scores := [10, 42, 7, 99, 23];
+    prt_("scores={} len={} sum={} max={}", scores, scores.len, sum(scores), max(scores));
+
+    // push / pop (the array variable must be mutable: scores came from :=)
+    scores.push(100);
+    prt_("push 100 -> {} max={}", scores, max(scores));
+    prt_("pop -> {} now {}", scores.pop(), scores);
+
+    // element assignment and ++
+    scores[0] = 11;
+    scores[1]++;
+    prt_("mutated {}", scores);
+
+    // declared element type converts values: ints become floats here
+    let floats: [f64] = [1, 2.5, 3];
+    prt_("floats={} first={:.1}", floats, floats[0]);
+
+    // arrays of objects, iterated with for-in
+    let points := [Point(3, 4), Point(6, 8)];
+    prt_("points={}", points);
+    let mut total2: i64 = 0;
+    for p in points {
+        total2 += p.dist2();
+      }
+    }
+    prt_("sum of dist2 = {}", total2);
+
+    // nested arrays
+    let matrix := [[1, 2], [3, 4]];
+    prt_("matrix[1][0] = {}  matrix={}", matrix[1][0], matrix);
+
+    // strings: .len, [index] -> char, iterate by character
+    let word := "RoLang";
+    prt_("word={} len={} [0]={} [5]={}", word, word.len, word[0], word[5]);
+    let mut vowels: i64 = 0;
+    for ch in word {
+        if ch == 'o' || ch == 'a' {
+            vowels++;
+          }
+        }
+      }
+    }
+    prt_("vowels in {} = {}", word, vowels);
+    prt_("len() call form = {} / {}", scores.len(), word.len());
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/classes.ro</code> — classes.ro -- classes like Rust structs + impl, but RoLang style:</summary>
+
+```ro
+// classes.ro -- classes like Rust structs + impl, but RoLang style:
+//   class Point { ... }   declares the fields (the data)
+//   roply Point { ... }   adds the methods (the behavior) -- Rust's `impl`, renamed
+// Run it with: rolang run examples/classes.ro
+rolang::import::<quickprt>
+
+// --- the class block: fields only ---
+class Point {
+    x: i64;
+    y: i64;
+  }
+}
+
+class Line {
+    a: Point;  // a field whose type is another class
+    b: Point;
+  }
+}
+
+class Counter {
+    mut value: i64;  // a `mut` field can be assigned later
+  }
+}
+
+class BankAccount {
+    mut balance: i64;
+    owner: string;
+  }
+}
+
+// --- the roply block: methods only, `self` is the object ---
+roply Point {
+    build-> dist2(self) -> i64 {
+        return self.x * self.x + self.y * self.y;
+      }
+    }
+  }
+}
+
+roply Line {
+    build-> length2(self) -> i64 {
+        let dx: i64 = self.b.x - self.a.x;
+        let dy: i64 = self.b.y - self.a.y;
+        return dx * dx + dy * dy;
+      }
+    }
+  }
+}
+
+roply Counter {
+    build-> inc(self) {
+        self.value += 1;  // mut field: fine through a plain `self`
+      }
+    }
+    build-> add(mut self, by: i64) {
+        self.value += by;
+      }
+    }
+    build-> get(self) -> i64 {
+        return self.value;
+      }
+    }
+  }
+}
+
+roply BankAccount {
+    build-> deposit(mut self, amount: i64) {
+        self.balance += amount;
+      }
+    }
+    build-> balance_now(self) -> i64 {
+        return self.balance;
+      }
+    }
+  }
+}
+
+stack->main() {
+    // construction: ClassName(args) in field order, or ClassName.new(args)
+    let p := Point(3, 4);
+    let q := Point.new(6, 8);
+    prt_("p = ({}, {}) dist2={}", p.x, p.y, p.dist2());
+    prt_("q = ({}, {}) dist2={}", q.x, q.y, q.dist2());
+
+    // objects compare by identity with == / !=
+    let p2 := p;
+    prt_("p == p2 (same object): {}   p == q: {}", p == p2, p == q);
+
+    // a class-typed field, and a method call chained through it
+    let line := Line(Point(0, 0), Point(3, 4));
+    prt_("line length2={}", line.length2());
+
+    // mutating methods
+    let counter := Counter(10);
+    counter.inc();
+    counter.add(5);
+    prt_("counter = {}", counter.get());
+    // counter.value++;     // would also work (mut field) -- try it!
+
+    let acct := BankAccount(100, "Ada");
+    acct.deposit(50);
+    prt_("{} balance = {}", acct.owner, acct.balance_now());
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/cli.ro</code> — cli.ro -- build a command-line tool with English-like syntax (CLI import)</summary>
+
+```ro
+// cli.ro -- build a command-line tool with English-like syntax (CLI import).
+// Run it with: rolang run examples/cli.ro push app --env prod
+//              rolang run examples/cli.ro status
+//              rolang run examples/cli.ro --help
+rolang::import::<quickprt>
+rolang::import::<CLI>
+
+stack->main() {
+    cli "deploy" about "ship things" {
+        command "push" about "push to prod" {
+            flag "force" about "skip checks"
+            option "env" about "target env" default "staging"
+            argument "target" about "what to push"
+            if force {
+                prt_("FORCE push {} to {}", target, env);
+              }
+            } else {
+                prt_("push {} to {}", target, env);
+              }
+            }
+          }
+        }
+        command "status" about "show status" {
+            prt_("all systems go");
+          }
+        }
+      }
+    }
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/closures.ro</code> — closures.ro -- capture-by-value, mutable cells, recursive lambdas</summary>
+
+```ro
+// closures.ro -- capture-by-value, mutable cells, recursive lambdas.
+// Run it with: rolang run examples/closures.ro
+rolang::import::<quickprt>
+build-> apply(f: (i64) -> i64, x: i64) -> i64 { return f(x); }}
+build-> twice(f: (i64) -> i64, x: i64) -> i64 { return f(f(x)); }}
+stack->main() {
+    let base := 10;
+    let add := |x: i64| -> i64 { return x + base; }};
+    let mut cnt: i64 = 0;
+    let bump := || -> i64 { cnt += 1; return cnt; }};
+    prt_("bump={} {} {} outer={}", bump(), bump(), bump(), cnt);
+    let fib := |n: i64| -> i64 {
+        if n < 2 { return n; }}
+        return fib(n - 1) + fib(n - 2);
+      }};
+    prt_("fib10={} add={} apply={} twice={}", fib(10), add(5), apply(add, 7), twice(add, 1));
+    let fns: [(i64) -> i64] = [add, |x: i64| -> i64 { return x * 3; }}];
+    prt_("fns={} {}", fns[0](1), fns[1](2));
+    let snap_src := 100;
+    let get := || -> i64 { return snap_src; }};
+    prt_("snap={}", get());
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/code.ro</code> — code.ro -- write real Python, C, Go, Rust, C++ or C# inside RoLang (code mod)</summary>
+
+```ro
+// code.ro -- write real Python, C, Go, Rust, C++ or C# inside RoLang (code mod).
+// Run it with: rolang run examples/code.ro
+// start_coding("python") { ... } captures the block verbatim, runs it
+// with that language's toolchain, and end_code() returns the captured
+// source as a `code` value from the enclosing function.
+rolang::mod::<code>
+rolang::import::<quickprt>
+
+build-> code_editor() -> code {
+    start_coding("python") {
+        x = 41
+        print("hello from python", x + 1)
+    }
+    end_code();
+  }
+}
+stack->main() {
+    let src: code = code_editor();
+    prt_("returned {} chars of source:", src.len);
+    prt_("{}", src);
+    start_coding("c") {
+        #include <stdio.h>
+        int main(void) { printf("hello from c %d\n", 41 + 1); return 0; }
+    }
+    start_coding("golang") {
+        package main
+        import "fmt"
+        func main() { fmt.Println("hello from go", 41+1) }
+    }
+    prt_("done");
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/concurrency.ro</code> — concurrency.ro -- threads, processes and async tasks in English:</summary>
+
+```ro
+// concurrency.ro -- threads, processes and async tasks in English:
+// Python's threading + multiprocessing + asyncio in one import.
+// Run it with: rolang run examples/concurrency.ro
+rolang::import::<thread/multiproc/asyncio>
+rolang::import::<quickprt>
+
+shared total = 0;
+make lock guard;
+make queue jobs;
+make event ready;
+make semaphore permits = 2;
+make barrier gate = 2;
+
+build-> square(x: i64) -> i64 {
+    return x * x;
+  }
+}
+build-> bump_locked(n: i64) -> i64 {
+    for i in 0..n {
+        lock guard;
+        increase total by 1;
+        unlock guard;
+      }
+    }
+    return 0;
+  }
+}
+build-> producer(n: i64) -> i64 {
+    for i in 0..n {
+        put i into jobs;
+      }
+    }
+    return 0;
+  }
+}
+build-> announce() -> i64 {
+    signal ready;
+    return 1;
+  }
+}
+build-> take_perm() -> i64 {
+    acquire permits;
+    release permits;
+    return 1;
+  }
+}
+build-> meet() -> i64 {
+    wait at barrier gate;
+    return 1;
+  }
+}
+build-> nap() -> i64 {
+    sleep for 20 milliseconds;
+    return 5;
+  }
+}
+stack->main() {
+    start thread square(7) as t1;
+    result of t1 as a;
+    prt_("thread square={}", a);
+    start process square(9) as p1;
+    wait for p1 as b;
+    prt_("process square={}", b);
+    start task square(11) as a1;
+    await a1 as c;
+    prt_("task square={}", c);
+    gather jobs t1, p1, a1 as all;
+    prt_("gather={}", all);
+    start thread bump_locked(50) as w1;
+    start thread bump_locked(50) as w2;
+    wait for w1;
+    wait for w2;
+    read total as cur;
+    prt_("total={}", cur);
+    run square in parallel process over[1, 2, 3, 4] as squares;
+    prt_("parallel={}", squares);
+    start thread producer(4) as prod;
+    wait for prod;
+    size of jobs as n;
+    prt_("queue size={}", n);
+    take from jobs as first;
+    take from jobs as second;
+    prt_("took {} {}", first, second);
+    start task announce() as ann;
+    await ann as annr;
+    wait for signal ready within 1000 milliseconds as ok;
+    prt_("event ready={} ann={}", ok, annr);
+    start task take_perm() as tp;
+    await tp as tpr;
+    prt_("sem={}", tpr);
+    start task meet() as m1;
+    start task meet() as m2;
+    await m1 as mr1;
+    await m2 as mr2;
+    prt_("barrier={}{}", mr1, mr2);
+    start timer nap() after 10 milliseconds as tm;
+    await tm as tv;
+    prt_("timer={}", tv);
+    worker count as cpus;
+    prt_("cpus positive={}", cpus > 0);
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/control.ro</code> — control.ro -- every loop form, break/continue, defer ordering, deep recursion</summary>
+
+```ro
+// control.ro -- every loop form, break/continue, defer ordering, deep recursion.
+// Run it with: rolang run examples/control.ro
+rolang::import::<quickprt>
+build-> cleanup(tag: string) { prt_("cleanup {}", tag); }}
+build-> early(n: i64) -> i64 {
+    defer cleanup("early");
+    if n > 0 { return 1; }
+    }
+    return 2;
+  }
+}
+build-> deep(n: i64) -> i64 {
+    if n <= 0 { return 0; }
+    }
+    return deep(n - 1) + 1;
+  }
+}
+stack->main() {
+    defer prt_("main defer B");
+    defer prt_("main defer A");
+    let mut total: i64 = 0;
+    for j := 0; j < 20; j++ {
+        if j == 3 { continue; }
+        }
+        if j == 7 { break; }
+        }
+        total += j;
+      }
+    }
+    prt_("cfor={}", total);
+    let mut k: i64 = 0;
+    for k < 3 { prt_("cond {}", k); k++; }
+    }
+    let mut n: i64 = 3;
+    while n > 0 { prt_("while {}", n); n--; }
+    }
+    for i in 1..=3 { prt_("range {}", i); }
+    }
+    prt_("early={} {} deep={}", early(1), early(0), deep(900));
+    defer cleanup("last registered runs first");
+    prt_("body done");
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/core.ro</code> — core.ro -- integer widths/wrapping, operators, precedence and truthiness</summary>
+
+```ro
+// core.ro -- integer widths/wrapping, operators, precedence and truthiness.
+// Run it with: rolang run examples/core.ro
+rolang::import::<quickprt>
+stack->main() {
+    let a: i8 = 127;
+    let b: i8 = a + 1;
+    let c: u8 = 255;
+    let d: u8 = c + 1;
+    let e: i32 = 2000000000;
+    let f: f32 = 0.1;
+    let g: u64 = 0xFFFFFFFFFFFFFFFF;
+    prt_("i8={} u8={} i32={} f32={} u64={}", b, d, e + e, f, g);
+    let mut x: i64 = 17;
+    x += 3; x -= 5; x *= 4; x /= 3; x %= 7;
+    x++; x--;
+    prt_("x={} prec={}", x, 2 + 3 * 4 - 10 / 2);
+    prt_("cmp={} {} {} {} {}", 1 < 2, 2 <= 2, 3 > 4, 4 >= 4, 5 == 5);
+    prt_("logic={} {} {}", true && false, true || false, !true);
+    prt_("bit-scale={}", 1_000_000 + 0x10 + 5);
+    if 0 { prt_("zero-true"); }
+    } else { prt_("zero-falsy"); }
+    }
+    if "" { prt_("empty-true"); }
+    } else { prt_("empty-falsy"); }
+    }
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/enums.ro</code> — enums.ro -- payload enums and exhaustive consultate:: dispatch</summary>
+
+```ro
+// enums.ro -- payload enums and exhaustive consultate:: dispatch.
+// Run it with: rolang run examples/enums.ro
+rolang::import::<quickprt>
+enum Status { Operational, Warning, Offline }
+}
+enum Event { Hit(i64), Miss, Respawn(string) }
+}
+enum Shape { Circle(f64), Rect(f64, f64) }
+}
+stack->main() {
+    let st := Status::Warning;
+    let ev := Event::Hit(42);
+    prt_("status={} ev={} eq={}", st, ev, Status::Warning == st);
+    consultate::(ev) {
+        Event::Hit(n) => { prt_("hit {}", n); }}
+        Event::Miss => { prt_("miss"); }}
+        Event::Respawn(at) => { prt_("respawn {}", at); }}
+      }
+    }
+    let sh := Shape::Rect(3.0, 4.0);
+    consultate::(sh) {
+        Shape::Circle(r) => { prt_("circle r={:.1}", r); }}
+        Shape::Rect(w, h) => { prt_("rect {}x{}", w, h); }}
+      }
+    }
+    let st2 := Status::Operational;
+    consultate::(st2) {
+        Status::Operational => { prt_("operational"); }}
+        _ => { prt_("other"); }}
+      }
+    }
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/errors.ro</code> — errors.ro -- the errors import: categorized error printing</summary>
+
+```ro
+// errors.ro -- the errors import: categorized error printing.
+//
+//   eprt_<kind>("...")   warns: error[<kind>]: ... to stderr, program keeps going
+//   eprt_<kind>?("...")  fatal: same line to stderr, then the program exits
+//                        with that kind's exit code (see README for all kinds)
+//
+// Run it:  rolang run examples/errors.ro
+// The last lines are never reached: loading "missing" is fatal (exit code 2).
+rolang::import::<quickprt>
+rolang::import::<errors>
+
+build-> load(name: string) -> string {
+    if name == "" {
+        eprt_file("no config name given, using defaults");  // warning only (no ?)
+        return "defaults";
+      }
+    }
+    if name == "missing" {
+        eprt_file? ("could not open '{}'", name);  // fatal: exits with code 2
+      }
+    }
+    return "loaded " + name;
+  }
+}
+
+build-> divide(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        eprt_divzero? ("cannot divide {} by {}", a, b);  // fatal: exits with code 3
+      }
+    }
+    return a / b;
+  }
+}
+
+stack->main() {
+    eprt_state("demo started (this warning does not stop the program)");
+    prt_("config: {}", load(""));
+    prt_("17 / 5 = {}", divide(17, 5));
+
+    let hp: i64 = 80;
+    if hp < 0 {
+        eprt_assert? ("hp must not be negative, got {}", hp);  // would exit with code 11
+      }
+    }
+
+    prt_("now loading the missing file...");
+    prt_("result: {}", load("missing"));  // never prints: eprt_file? exits first (code 2)
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/errors_io.ro</code> — errors_io.ro -- Result/? propagation and the io builtins</summary>
+
+```ro
+// errors_io.ro -- Result/? propagation and the io builtins.
+// Run it with: rolang run examples/errors_io.ro
+rolang::import::<quickprt>
+rolang::import::<errors>
+rolang::import::<io>
+build-> double_it(s: string) -> Result[i64, parse] {
+    let n := parse_i64(s)?;
+    return ok(n * 2);
+  }
+}
+stack->main() -> Result[i64, file] {
+    eprt_file("warn: using defaults");
+    eprt_state("state note (continues)");
+    let r := double_it("21");
+    if r.ok { prt_("double={}", r.value); }
+    }
+    let bad := double_it("xyz");
+    if bad.ok { prt_("bad={}", bad.value); }
+    } else { eprt_parse("handled: {} [kind={}]", bad.message, bad.kind); }
+    }
+    let w := write_file("/tmp/opencode/bigtest_note.txt", "hello io\n");
+    if w.ok { prt_("wrote exists={}", file_exists("/tmp/opencode/bigtest_note.txt")); }
+    }
+    let content := read_file("/tmp/opencode/bigtest_note.txt")?;
+    prt_("read='{}' len={}", content, content.len);
+    prt("name? ");
+    let line := readln();
+    prt_("got line='{}'", line);
+    let f := parse_f64("2.5");
+    if f.ok { prt_("f={:.1}", f.value); }
+    }
+    return ok(0);
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/esp32.ro</code> — esp32.ro -- the ESP32 device vocabulary: GPIO, PWM, analog, touch, sensors, buses, WiFi, Bluetooth</summary>
+
+```ro
+// esp32.ro -- the ESP32 device vocabulary: GPIO, PWM, analog, touch, sensors, buses, WiFi, Bluetooth.
+// Run it with: rolang run examples/esp32.ro
+rolang::mod::<esp32>
+rolang::import::<quickprt>
+stack->main() {
+    esp32 {
+        pin 2 as output;
+        led on pin 2;
+        read pin 2 as level;
+        prt_("led={}", level);
+        set analog pin 34 to 3000;
+        read analog pin 34 as raw;
+        prt_("analog={}", raw);
+        pwm pin 4 duty 128;
+        set dac pin 25 to 200;
+        touch pin 4;
+        read touch pin 4 as th;
+        prt_("touch={}", th);
+        release touch pin 4;
+        read touch pin 4 as th2;
+        prt_("released={}", th2);
+        set temperature to 31.5;
+        read temperature as temp;
+        prt_("temp={}", temp);
+        set hall sensor to - 42;
+        read hall sensor as hall;
+        prt_("hall={}", hall);
+        wifi connect "home" "secret";
+        wifi status as ws;
+        prt_("wifi={}", ws);
+        wifi disconnect;
+        wifi status as ws2;
+        prt_("wifi2={}", ws2);
+        bluetooth advertise "RoLangESP";
+        bluetooth name as bn;
+        prt_("bt={}", bn);
+        serial begin 115200;
+        serial print "from serial";
+        simulate i2c 104 with "pong";
+        i2c begin;
+        i2c send to 105 "ping";
+        i2c receive from 105 as sent;
+        prt_("i2c-sent={}", sent);
+        i2c receive from 104 as data;
+        prt_("i2c={}", data);
+        spi begin;
+        spi send "loopback";
+        spi receive as echoed;
+        prt_("spi={}", echoed);
+        watchdog on;
+        wait 1 milliseconds;
+        every 1 milliseconds 2 times {
+            prt_("tick");
+          }
+        }
+        deep sleep;
+        prt_("unreachable");
+      }
+    }
+    prt_("done");
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/everything.ro</code> — everything.ro -- EVERYTHING RoLang 1.0 can do, in one program</summary>
+
+```ro
+// everything.ro -- EVERYTHING RoLang 1.0 can do, in one program.
+//
+// Imports (all seven), functions, classes + roply, generics (interfaces,
+// bounds, generic methods), closures, enums + consultate::, arrays,
+// strings, loops in all forms, defer, Result + `?` propagation, io
+// builtins, linux execution, CLI blocks, GUI windows, error kinds,
+// formatting placeholders.
+//
+// Run interpreted:  rolang run examples/everything.ro
+// Run compiled:     rolang compile examples/everything.ro -o everything && ./everything
+rolang::import::<quickprt>
+rolang::import::<errors>
+rolang::import::<io>
+rolang::import::<linux>
+rolang::import::<CLI>
+rolang::import::<GUI>
+rolang::import::<socket>
+rolang::import::<filesys>
+rolang::import::<ai>
+rolang::import::<sql>
+rolang::import::<systemproc>
+rolang::import::<hashit>
+rolang::import::<json>
+rolang::import::<thread/multiproc/asyncio>
+rolang::import::<time>
+rolang::mod::<code>
+rolang::mod::<esp32>
+rolang::mod::<arduino>
+rolang::mod::<raspberrypi>
+
+// ---------- globals ----------
+let mut score: i64 = 0;               // Rust-style let mut global
+pub let app_name: string = "RoLang";  // pub global (visible to modules)
+
+// ---------- classes: `class` = fields, `roply` = methods (Rust impl, renamed) ----------
+class Point {
+    x: i64;
+    y: i64;
+  }
+}
+
+roply Point {
+    build-> dist2(self) -> i64 {
+        return self.x * self.x + self.y * self.y;
+      }
+    }
+  }
+}
+
+class BankAccount {
+    mut balance: i64;
+    owner: string;
+    history: [i64];  // a field typed as an array of i64
+  }
+}
+
+roply BankAccount {
+    build-> deposit(mut self, amount: i64) {
+        self.balance += amount;
+        self.history.push(amount);
+      }
+    }
+    build-> withdraw(mut self, amount: i64) -> Result[bool, assert] {
+        if amount > self.balance {
+            return err_assert("insufficient funds");
+          }
+        }
+        self.balance -= amount;
+        self.history.push(-amount);
+        return ok(true);
+      }
+    }
+  }
+}
+
+// ---------- generics: interface, class, generic method, enum, bounds ----------
+interface Getter<T> {
+    build-> get(self) -> T;
+  }
+}
+
+class Box<T>: Getter<T> {
+    mut value: T;
+  }
+}
+
+roply Box {
+    build-> get(self) -> T { return self.value; }}
+    build-> wrap<U>(x: U) -> Box<U> { return Box(x); }}
+  }
+}
+
+enum Option<T> { Some(T), None }}
+
+build-> unwrap_get<T, G: Getter<T>>(g: G) -> T { return g.get(); }}
+
+// ---------- functions: build-> with typed params and -> return ----------
+build-> factorial(n: i64) -> i64 {
+    if n <= 1 {
+        return 1;
+      }
+    }
+    return n * factorial(n - 1);  // recursion
+  }
+}
+
+build-> sum(xs: [i64]) -> i64 {
+    let mut total: i64 = 0;
+    for x in xs {
+        total += x;
+      }
+    }
+    return total;
+  }
+}
+
+// ---------- Result helpers with `?` propagation ----------
+build-> parse_positive(s: string) -> Result[i64, parse] {
+    let n := parse_i64(s)?;  // propagates parse errors up
+    if n < 0 {
+        return err_parse("negative number");
+      }
+    }
+    return ok(n);
+  }
+}
+
+build-> load_score(path: string) -> Result[i64, file] {
+    let content := read_file(path)?;
+    let parsed := parse_i64(content);
+    if parsed.ok {
+        return ok(parsed.value);
+      }
+    }
+    return err_file(parsed.message);
+  }
+}
+
+build-> load_score_wrap(path: string) -> Result[i64, file] {
+    let r := load_score(path);  // inspect manually instead of ?
+    if r.ok {
+        return ok(r.value);
+      }
+    }
+    return r;
+  }
+}
+
+// ---------- CLI + GUI demos (defined, not called here) ----------
+// Runnable versions live in examples/cli.ro and examples/gui.ro. They
+// are only defined (never called) in this tour: a live cli block
+// dispatches on argv and exits, and a live window blocks until closed.
+build-> cli_demo() {
+    cli "demo" about "example CLI" {
+        command "go" about "say go" {
+            prt_("go!");
+          }
+        }
+      }
+    }
+  }
+}
+build-> gui_demo() {
+    window "Demo" {
+        label "Demo window" as note
+        button "Close" {
+            close;
+          }
+        }
+      }
+    }
+  }
+}
+
+// Socket demo (defined, not called: runnable version is socket.ro).
+build-> sock_demo() {
+    set_client("127.0.0.1:9000") {
+        connect;
+        send "hello";
+        receive as reply;
+        prt_("reply: {}", reply);
+        close;
+      }
+    }
+  }
+}
+
+// ESP32 demo (defined, not called: runnable version is esp32.ro).
+build-> esp_demo() {
+    esp32 {
+        pin 2 as output;
+        led on pin 2;
+        pin 34 as input;
+        read analog pin 34 as raw;
+        prt_("analog={}", raw);
+        deep sleep;
+      }
+    }
+  }
+}
+
+// Arduino + Raspberry Pi demos (defined, not called: see arduino.ro
+// and raspberrypi.ro for the runnable versions).
+build-> arduino_demo() {
+    arduino {
+        setup {
+            pin 13 as output;
+          }
+        }
+        loop {
+            led on pin 13;
+            deep sleep;
+          }
+        }
+      }
+    }
+  }
+}
+build-> pi_demo() {
+    raspberrypi {
+        pin 17 as output;
+        led on pin 17;
+        deep sleep;
+      }
+    }
+  }
+}
+
+// Filesys demo (defined, not called: runnable version is filesys.ro).
+build-> filesys_demo() {
+    create_file("/tmp/opencode/filesys_demo/demo.txt");
+    write_file("hello");
+    write_file_newline("filesys");
+    close_file;
+    read_text("/tmp/opencode/filesys_demo/demo.txt") as content;
+    prt_("demo='{}'", content);
+  }
+}
+
+// AI demo (defined, not called: runnable versions are ai.ro,
+// ai_cli.ro and ai_gui.ro).
+build-> ai_demo() {
+    ask "Say hello" as reply;
+    prt_("AI: {}", reply);
+  }
+}
+
+// SQL demo (defined, not called: runnable version is sql.ro).
+build-> sql_demo() {
+    open_database(":memory:");
+    create table notes(text text);
+    insert into notes values("hello sql");
+    select text from notes {
+        prt_("note: {}", text);
+      }
+    }
+    close_database;
+  }
+}
+
+// Systemproc demo (defined, not called: runnable version is systemproc.ro).
+build-> sysproc_demo() {
+    platform as p;
+    processor count as cpus;
+    prt_("{} on {} cores", p, cpus);
+  }
+}
+
+// Hashit demo (defined, not called: runnable version is hashit.ro).
+build-> hash_demo() {
+    hash "sha256" of "hello" as h;
+    prt_("sha256={}", h);
+  }
+}
+
+// JSON demo (defined, not called: runnable version is json.ro).
+build-> json_demo() {
+    let lit = json { "name": "Ada", "age": 36 };
+    to json lit as text;
+    prt_("json={}", text);
+  }
+}
+// Concurrency demo (defined, not called: runnable version is concurrency.ro).
+build-> conc_square(x: i64) -> i64 {
+    return x * x;
+  }
+}
+build-> conc_demo() {
+    start thread conc_square(3) as j;
+    result of j as r;
+    prt_("square={}", r);
+  }
+}
+// Time demo (defined, not called: runnable version is time.ro).
+build-> time_demo() {
+    parse time "%Y-%m-%d" from "2026-06-15" as t;
+    year of t as y;
+    prt_("year={}", y);
+  }
+}
+
+// Code demo (defined, not called: runnable version is code.ro).
+build-> code_demo() -> code {
+    start_coding("python") {
+        print("hello from python")
+    }
+    end_code();
+  }
+}
+
+// ---------- main: stack->main ----------
+stack->main() -> Result[i64, file] {
+    defer prt_("defer: cleanup ran (registered first, runs last)");
+    defer prt_("defer: cleanup ran (registered second, runs first)");
+
+    // ----- variables: Rust let / let mut, Go := -----
+    let player := "Ada";    // := inferred + mutable
+    let mut hp: i64 = 100;  // let mut with type
+    let pi: f64 = 3.14159265;
+    let alive: bool = true;
+    let grade: char = 'S';
+    prt_("{} {} hp={} alive={} grade={}", app_name, player, hp, alive, grade);
+
+    // ----- C-style arithmetic and precedence -----
+    let a: i64 = 17;
+    let b: i64 = 5;
+    prt_("arith: {} {} {} {} {} (2+3*4={})", a + b, a - b, a * b, a / b, a % b, 2 + 3 * 4);
+    hp -= 25;
+    prt_("hp after -= 25: {}", hp);
+
+    // ----- strings: concat, compare, .len, indexing, chars -----
+    let word := "RoLang";
+    let greeting := "Hello, " + player + "!";
+    if greeting == "Hello, Ada!" {
+        prt_("{} len={} [0]={} vowels check", greeting, word.len, word[0]);
+      }
+    }
+    let mut vowels: i64 = 0;
+    for ch in word {
+        if ch == 'o' || ch == 'a' {
+            vowels++;
+          }
+        }
+      }
+    }
+    prt_("vowels in {} = {}", word, vowels);
+
+    // ----- arrays: literal, push/pop, len, index, assignment, iteration -----
+    let mut scores := [10, 42, 7, 99, 23];
+    prt_("scores={} len={} sum={}", scores, scores.len, sum(scores));
+    scores.push(100);
+    prt_("push -> {} pop -> {}", scores, scores.pop());
+    scores[0] = 11;
+    scores[1]++;
+    prt_("mutated {}", scores);
+    let floats: [f64] = [1, 2.5, 3];
+    prt_("floats={} first={:.1}", floats, floats[0]);
+
+    // ----- nested arrays + objects in arrays -----
+    let points := [Point(3, 4), Point(6, 8)];
+    prt_("points={}", points);
+    let mut t2: i64 = 0;
+    for p in points {
+        t2 += p.dist2();
+      }
+    }
+    prt_("sum of dist2 = {}", t2);
+
+    // ----- classes and methods -----
+    let acct := BankAccount(100, "Ada", [50]);
+    acct.deposit(25);
+    let w := acct.withdraw(200);
+    if w.ok {
+        prt_("withdraw ok, balance={}", acct.balance);
+      }
+    } else {
+        eprt_assert("withdraw failed: {} [kind={}]", w.message, w.kind);
+      }
+    }
+    acct.withdraw(30);
+    prt_("account {} balance={} history={}", acct.owner, acct.balance, acct.history);
+
+    // ----- recursion + functions -----
+    prt_("factorial(6)={}", factorial(6));
+    score += 40;
+    prt_("global score={}", score);
+
+    // ----- loops: range-for, C-for, condition-for, while -----
+    prt_("range: ");
+    for i in 1..4 {
+        prt("{} ", i);
+      }
+    }
+    prt_("");
+    let mut total: i64 = 0;
+    for j := 0; j < 10; j++ {
+        if j == 2 {
+            continue;
+          }
+        }
+        if j == 5 {
+            break;
+          }
+        }
+        total += j;
+      }
+    }
+    prt_("C-for total={}", total);
+    let mut k: i64 = 0;
+    for k < 2 {
+        prt_("cond-for k={}", k);
+        k++;
+      }
+    }
+    let mut n: i64 = 3;
+    while n > 0 {
+        prt_("countdown {}", n);
+        n--;
+      }
+    }
+
+    // ----- boolean logic -----
+    if alive && hp > 0 || !alive {
+        prt_("still in the game");
+      }
+    }
+
+    // ----- io + Result: read/parse with ? and manual inspection -----
+    let input := "score=99";
+    let parsed := parse_i64("99");
+    if parsed.ok {
+        prt_("parse_i64 ok value={} kind='{}'", parsed.value, parsed.kind);
+      }
+    } else {
+        eprt_parse("parse failed: {} [kind={}]", parsed.message, parsed.kind);
+      }
+    }
+    let bad := parse_i64("xyz");
+    if bad.ok {
+        prt_("bad parsed {}", bad.value);
+      }
+    } else {
+        eprt_parse("bad parse handled: {} [kind={}]", bad.message, bad.kind);
+      }
+    }
+    let pos := parse_positive("42");
+    if pos.ok {
+        prt_("parse_positive ok={}", pos.value);
+      }
+    }
+    let neg := parse_positive("-5");
+    if neg.ok {
+        prt_("neg ok={}", neg.value);
+      }
+    } else {
+        eprt_parse("neg handled: {}", neg.message);
+      }
+    }
+
+    // write then read back (propagating file errors with ?)
+    let wres := write_file("/tmp/opencode/rolang-everything.txt", "12345");
+    if wres.ok {
+        prt_("wrote demo file exists={}", file_exists("/tmp/opencode/rolang-everything.txt"));
+      }
+    } else {
+        eprt_file? ("write failed: {}", wres.message);
+      }
+    }
+    let via := read_file("/tmp/opencode/rolang-everything.txt")?;
+    prt_("read_file -> '{}' len={}", via, via.len);
+    let sc := load_score_wrap("/tmp/opencode/rolang-everything.txt");
+    if sc.ok {
+        prt_("load_score_wrap={}", sc.value);
+      }
+    } else {
+        prt_("load_score_wrap err kind={}", sc.kind);
+      }
+    }
+    let missing := load_score_wrap("/tmp/opencode/rolang-everything-missing.txt");
+    if missing.ok {
+        prt_("missing ok={}", missing.value);
+      }
+    } else {
+        eprt_file("missing handled (continuing): {} [kind={}]", missing.message, missing.kind);
+      }
+    }
+
+    // ----- generics: inference, interfaces, bounds, generic methods -----
+    let bx := Box(42);
+    let gg: Getter<i64> = bx;
+    let oo := Option::Some(7);
+    prt_("generic box={} iface={} bound={} wrap={} opt={}", bx.get(), gg.get(), unwrap_get<i64, Box<i64>>(bx), bx.wrap("hi").get(), oo);
+
+    // ----- closures: capture-by-value, stored generic lambda -----
+    let base2 := 10;
+    let add2 := |x: i64| -> i64 { return x + base2; }};
+    let id2 := |<T>|x: T| -> T { return x; }};
+    let incl := |<T>|x: T, inc: T| -> T { return x + inc; }};
+    prt_("closure={} id={} {} incl={}", add2(5), id2(1), id2("s"), incl(40, 2));
+
+    // ----- enums + consultate:: -----
+    consultate::(oo) {
+        Option::Some(v) => { prt_("some {}", v); }}
+        Option::None => { prt_("none"); }}
+      }
+    }
+
+    // ----- linux: run a command, then a code file -----
+    ex_cmd = ["echo", "ran via ex_cmd"];
+    ex_lang({./examples/hello.py});
+    ex_cmd_&_lang = ["echo", "combined:", "{./examples/hello.py}"];
+
+    // ----- CLI + GUI + socket: demos above (see cli.ro/gui.ro/socket.ro) -----
+
+    // ----- formatting: every placeholder kind -----
+    prt_("pi={:.2} full={}", pi, pi);
+    prt_("hex={:#x} bin={:b} oct={:o} bin8={:08b}", 255, 5, 8, 10);
+    prt_("padded={:05} wide=[{:6}] braces={{{}}}", 42, 42, "{}");
+
+    // ----- eprt_ plain stderr -----
+    eprt_("plain stderr line (eprt_)");
+    eprt_state("state warning (continues)");
+
+    // ----- return from main via Result -----
+    return ok(score);
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/features.ro</code> — A tour of the RoLang mix: C operators and semicolons,</summary>
+
+```ro
+// A tour of the RoLang mix: C operators and semicolons,
+// Rust let/mut/fn/range-for, Go := /defer/for-header,
+// generics, closures, enums + consultate::, CLI blocks, GUI windows,
+// sockets (set_client/set_server).
+rolang::import::<quickprt>
+rolang::import::<CLI>
+rolang::import::<GUI>
+rolang::import::<socket>
+rolang::import::<filesys>
+rolang::import::<ai>
+rolang::import::<sql>
+rolang::import::<systemproc>
+rolang::import::<hashit>
+rolang::import::<json>
+rolang::import::<thread/multiproc/asyncio>
+rolang::import::<time>
+rolang::mod::<code>
+rolang::mod::<esp32>
+rolang::mod::<arduino>
+rolang::mod::<raspberrypi>
+
+build-> first<T>(xs: [T]) -> T { return xs[0]; }}
+
+class Box<T> { mut value: T; }}
+roply Box { build-> get(self) -> T { return self.value; }} }}
+
+enum Option<T> { Some(T), None }}
+
+build-> describe(label: string, n: i64) -> string {
+    if n % 2 == 0 {
+        return label + " is even";
+      }
+    } else {
+        return label + " is odd";
+      }
+    }
+  }
+}
+
+build-> cleanup(tag: string) {
+    prt_("cleanup: {}", tag);
+  }
+}
+
+// CLI + GUI demos (defined, not called: runnable versions are
+// examples/cli.ro and examples/gui.ro).
+build-> cli_demo() {
+    cli "demo" about "example CLI" {
+        command "go" about "say go" {
+            prt_("go!");
+          }
+        }
+      }
+    }
+  }
+}
+build-> gui_demo() {
+    window "Demo" {
+        label "Demo window" as note
+        button "Close" {
+            close;
+          }
+        }
+      }
+    }
+  }
+}
+
+// Socket demo (defined, not called: runnable version is socket.ro).
+build-> sock_demo() {
+    set_client("127.0.0.1:9000") {
+        connect;
+        send "hello";
+        receive as reply;
+        prt_("reply: {}", reply);
+        close;
+      }
+    }
+  }
+}
+
+// ESP32 demo (defined, not called: runnable version is esp32.ro).
+build-> esp_demo() {
+    esp32 {
+        pin 2 as output;
+        led on pin 2;
+        pin 34 as input;
+        read analog pin 34 as raw;
+        prt_("analog={}", raw);
+        deep sleep;
+      }
+    }
+  }
+}
+
+// Arduino + Raspberry Pi demos (defined, not called: see arduino.ro
+// and raspberrypi.ro for the runnable versions).
+build-> arduino_demo() {
+    arduino {
+        setup {
+            pin 13 as output;
+          }
+        }
+        loop {
+            led on pin 13;
+            deep sleep;
+          }
+        }
+      }
+    }
+  }
+}
+build-> pi_demo() {
+    raspberrypi {
+        pin 17 as output;
+        led on pin 17;
+        deep sleep;
+      }
+    }
+  }
+}
+
+// Filesys demo (defined, not called: runnable version is filesys.ro).
+build-> filesys_demo() {
+    create_file("/tmp/opencode/filesys_demo/demo.txt");
+    write_file("hello");
+    write_file_newline("filesys");
+    close_file;
+    read_text("/tmp/opencode/filesys_demo/demo.txt") as content;
+    prt_("demo='{}'", content);
+  }
+}
+
+// AI demo (defined, not called: runnable versions are ai.ro,
+// ai_cli.ro and ai_gui.ro).
+build-> ai_demo() {
+    ask "Say hello" as reply;
+    prt_("AI: {}", reply);
+  }
+}
+
+// SQL demo (defined, not called: runnable version is sql.ro).
+build-> sql_demo() {
+    open_database(":memory:");
+    create table notes(text text);
+    insert into notes values("hello sql");
+    select text from notes {
+        prt_("note: {}", text);
+      }
+    }
+    close_database;
+  }
+}
+
+// Systemproc demo (defined, not called: runnable version is systemproc.ro).
+build-> sysproc_demo() {
+    platform as p;
+    processor count as cpus;
+    prt_("{} on {} cores", p, cpus);
+  }
+}
+
+// Hashit demo (defined, not called: runnable version is hashit.ro).
+build-> hash_demo() {
+    hash "sha256" of "hello" as h;
+    prt_("sha256={}", h);
+  }
+}
+
+// JSON demo (defined, not called: runnable version is json.ro).
+build-> json_demo() {
+    let lit = json { "name": "Ada", "age": 36 };
+    to json lit as text;
+    prt_("json={}", text);
+  }
+}
+// Concurrency demo (defined, not called: runnable version is concurrency.ro).
+build-> conc_square(x: i64) -> i64 {
+    return x * x;
+  }
+}
+build-> conc_demo() {
+    start thread conc_square(3) as j;
+    result of j as r;
+    prt_("square={}", r);
+  }
+}
+// Time demo (defined, not called: runnable version is time.ro).
+build-> time_demo() {
+    parse time "%Y-%m-%d" from "2026-06-15" as t;
+    year of t as y;
+    prt_("year={}", y);
+  }
+}
+
+// Code demo (defined, not called: runnable version is code.ro).
+build-> code_demo() -> code {
+    start_coding("python") {
+        print("hello from python")
+    }
+    end_code();
+  }
+}
+
+stack->main() {
+    defer cleanup("main is done");  // Go-style defer (runs last, LIFO)
+
+    // Rust range-for, exclusive and inclusive
+    for i in 1..4 {
+        prt("{} ", i);
+      }
+    }
+    prt_("");
+    for i in 1..=3 {
+        prt("{} ", i);
+      }
+    }
+    prt_("");
+
+    // C/Go-style for with init, condition and post statement
+    let mut total: i64 = 0;
+    for j := 0; j < 4; j++ {
+        total += j;
+        if j == 2 {
+            continue;
+          }
+        }
+        prt_("j={} total={}", j, total);
+      }
+    }
+
+    // while loop
+    let mut n: i64 = 3;
+    while n > 0 {
+        prt_("countdown {}", n);
+        n--;
+        if n == 1 {
+            break;
+          }
+        }
+      }
+    }
+
+    // Go-style condition-only for (like while)
+    let mut k: i64 = 0;
+    for k < 2 {
+        prt_("k={}", k);
+        k++;
+      }
+    }
+
+    // Generics (inferred or explicit) + a stored generic lambda
+    let bx := Box(42);
+    let id := |<T>|x: T| -> T { return x; }};
+    prt_("first={} box={} id={} {}", first([10, 20]), bx.get(), id(1), id("s"));
+
+    // Enums + consultate::
+    let oo := Option::Some(7);
+    consultate::(oo) {
+        Option::Some(v) => { prt_("some {}", v); }}
+        Option::None => { prt_("none"); }}
+      }
+    }
+
+    // Strings, bools, chars and every prt_ placeholder kind
+    let ok: bool = true;
+    let grade: char = 'A';
+    prt_("{}", describe("4", 4));
+    prt_("{} {} {} {:b} {:o}", ok, grade, 2.5, 5, 8);
+    prt_("escaped braces: {{}}");
+    prt_("wide={:6} zero={:04}", 42, 7);
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/fib.ro</code> — Recursive Fibonacci: build-> functions, a Rust range loop,</summary>
+
+```ro
+// Recursive Fibonacci: build-> functions, a Rust range loop,
+// and formatted output from the one and only import, quickprt.
+rolang::import::<quickprt>
+
+build-> fib(n: i64) -> i64 {
+    if n < 2 {
+        return n;
+      }
+    }
+    return fib(n - 1) + fib(n - 2);
+  }
+}
+
+stack->main() -> i64 {
+    for i in 0..10 {
+        prt_("fib({}) = {}", i, fib(i));
+      }
+    }
+    return 0;
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/filesys.ro</code> — filesys.ro -- create, write, read, list, copy and move files (filesys import)</summary>
+
+```ro
+// filesys.ro -- create, write, read, list, copy and move files (filesys import).
+// Run it with: rolang run examples/filesys.ro
+rolang::import::<filesys>
+rolang::import::<quickprt>
+
+stack->main() {
+    create_file("/tmp/opencode/filesys_demo/notes.txt");
+    write_file("hello");
+    write_file_newline(" world");
+    write_file_newline("second line");
+    close_file;
+    read_text("/tmp/opencode/filesys_demo/notes.txt") as content;
+    prt_("content='{}'", content);
+    file_exists("/tmp/opencode/filesys_demo/notes.txt") as ok;
+    prt_("exists={}", ok);
+    file_size("/tmp/opencode/filesys_demo/notes.txt") as sz;
+    prt_("size={}", sz);
+    copy_file("/tmp/opencode/filesys_demo/notes.txt", "/tmp/opencode/filesys_demo/copy.txt");
+    list_files("/tmp/opencode/filesys_demo") as names;
+    prt_("files={}", names);
+    move_file("/tmp/opencode/filesys_demo/copy.txt", "/tmp/opencode/filesys_demo/moved.txt");
+    delete_file("/tmp/opencode/filesys_demo/moved.txt");
+    make_folder("/tmp/opencode/filesys_demo/sub");
+    current_folder as here;
+    prt_("cwd={}", here);
+    remove_folder("/tmp/opencode/filesys_demo/sub");
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/formats.ro</code> — formats.ro -- every prt_ placeholder kind</summary>
+
+```ro
+// formats.ro -- every prt_ placeholder kind.
+// Run it with: rolang run examples/formats.ro
+rolang::import::<quickprt>
+class Point { x: i64; y: i64; }
+}
+stack->main() {
+    prt_("pi={:.2} full={} exp={}", 3.14159265, 3.14159265, 1e3);
+    prt_("hex={:#x} up={:X} bin={:b} oct={:o} bin8={:08b} prec={:.4x}", 255, 255, 5, 8, 10, 255);
+    prt_("pad5={:05} wide=[{:6}] left=[{:6}]", 42, 42, -42);
+    prt_("str-trunc={:.3} int-min={:.4}", "hello", 7);
+    prt_("braces={{{}}} bool={} chr={}", "{}", true, 'Z');
+    prt_("arr={} point={}", [1, 2, 3], Point(3, 4));
+    let fmt := "dyn={} and {}";
+    prt_(fmt, 1, 2);
+    prt_("neg={} zero={}", -42, 0);
+    prt_("big={}", 1234567890123);
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/generics.ro</code> — generics.ro -- generic classes/functions/methods/interfaces and bounds</summary>
+
+```ro
+// generics.ro -- generic classes/functions/methods/interfaces and bounds.
+// Run it with: rolang run examples/generics.ro
+rolang::import::<quickprt>
+interface Getter<T> { build-> get(self) -> T; }
+}
+class Box<T>: Getter<T> { mut value: T; }
+}
+roply Box {
+    build-> get(self) -> T { return self.value; }}
+    build-> wrap<U>(x: U) -> Box<U> { return Box(x); }}
+  }
+}
+enum Option<T> { Some(T), None }
+}
+build-> first<T>(xs: [T]) -> T { return xs[0]; }}
+build-> unwrap_get<T, G: Getter<T>>(g: G) -> T { return g.get(); }}
+build-> id<T>(x: T) -> T { return x; }}
+stack->main() {
+    let b := Box(42);
+    let s: Box<string> = Box("hello");
+    let g: Getter<i64> = b;
+    prt_("{} {} {} {} {}", b.get(), s.get(), g.get(), first([10, 20, 30]), first(["a", "b"]));
+    prt_("wrap={} id={} {}", b.wrap("hi").get(), id(7), id(2.5));
+    prt_("explicit={}", id<i64>(9));
+    let bid := |<T>|x: T| -> T { return x; }};
+    prt_("lambda={} {}", bid(1), bid("z"));
+    let o := Option::Some(11);
+    consultate::(o) {
+        Option::Some(v) => { prt_("some {}", v); }}
+        _ => { prt_("none"); }}
+      }
+    }
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/gui.ro</code> — gui.ro -- build a little window with English-like syntax (GUI import)</summary>
+
+```ro
+// gui.ro -- build a little window with English-like syntax (GUI import).
+// Run it with: rolang run examples/gui.ro
+// Click into the Name box and type, tick Subscribe, then press Greet
+// and Quit. No display handy? ROLANG_GUI_HEADLESS=1 prints the window
+// layout instead of opening it (handy in CI).
+rolang::import::<quickprt>
+rolang::import::<GUI>
+
+stack->main() {
+    prt_("opening the Counter window...");
+    window "Counter" about "a tiny greeter" {
+        label "Who are you?" as greeting
+        entry "Name" as name
+        checkbox "Subscribe" as subscribed
+        button "Greet" {
+            greeting = "Hello, " + name + "!";
+            prt_("greeting={}", greeting);
+          }
+        }
+        button "Quit" {
+            prt_("subscribed={} name={}", subscribed, name);
+            close;
+          }
+        }
+      }
+    }
+    prt_("window closed");
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/hashit.ro</code> — hashit.ro -- hashes in plain English (hashlib, reimagined)</summary>
+
+```ro
+// hashit.ro -- hashes in plain English (hashlib, reimagined).
+// Run it with: rolang run examples/hashit.ro
+rolang::import::<hashit>
+rolang::import::<quickprt>
+
+stack->main() {
+    hash "sha256" of "hello" as h;
+    prt_("sha256(hello)={}", h);
+    hash "md5" of "hello" as m;
+    prt_("md5(hello)={}", m);
+    start hash "sha256" as acc;
+    add to acc "hel";
+    add to acc "lo";
+    hex of acc as acchex;
+    prt_("incremental match={}", acchex == h);
+    digest of acc as bytes;
+    prt_("digest bytes={} first={}", bytes.len, bytes[0]);
+    copy hash acc as acc2;
+    hex of acc2 as acc2hex;
+    prt_("copy match={}", acc2hex == acchex);
+    hash "sha256" of file "examples/hashit.ro" as fh;
+    prt_("file hash len={}", fh.len);
+    derive key from "password" with salt "salt" for 100000 rounds as key;
+    prt_("pbkdf2={}", key);
+    derive scrypt key from "password" with salt "salt" as skey;
+    prt_("scrypt len={}", skey.len);
+    hash "blake2b" of "hello" as b2;
+    prt_("blake2b={}", b2);
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/hello.ro</code> — Hello from RoLang! Run it with: rolang run examples/hello.ro</summary>
+
+```ro
+// Hello from RoLang! Run it with: rolang run examples/hello.ro
+rolang::import::<quickprt>
+
+stack->main() {
+    let name := "world";     // Go-style := , type inferred, mutable
+    let mut count: i64 = 0;  // Rust-style let mut with a type
+    count += 2;              // C-style compound assignment
+
+    prt_("Hello, {}!", name);
+    prt_("count = {}", count);
+    prt_("pi = {:.2}", 3.14159265);
+    prt_("answer in hex = {:#x}", 255);
+    prt_("padded = {:05}", 42);
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/io.ro</code> — io.ro -- the io import + Result error propagation with `?`</summary>
+
+```ro
+// io.ro -- the io import + Result error propagation with `?`.
+//
+// Run it interactively:   rolang run examples/io.ro     (then type a number)
+// Or with piped input:    echo 21 | rolang run examples/io.ro
+//
+// read_file/write_file/parse_* return Result[T, kind] values:
+//   ok(v)               a success value    err_file("...")  an error value
+//   r.ok / r.kind / r.message / r.value    inspect without propagating
+//   expr?               propagate: if err, return it from this function
+//                       (the function must return a Result themselves)
+rolang::import::<quickprt>
+rolang::import::<errors>
+rolang::import::<io>
+
+// ? propagation: a parse error here becomes this function's error result
+build-> double_value(s: string) -> Result[i64, parse] {
+    let n := parse_i64(s)?;
+    return ok(n * 2);
+  }
+}
+
+// ? propagation across calls: read_file's file error flows through here
+build-> file_length(path: string) -> Result[i64, file] {
+    let content := read_file(path)?;
+    return ok(content.len);
+  }
+}
+
+build-> save_note(path: string, text: string) -> Result[void, file] {
+    return write_file(path, text);
+  }
+}
+
+stack->main() {
+    prt("type a number, then Enter: ");
+    let line := readln();
+    if line == "" {
+        eprt_input("no input given, using 21");  // warning only (no ?)
+        line = "21";
+      }
+    }
+
+    // manual handling: inspect the Result's fields
+    let parsed := parse_i64(line);
+    if parsed.ok {
+        prt_("parsed {} (kind='{}')", parsed.value, parsed.kind);
+      }
+    } else {
+        eprt_parse? ("{} (kind={})", parsed.message, parsed.kind);  // fatal, code 6
+      }
+    }
+
+    // propagation through a helper, then manual handling in main
+    let d := double_value(line);
+    if d.ok {
+        prt_("double_value = {}", d.value);
+      }
+    } else {
+        eprt_parse? ("{}", d.message);
+      }
+    }
+
+    // write a file, then read it back through a propagating helper
+    let w := write_file("/tmp/opencode/rolang-io-demo.txt", "hello from RoLang\n");
+    if w.ok {
+        prt_("wrote /tmp/opencode/rolang-io-demo.txt");
+      }
+    } else {
+        eprt_file? ("{}", w.message);
+      }
+    }
+    let len := file_length("/tmp/opencode/rolang-io-demo.txt");
+    if len.ok {
+        prt_("file_length = {}", len.value);
+      }
+    } else {
+        eprt_file? ("{}", len.message);
+      }
+    }
+
+    // a missing file, handled manually (error[file], but we choose to continue)
+    let missing := file_length("/tmp/opencode/rolang-io-demo-missing.txt");
+    if missing.ok {
+        prt_("missing len = {}", missing.value);
+      }
+    } else {
+        eprt_file("continuing anyway: {} [kind={}]", missing.message, missing.kind);
+      }
+    }
+    prt_("done");
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/json.ro</code> — json.ro -- JSON in plain English (Python's json library, reimagined)</summary>
+
+```ro
+// json.ro -- JSON in plain English (Python's json library, reimagined).
+// Run it with: rolang run examples/json.ro
+rolang::import::<json>
+rolang::import::<quickprt>
+
+stack->main() {
+    from json "{\"name\": \"Ada\", \"age\": 36, \"score\": 9.5, \"active\": true, \"tags\": [\"math\", \"code\"], \"address\": {\"city\": \"London\", \"zip\": \"E1\"}, \"nick\": null}" as data;
+    let name: string = data.name;
+    let age: i64 = data.age;
+    let score: f64 = data.score;
+    let active: bool = data.active;
+    let city: string = data.address.city;
+    let zip: string = data.address["zip"];
+    let first_tag: string = data.tags[0];
+    prt_("name={} age={} score={} active={}", name, age, score, active);
+    prt_("city={} zip={} tag={}", city, zip, first_tag);
+    prt_("tags={} keys={}", data.tags.len, data.len);
+    prt_("address={}", data.address);
+    to json data as text;
+    prt_("text={}", text);
+    to pretty json data as pretty;
+    prt_("pretty=\n{}", pretty);
+    let lit = json { "name": "Bo", "age": 7, "ok": true };
+    let lname: string = lit.name;
+    let lage: i64 = lit["age"];
+    prt_("lit {} {} {}", lname, lage, lit.ok);
+    let nums = json[1, 2.5, "three", true];
+    to json nums as ntext;
+    prt_("nums={}", ntext);
+    let arr = [1, 2, 3];
+    to json arr as atext;
+    prt_("arr={}", atext);
+    prt_("age+1={} name==Ada={} age>30={}", data.age + 1, data.name == "Ada", data.age > 30);
+    if data.active { prt_("active branch"); }}
+    write json file "example.json" with data;
+    read json file "example.json" as loaded;
+    let loaded_name: string = loaded.name;
+    prt_("loaded={}", loaded_name);
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/linux.ro</code> — linux.ro -- run linux commands and code files (the linux import)</summary>
+
+```ro
+// linux.ro -- run linux commands and code files (the linux import).
+// Run it with: rolang run examples/linux.ro
+// (paths below are relative to the working directory)
+rolang::import::<quickprt>
+rolang::import::<linux>
+
+stack->main() {
+    // A linux command: program + arguments, executed directly.
+    ex_cmd = ["echo", "hello from a linux command"];
+
+    // A code file, run with the interpreter for its extension.
+    ex_lang({./examples/hello.py});
+
+    // Command and code file, one after another: plain strings form
+    // the command, a {braced} element is the code file.
+    ex_cmd_&_lang = ["echo", "and then a python file:", "{./examples/hello.py}"];
+
+    // The array form runs several code files in order.
+    ex_lang = [{./examples/hello.py}];
+
+    // Every form returns the exit code (first nonzero wins).
+    let rc := ex_cmd(["true"]);
+    let rc2 := ex_cmd(["false"]);
+    prt_("true exit code = {} false exit code = {}", rc, rc2);
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/megaproject/main.ro</code> — megaproject/main.ro -- one large systems program using every</summary>
+
+```ro
+// megaproject/main.ro -- one large systems program using every
+// RoLang import and mod: quickprt, errors, io, linux, CLI, GUI,
+// socket, filesys, ai, sql, systemproc, hashit, json,
+// thread/multiproc/asyncio, time, and the esp32, arduino,
+// raspberrypi and code mods, plus the ./report module.
+//
+// Run it (headless GUI + simulated AI, as in CI):
+//   ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 rolang run examples/megaproject/main.ro status
+// With a display and a local Ollama server the GUI/AI sections
+// run for real instead.
+rolang::import::<quickprt>
+rolang::import::<errors>
+rolang::import::<io>
+rolang::import::<linux>
+rolang::import::<CLI>
+rolang::import::<GUI>
+rolang::import::<socket>
+rolang::import::<filesys>
+rolang::import::<ai>
+rolang::import::<sql>
+rolang::import::<systemproc>
+rolang::import::<hashit>
+rolang::import::<json>
+rolang::import::<thread/multiproc/asyncio>
+rolang::import::<time>
+rolang::import::<./report>
+rolang::mod::<esp32>
+rolang::mod::<arduino>
+rolang::mod::<raspberrypi>
+rolang::mod::<code>
+
+shared mega_total = 0;
+make lock mega_guard;
+make event listening;
+make queue mega_jobs;
+let mut blink_count: i64 = 0;
+
+build-> square(x: i64) -> i64 {
+    return x * x;
+  }
+}
+build-> bump(n: i64) -> i64 {
+    for i in 0..n {
+        lock mega_guard;
+        increase mega_total by 1;
+        unlock mega_guard;
+      }
+    }
+    return 0;
+  }
+}
+build-> serve() -> i64 {
+    set_server("127.0.0.1:19147") {
+        signal listening;
+        accept;
+        receive as msg;
+        send "pong";
+        close;
+      }
+    }
+    return 0;
+  }
+}
+build-> device_esp() {
+    esp32 {
+        pin 2 as output;
+        led on pin 2;
+        read pin 2 as level;
+        prt_("esp led={}", level);
+        set analog pin 34 to 3000;
+        read analog pin 34 as raw;
+        prt_("esp analog={}", raw);
+        set temperature to 31.5;
+        read temperature as temp;
+        prt_("esp temp={}", temp);
+      }
+    }
+  }
+}
+build-> device_arduino() {
+    arduino {
+        setup {
+            pin 13 as output;
+            serial begin 9600;
+          }
+        }
+        loop {
+            led on pin 13;
+            wait 1 milliseconds;
+            led off pin 13;
+            blink_count += 1;
+            if blink_count >= 2 {
+                deep sleep;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+build-> device_pi() {
+    raspberrypi {
+        pin 17 as output;
+        led on pin 17;
+        read temperature as cpu;
+        prt_("pi cpu={}", cpu);
+        camera capture "shot1.jpg";
+        camera last as shot;
+        prt_("pi shot={}", shot);
+      }
+    }
+  }
+}
+build-> foreign_python() -> code {
+    start_coding("python") {
+        print("hello from python", 20 + 22)
+    }
+    end_code();
+  }
+}
+stack->main() {
+    prt_("{}", section_title("megaproject"));
+    prt_("double={}", double_it(21));
+
+    prt_("{}", section_title("time"));
+    parse time "%Y-%m-%d %H:%M:%S" from "2026-06-15 12:30:45" as t;
+    year of t as y;
+    month of t as mo;
+    day of t as d;
+    format time "%Y-%m-%d" from t as ds;
+    prt_("date {}-{}-{} ({})", y, mo, d, ds);
+    now as n;
+    prt_("now sane={}", n > 0);
+    sleep for 1 milliseconds;
+
+    prt_("{}", section_title("json and filesys"));
+    read json file "examples/megaproject/data.json" as cfg;
+    let service: string = cfg.service;
+    let port: i64 = cfg.port;
+    let first_tag: string = cfg.tags[0];
+    prt_("service={} port={} tag={}", service, port, first_tag);
+    make_folder("examples/megaproject/work");
+    create_file("examples/megaproject/work/hello.py");
+    write_file_newline("print('hello from script') ");
+    close_file;
+    ex_lang({./examples/megaproject/work/hello.py});
+    create_file("examples/megaproject/work/notes.txt");
+    write_file("notes");
+    close_file;
+    file_exists("examples/megaproject/work/notes.txt") as exists;
+    prt_("notes exist={}", exists);
+
+    prt_("{}", section_title("hashit and io"));
+    hash "sha256" of file "examples/megaproject/data.json" as fh;
+    prt_("data sha256={}", fh);
+    derive key from "megapassword" with salt "salt" for 1000 rounds as key;
+    prt_("key len={}", key.len);
+    let w := write_file("examples/megaproject/work/io.txt", "logged");
+    let rc := read_file("examples/megaproject/work/io.txt");
+    let content := rc.value;
+    prt_("io wrote={} read={}", w.ok, content);
+
+    prt_("{}", section_title("errors and systemproc"));
+    eprt_state("tour warning (non-fatal)");
+    let bad := parse_i64("NaN-ish");
+    prt_("bad parse ok={} kind={}", bad.ok, bad.kind);
+    platform as plat;
+    processor count as cpus;
+    run command "true" as code;
+    prt_("platform={} cpus>0={} cmd={}", plat, cpus > 0, code);
+    set environment "MEGA_TOUR" to "on";
+    environment "MEGA_TOUR" as envv;
+    prt_("env={}", envv);
+
+    prt_("{}", section_title("sql"));
+    open_database(":memory:");
+    create table jobs(id integer primary key, name text, done integer);
+    insert into jobs(id, name, done) values(1, "build", 1);
+    insert into jobs(id, name, done) values(2, "test", 0);
+    insert into jobs(id, name, done) values(3, "ship", 1);
+    select name from jobs where done = 1 order by id {
+        prt_("done job {}", name);
+      }
+    }
+    update jobs set done = 1 where id = 2;
+    select count(*) as n from jobs where done = 1 {
+        prt_("done count={}", n);
+      }
+    }
+    close_database;
+
+    prt_("{}", section_title("ai"));
+    status as st;
+    prt_("ai status: {}", st);
+    ask "Say hello in one word" as reply;
+    prt_("ai reply len={}", reply.len);
+    embed "the cat sat on the mat" as v1;
+    embed "the cat sat on the mat" as v2;
+    similarity between v1 and v2 as score;
+    prt_("embed dims={} self-similarity={:.4}", v1.len, score);
+    forget;
+
+    prt_("{}", section_title("concurrency"));
+    start thread square(7) as tj;
+    result of tj as a;
+    start process square(9) as pj;
+    wait for pj as b;
+    start task square(11) as aj;
+    await aj as c;
+    prt_("jobs {} {} {}", a, b, c);
+    gather jobs tj, pj, aj as all;
+    prt_("gather={}", all);
+    run square in parallel process over[1, 2, 3, 4] as squares;
+    prt_("parallel={}", squares);
+    start thread bump(30) as w1;
+    start thread bump(30) as w2;
+    start process bump(40) as wp;
+    wait for w1;
+    wait for w2;
+    wait for wp;
+    read mega_total as total;
+    prt_("shared total={}", total);
+    put 7 into mega_jobs;
+    put 8 into mega_jobs;
+    take from mega_jobs as q1;
+    take from mega_jobs as q2;
+    prt_("queue {} {}", q1, q2);
+
+    prt_("{}", section_title("socket"));
+    start thread serve() as srv;
+    wait for signal listening;
+    set_client("127.0.0.1:19147") {
+        connect;
+        send "ping";
+        receive as answer;
+        prt_("socket answer={}", answer);
+        close;
+      }
+    }
+    wait for srv;
+
+    prt_("{}", section_title("devices and foreign code"));
+    device_esp();
+    device_arduino();
+    prt_("arduino blinks={}", blink_count);
+    device_pi();
+    let src: code = foreign_python();
+    prt_("python snippet chars={}", src.len);
+    start_coding("c") {
+        #include <stdio.h>
+        int main(void) { printf("hello from c %d\n", 41 + 1); return 0; }
+    }
+
+    prt_("{}", section_title("gui"));
+    window "Megaproject" about "tour window" {
+        label "Everything works" as greeting
+        entry "Name" as name
+        checkbox "Subscribe" as subscribed
+        button "Quit" {
+            close;
+          }
+        }
+      }
+    }
+    prt_("window closed");
+
+    delete_file("examples/megaproject/work/hello.py");
+    delete_file("examples/megaproject/work/notes.txt");
+    delete_file("examples/megaproject/work/io.txt");
+    remove_folder("examples/megaproject/work");
+
+    cli "mega" about "megaproject tour" {
+        command "status" about "report status" {
+            prt_("mega status ok");
+          }
+        }
+      }
+    }
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/megaproject/report.ro</code> — report.ro -- helper module for the megaproject (see main.ro)</summary>
+
+```ro
+// report.ro -- helper module for the megaproject (see main.ro).
+rolang::import::<quickprt>
+
+// pub function: a ruled section title for the tour below.
+pub build-> section_title(name: string) -> string {
+    return "== " + name + " ==";
+  }
+}
+
+// pub function: used by main for a quick arithmetic check.
+pub build-> double_it(x: i64) -> i64 {
+    return x * 2;
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/modules.ro</code> — modules.ro -- multi-file programs with `rolang::import::<./path>`</summary>
+
+```ro
+// modules.ro -- multi-file programs with `rolang::import::<./path>`.
+//
+// This file is the entry point; it imports "modules_lib" (next to it).
+// Only `pub` items from a module are usable here; private helpers and
+// globals stay inside their own file. Try running it:
+//
+//   rolang run examples/modules.ro
+//
+// Bundle the whole thing into ONE runnable file with:
+//
+//   rolang build examples/modules.ro   (writes modules.ro.ro)
+//
+// or scaffold a fresh project with `rolang new myapp`.
+rolang::import::<quickprt>
+rolang::import::<./modules_lib>
+
+stack->main() {
+    prt_("greeting: {}", greeting("Ada"));
+    prt_("added: {} (counter now {})", add_to_counter(5), counter);
+    // helper() and secret_note are private to modules_lib.ro --
+    // using them here would be a compile error.
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/modules_lib.ro</code> — modules_lib.ro -- a module imported by modules.ro</summary>
+
+```ro
+// modules_lib.ro -- a module imported by modules.ro.
+// Items prefixed with `pub` are visible to importers; the rest are not.
+rolang::import::<quickprt>
+
+// a pub global: importers may read it (and assign it, since it is `mut`)
+pub let mut counter: i64 = 0;
+
+// private: usable only inside this file
+build-> helper() {
+    prt_("helper() called from inside modules_lib.ro");
+  }
+}
+
+// private: importers cannot even see this name
+let secret_note: string = "shh";
+
+// pub function: visible to importers
+pub build-> greeting(name: string) -> string {
+    helper();
+    return "hello, " + name + "!";
+  }
+}
+
+// pub function using this module's own keyed counter
+pub build-> add_to_counter(by: i64) -> i64 {
+    counter += by;
+    return counter;
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/raspberrypi.ro</code> — raspberrypi.ro -- GPIO, camera and display on a Raspberry Pi, in English</summary>
+
+```ro
+// raspberrypi.ro -- GPIO, camera and display on a Raspberry Pi, in English.
+// Run it with: rolang run examples/raspberrypi.ro
+rolang::mod::<raspberrypi>
+rolang::import::<quickprt>
+stack->main() {
+    raspberrypi {
+        pin 17 as output;
+        pin 27 as input;
+        set pin 27 high;
+        read pin 27 as level;
+        prt_("gpio27={}", level);
+        led on pin 17;
+        read temperature as cpu;
+        prt_("cpu={}", cpu);
+        set temperature to 52.25;
+        read temperature as cpu2;
+        prt_("cpu2={}", cpu2);
+        camera capture "shot1.jpg";
+        camera last as shot;
+        prt_("shot={}", shot);
+        display text "hello pi";
+        pwm pin 18 duty 99;
+        wifi connect "home" "secret";
+        wifi status as ws;
+        prt_("wifi={}", ws);
+        bluetooth advertise "RoLangPi";
+        bluetooth name as bn;
+        prt_("bt={}", bn);
+        deep sleep;
+      }
+    }
+    prt_("done");
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/sentinel.ro</code> — sentinel.ro -- SENTINEL//NET network integrity monitor, in RoLang 1.0</summary>
+
+```ro
+// sentinel.ro -- SENTINEL//NET network integrity monitor, in RoLang 1.0.
+//
+// Rust original mapped to RoLang:
+//   enum SystemStatus        -> enum SystemStatus + consultate:: dispatch
+//   struct Network           -> class Network (fields)
+//   struct SystemCheck       -> class SystemCheck (fields)
+//   impl-style free fns      -> build-> functions taking the object
+//   &Network references      -> aliases (objects are reference-like)
+//   println!/print!          -> prt_/prt
+//   io::stdin().read_line    -> readln()        (io import)
+//   match menu               -> if/else-if on chars; consultate:: for enums
+//   String helpers           -> RoLang builtins (trim/case/contains/
+//                               starts_with/ends_with/replace/split/join)
+//
+// Run it:   echo 1 | rolang run examples/sentinel.ro   (then it reads EOF and exits)
+//           printf '1\n2\n3\n4\n5\n0\n' | rolang run examples/sentinel.ro
+rolang::import::<quickprt>
+rolang::import::<errors>
+rolang::import::<io>
+
+// ==========================================
+// STATUS (was: enum SystemStatus -- now a real RoLang enum, B7)
+// ==========================================
+
+enum SystemStatus { Operational, Warning, Offline }}
+
+// ==========================================
+// CLASSES (were: structs)
+// ==========================================
+
+class Network {
+    name: string;
+    ip: string;
+    firewall: bool;
+    encryption: bool;
+    connection: bool;
+  }
+}
+
+class SystemCheck {
+    firewall_ok: bool;
+    encryption_ok: bool;
+    connection_ok: bool;
+  }
+}
+
+// ==========================================
+// BUILD NETWORK
+// ==========================================
+
+build-> build_network() -> Network {
+    return Network("SENTINEL-NODE", "192.168.1.100", true, true, true);
+  }
+}
+
+// ==========================================
+// SECURITY CHECKS
+// ==========================================
+
+build-> check_firewall(network: Network) -> bool {
+    return network.firewall;
+  }
+}
+
+build-> check_encryption(network: Network) -> bool {
+    return network.encryption;
+  }
+}
+
+build-> check_connection(network: Network) -> bool {
+    return network.connection;
+  }
+}
+
+// ==========================================
+// AGGREGATE CHECK
+// ==========================================
+
+build-> run_checks(network: Network) -> SystemCheck {
+    return SystemCheck(
+    check_firewall(network),
+    check_encryption(network),
+    check_connection(network)
+    );
+  }
+}
+
+// ==========================================
+// CENTRAL STATUS (was: get_status returning SystemStatus)
+// ==========================================
+
+build-> get_status(checks: SystemCheck) -> SystemStatus {
+    if !checks.connection_ok {
+        return SystemStatus::Offline;
+      }
+    } else if !checks.firewall_ok || !checks.encryption_ok {
+        return SystemStatus::Warning;
+      }
+    } else {
+        return SystemStatus::Operational;
+      }
+    }
+  }
+}
+
+// ==========================================
+// STRING HELPERS (now builtins, 0.9/B11)
+// ==========================================
+// s.trim()/to_upper()/to_lower()/contains()/starts_with()/ends_with()/
+// replace()/split(), chr()/ord() and s[a..b] slicing are all builtin
+// methods/functions now -- no hand-rolling needed.
+
+// describe_status via consultate:: (Rust: match on the enum)
+build-> describe_status(st: SystemStatus) {
+    consultate::(st) {
+        SystemStatus::Operational => { prt_("  -> all systems nominal"); }}
+        SystemStatus::Warning => { prt_("  -> degraded: check firewall/encryption"); }}
+        SystemStatus::Offline => { prt_("  -> OFFLINE: connection lost"); }}
+      }
+    }
+  }
+}
+
+// ==========================================
+// DISPLAY DASHBOARD
+// ==========================================
+
+build-> display_network(network: Network, checks: SystemCheck) {
+    prt_("\n================================");
+    prt_("       SENTINEL//NET");
+    prt_("================================");
+    prt_("Network:     {}", network.name);
+    prt_("IP Address:  {}", network.ip);
+    prt_("Firewall:    {}", checks.firewall_ok);
+    prt_("Encryption:  {}", checks.encryption_ok);
+    prt_("Connection:  {}", checks.connection_ok);
+    prt_("--------------------------------");
+    prt_("STATUS:      {}", get_status(checks));
+    prt_("================================");
+  }
+}
+
+// ==========================================
+// FOR LOOP DEMO (was: array of tuples + for-in destructuring)
+// ==========================================
+
+build-> for_loop_demo(checks: SystemCheck) {
+    // RoLang has no tuples; parallel arrays + index loop say the same thing.
+    let names := ["Firewall", "Encryption", "Connection"];
+    let mut results: [bool] = [];
+    results.push(checks.firewall_ok);
+    results.push(checks.encryption_ok);
+    results.push(checks.connection_ok);
+
+    prt_("\nSECURITY CHECK REPORT");
+    for i in 0..names.len {
+        prt_("{}: {}", names[i], results[i]);
+      }
+    }
+  }
+}
+
+// ==========================================
+// WHILE LOOP DEMO
+// ==========================================
+
+build-> while_loop_demo() {
+    let mut scan: i64 = 1;
+    while scan <= 3 {
+        prt_("Monitoring cycle: {}", scan);
+        scan += 1;
+      }
+    }
+  }
+}
+
+// ==========================================
+// STRING LAB
+// ==========================================
+
+build-> string_lab() {
+    let hostname := "  SENTINEL-NODE  ";
+
+    prt_("\\nSTRING LAB");
+    prt_("Original:     '{}'", hostname);
+    prt_("is_empty:     {}", hostname.len == 0);
+    prt_("len:          {}", hostname.len);
+    prt_("trim:         '{}'", hostname.trim());
+    prt_("trim_start:   '{}'", hostname.trim_start());
+    prt_("trim_end:     '{}'", hostname.trim_end());
+    prt_("to_string:    {}", hostname.trim());
+    prt_("lowercase:    {}", hostname.to_lower());
+    prt_("uppercase:    {}", hostname.to_upper());
+    prt_("contains:     {}", hostname.contains("NODE"));
+    prt_("replace:      {}", hostname.replace("NODE", "SERVER"));
+    prt_("starts_with:  {}", hostname.trim().starts_with("SENTINEL"));
+    prt_("ends_with:    {}", hostname.trim().ends_with("NODE"));
+    prt_("split:        {}", hostname.trim().split('-'));
+    prt_("slice[2..9]:  '{}'", hostname[2..9]);
+  }
+}
+
+// ==========================================
+// MAIN MENU (was: loop + match on stdin line)
+// ==========================================
+
+stack->main() {
+    let network := build_network();
+
+    let mut running: bool = true;
+    while running {
+        prt_("\n================================");
+        prt_("       SENTINEL//NET CLI");
+        prt_("================================");
+        prt_("1. Display Network");
+        prt_("2. Run Security Checks");
+        prt_("3. For Loop Demo");
+        prt_("4. While Loop Demo");
+        prt_("5. String Lab");
+        prt_("0. Exit");
+        prt("\nSelect: ");
+
+        let input := readln();
+        let trimmed := input.trim();
+        let mut choice: char = '?';
+        if trimmed.len == 1 {
+            choice = trimmed[0];
+          }
+        }
+
+        if choice == '1' {
+            let checks := run_checks(network);
+            display_network(network, checks);
+          }
+        } else if choice == '2' {
+            let checks := run_checks(network);
+            prt_("\nSecurity checks completed.");
+            prt_("Firewall: {}", checks.firewall_ok);
+            prt_("Encryption: {}", checks.encryption_ok);
+            prt_("Connection: {}", checks.connection_ok);
+            prt_("Status: {}", get_status(checks));
+            describe_status(get_status(checks));
+          }
+        } else if choice == '3' {
+            let checks := run_checks(network);
+            for_loop_demo(checks);
+          }
+        } else if choice == '4' {
+            while_loop_demo();
+          }
+        } else if choice == '5' {
+            string_lab();
+          }
+        } else if choice == '0' {
+            prt_("Shutting down SENTINEL//NET...");
+            running = false;
+          }
+        } else if trimmed.len == 0 {
+            // EOF on stdin (scripted runs): exit cleanly instead of looping.
+            prt_("Shutting down SENTINEL//NET...");
+            running = false;
+          }
+        } else {
+            prt_("Invalid selection.");
+          }
+        }
+      }
+    }
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/showcase.ro</code> — showcase.ro -- everything RoLang can do so far, in one program</summary>
+
+```ro
+// showcase.ro -- everything RoLang can do so far, in one program.
+// Run it with: rolang run examples/showcase.ro
+rolang::import::<quickprt>
+rolang::import::<linux>
+rolang::import::<CLI>
+rolang::import::<GUI>
+rolang::import::<socket>
+rolang::import::<filesys>
+rolang::import::<ai>
+rolang::import::<sql>
+rolang::import::<systemproc>
+rolang::import::<hashit>
+rolang::import::<json>
+rolang::import::<thread/multiproc/asyncio>
+rolang::import::<time>
+rolang::mod::<code>
+rolang::mod::<esp32>
+rolang::mod::<arduino>
+rolang::mod::<raspberrypi>
+
+// --- a global variable (Rust-style let mut at the top level) ---
+let mut score: i64 = 0;
+
+// --- functions: build-> with typed params + -> return type ---
+build-> factorial(n: i64) -> i64 {
+    if n <= 1 {
+        return 1;
+      }
+    }
+    return n * factorial(n - 1);  // recursion works
+  }
+}
+
+build-> grade(points: i64) -> string {
+    if points >= 90 {
+        return "A";
+      }
+    } else if points >= 60 {
+        return "B";
+      }
+    } else {
+        return "C";
+      }
+    }
+  }
+}
+
+// a `mut` parameter (Rust) can be modified inside the function
+build-> countdown(mut n: i64) {
+    while n > 0 {
+        prt("{} ", n);
+        n--;  // C-style --
+      }
+    }
+    prt_("-> blast off!");
+  }
+}
+
+build-> add_score(amount: i64) {
+    score += amount;  // compound assignment on a global
+  }
+}
+
+// --- generics: interface, class, generic method, enum, bounds ---
+interface Getter<T> {
+    build-> get(self) -> T;
+  }
+}
+
+class Box<T>: Getter<T> {
+    mut value: T;
+  }
+}
+
+roply Box {
+    build-> get(self) -> T { return self.value; }}
+    build-> wrap<U>(x: U) -> Box<U> { return Box(x); }}
+  }
+}
+
+enum Option<T> { Some(T), None }}
+
+build-> unwrap_get<T, G: Getter<T>>(g: G) -> T { return g.get(); }}
+
+build-> apply1(f: (i64) -> i64, x: i64) -> i64 { return f(x); }}
+
+// --- CLI + GUI demos (defined, not called: see cli.ro / gui.ro) ---
+build-> cli_demo() {
+    cli "demo" about "example CLI" {
+        command "go" about "say go" {
+            prt_("go!");
+          }
+        }
+      }
+    }
+  }
+}
+build-> gui_demo() {
+    window "Demo" {
+        label "Demo window" as note
+        button "Close" {
+            close;
+          }
+        }
+      }
+    }
+  }
+}
+
+// Socket demo (defined, not called: runnable version is socket.ro).
+build-> sock_demo() {
+    set_client("127.0.0.1:9000") {
+        connect;
+        send "hello";
+        receive as reply;
+        prt_("reply: {}", reply);
+        close;
+      }
+    }
+  }
+}
+
+// ESP32 demo (defined, not called: runnable version is esp32.ro).
+build-> esp_demo() {
+    esp32 {
+        pin 2 as output;
+        led on pin 2;
+        pin 34 as input;
+        read analog pin 34 as raw;
+        prt_("analog={}", raw);
+        deep sleep;
+      }
+    }
+  }
+}
+
+// Arduino + Raspberry Pi demos (defined, not called: see arduino.ro
+// and raspberrypi.ro for the runnable versions).
+build-> arduino_demo() {
+    arduino {
+        setup {
+            pin 13 as output;
+          }
+        }
+        loop {
+            led on pin 13;
+            deep sleep;
+          }
+        }
+      }
+    }
+  }
+}
+build-> pi_demo() {
+    raspberrypi {
+        pin 17 as output;
+        led on pin 17;
+        deep sleep;
+      }
+    }
+  }
+}
+
+// Filesys demo (defined, not called: runnable version is filesys.ro).
+build-> filesys_demo() {
+    create_file("/tmp/opencode/filesys_demo/demo.txt");
+    write_file("hello");
+    write_file_newline("filesys");
+    close_file;
+    read_text("/tmp/opencode/filesys_demo/demo.txt") as content;
+    prt_("demo='{}'", content);
+  }
+}
+
+// AI demo (defined, not called: runnable versions are ai.ro,
+// ai_cli.ro and ai_gui.ro).
+build-> ai_demo() {
+    ask "Say hello" as reply;
+    prt_("AI: {}", reply);
+  }
+}
+
+// SQL demo (defined, not called: runnable version is sql.ro).
+build-> sql_demo() {
+    open_database(":memory:");
+    create table notes(text text);
+    insert into notes values("hello sql");
+    select text from notes {
+        prt_("note: {}", text);
+      }
+    }
+    close_database;
+  }
+}
+
+// Systemproc demo (defined, not called: runnable version is systemproc.ro).
+build-> sysproc_demo() {
+    platform as p;
+    processor count as cpus;
+    prt_("{} on {} cores", p, cpus);
+  }
+}
+
+// Hashit demo (defined, not called: runnable version is hashit.ro).
+build-> hash_demo() {
+    hash "sha256" of "hello" as h;
+    prt_("sha256={}", h);
+  }
+}
+
+// JSON demo (defined, not called: runnable version is json.ro).
+build-> json_demo() {
+    let lit = json { "name": "Ada", "age": 36 };
+    to json lit as text;
+    prt_("json={}", text);
+  }
+}
+// Concurrency demo (defined, not called: runnable version is concurrency.ro).
+build-> conc_square(x: i64) -> i64 {
+    return x * x;
+  }
+}
+build-> conc_demo() {
+    start thread conc_square(3) as j;
+    result of j as r;
+    prt_("square={}", r);
+  }
+}
+// Time demo (defined, not called: runnable version is time.ro).
+build-> time_demo() {
+    parse time "%Y-%m-%d" from "2026-06-15" as t;
+    year of t as y;
+    prt_("year={}", y);
+  }
+}
+
+// Code demo (defined, not called: runnable version is code.ro).
+build-> code_demo() -> code {
+    start_coding("python") {
+        print("hello from python")
+    }
+    end_code();
+  }
+}
+
+// --- closures: capture-by-value + stored generic lambda (below) ---
+
+stack->main() {
+    // --- Go-style defer: runs at function exit, LIFO order ---
+    defer prt_("defer A (registered first, runs last)");
+    defer prt_("defer B (registered second, runs first)");
+
+    // --- variables: Rust let / let mut, Go := ---
+    let player := "Ada";            // := inferred type, mutable
+    let version: string = "0.1.0";  // let + explicit type, immutable
+    let mut hp: i64 = 100;          // let mut: mutable
+    let pi: f64 = 3.14159265;
+    let alive: bool = true;
+    let rank: char = 'S';
+
+    // --- C-style arithmetic and precedence ---
+    let a: i64 = 17;
+    let b: i64 = 5;
+    prt_("arithmetic: {} {} {} {} {} (2+3*4={})",
+    a + b, a - b, a * b, a / b, a % b, 2 + 3 * 4);
+
+    // --- strings: concat with +, compare with == ---
+    let greeting := "Hello, " + player + "!";
+    if greeting == "Hello, Ada!" {
+        prt_(greeting);
+      }
+    }
+
+    // --- functions, globals, if / else-if / else ---
+    add_score(30);
+    add_score(12);
+    let points: i64 = score + 43;  // 85
+    prt_("score={} points={} grade={} factorial(5)={}",
+    score, points, grade(points), factorial(5));
+
+    // --- boolean logic: && || ! ---
+    if alive && hp > 0 || !alive {
+        prt_("still in the game (alive={}, hp={})", alive, hp);
+      }
+    }
+
+    // --- loops: Rust range-for (exclusive and inclusive) ---
+    prt("range 1..4:   ");
+    for i in 1..4 {
+        prt("{} ", i);
+      }
+    }
+    prt_("");
+    prt("range 1..=3:  ");
+    for i in 1..=3 {
+        prt("{} ", i);
+      }
+    }
+    prt_("");
+
+    // --- loops: C/Go for init;cond;post, with break/continue ---
+    let mut total: i64 = 0;
+    for j := 0; j < 10; j++ {
+        if j == 2 {
+            continue;  // skip 2
+          }
+        }
+        if j == 5 {
+            break;  // stop at 5
+          }
+        }
+        total += j;
+      }
+    }
+    prt_("for loop total (0+1+3+4) = {}", total);
+
+    // --- loops: Go-style condition-only for ---
+    let mut k: i64 = 0;
+    for k < 2 {
+        prt_("condition-for: k={}", k);
+        k++;
+      }
+    }
+
+    // --- generics: inference, interfaces, bounds, generic methods ---
+    let bx := Box(42);
+    let g: Getter<i64> = bx;
+    let opt := Option::Some(7);
+    prt_("generic box={} iface={} bound={} wrap={} opt={}", bx.get(), g.get(), unwrap_get<i64, Box<i64>>(bx), bx.wrap("hi").get(), opt);
+
+    // --- closures: capture-by-value and a stored generic lambda ---
+    let base := 10;
+    let add := |x: i64| -> i64 { return x + base; }};
+    let id := |<T>|x: T| -> T { return x; }};
+    prt_("closure={} generic-id={} {}", apply1(add, 5), id(1), id("s"));
+
+    // --- enums + consultate:: ---
+    consultate::(opt) {
+        Option::Some(v) => { prt_("some {}", v); }}
+        Option::None => { prt_("none"); }}
+      }
+    }
+
+    // --- linux: run a command ---
+    ex_cmd = ["echo", "ran via ex_cmd"];
+
+    // --- CLI + GUI + socket: demos above (runnable: cli.ro, gui.ro, socket.ro) ---
+
+    hp -= 25;
+
+    // --- prt_ formatting: every placeholder kind ---
+    prt_("version={} rank={} alive={}", version, rank, alive);
+    prt_("pi={:.2} pi-full={}", pi, pi);
+    prt_("hex={:#x} binary={:b} octal={:o} bin-of-10={:08b}", 255, 5, 8, 10);
+    prt_("padded={:05} wide=[{:6}] literal-braces={{{}}}", 42, 42, "{}");
+
+    // --- mut parameter in action ---
+    countdown(3);
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/socket.ro</code> — socket.ro -- a tiny TCP server with English-like socket syntax</summary>
+
+```ro
+// socket.ro -- a tiny TCP server with English-like socket syntax.
+// Run it with: rolang run examples/socket.ro
+// It starts the client (examples/socket_client.ro) in the background,
+// accepts the connection, answers "ping" with "pong", and exits.
+// Add `udp` after the address for a datagram socket instead:
+//   set_server("127.0.0.1:19099") udp { receive as msg; ... }
+rolang::import::<quickprt>
+rolang::import::<linux>
+rolang::import::<socket>
+
+stack->main() {
+    prt_("listening on {} (127.0.0.1:19099)", hostname());
+    ex_cmd = ["sh", "-c", "sleep 0.3; rolang run examples/socket_client.ro &"];
+    set_server("127.0.0.1:19099") {
+        accept;
+        receive as msg;
+        prt_("server got: {}", msg);
+        send "pong";
+        close;
+      }
+    }
+    prt_("server done");
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/socket_client.ro</code> — socket_client.ro -- the client half of the socket demo (GUI-free zone:</summary>
+
+```ro
+// socket_client.ro -- the client half of the socket demo (GUI-free zone:
+// see socket.ro, which runs this in the background, then serves it).
+// Run standalone only while examples/socket.ro is listening:
+//   rolang run examples/socket_client.ro
+rolang::import::<quickprt>
+rolang::import::<socket>
+
+stack->main() {
+    set_client("127.0.0.1:19099") {
+        connect;
+        send "ping";
+        receive as reply;
+        prt_("client got: {}", reply);
+        close;
+      }
+    }
+    prt_("client done");
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/socket_echo_client.ro</code> — socket_echo_client.ro -- TCP echo client (pair with socket_echo_server.ro)</summary>
+
+```ro
+// socket_echo_client.ro -- TCP echo client (pair with socket_echo_server.ro).
+// Run it with: rolang run examples/socket_echo_client.ro
+rolang::import::<quickprt>
+rolang::import::<socket>
+stack->main() {
+    prt_("host={}", hostname());
+    set_client("127.0.0.1:19121") {
+        connect;
+        timeout 5;
+        send "ping";
+        receive as reply;
+        prt_("client got: {}", reply);
+        send "ping2";
+        receive as reply2;
+        prt_("client got2: {}", reply2);
+        close;
+      }
+    }
+    prt_("client done");
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/socket_echo_server.ro</code> — socket_echo_server.ro -- TCP echo server (pair with socket_echo_client.ro)</summary>
+
+```ro
+// socket_echo_server.ro -- TCP echo server (pair with socket_echo_client.ro).
+// Run it with: rolang run examples/socket_echo_server.ro
+rolang::import::<quickprt>
+rolang::import::<socket>
+stack->main() {
+    set_server("127.0.0.1:19121") {
+        accept;
+        receive as msg;
+        prt_("server got: {}", msg);
+        send "pong";
+        receive as msg2;
+        prt_("server got2: {}", msg2);
+        send "bye";
+        close;
+      }
+    }
+    prt_("server done");
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/sql.ro</code> — sql.ro -- a tiny database in plain English (sql import, SQLite)</summary>
+
+```ro
+// sql.ro -- a tiny database in plain English (sql import, SQLite).
+// Run it with: rolang run examples/sql.ro
+rolang::import::<sql>
+rolang::import::<quickprt>
+
+stack->main() {
+    open_database(":memory:");
+    create table users(id integer primary key, name text, age integer);
+    insert into users values(1, "Ada", 36);
+    let who := "Bob";
+    insert into users(name, age) values(who, 31);
+    insert into users(name, age) values("Cid", 17);
+    select name, age from users where age > 21 order by age {
+        prt_("row {} {}", name, age);
+      }
+    }
+    update users set age = 37 where id = 1;
+    select age from users where name = "Ada" {
+        prt_("ada age={}", age);
+      }
+    }
+    delete from users where age < 18;
+    select count(*) as n from users {
+        prt_("count={}", n);
+      }
+    }
+    close_database;
+    prt_("done");
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/strings.ro</code> — strings.ro -- string methods, slicing and Unicode codepoints</summary>
+
+```ro
+// strings.ro -- string methods, slicing and Unicode codepoints.
+// Run it with: rolang run examples/strings.ro
+rolang::import::<quickprt>
+stack->main() {
+    let s := "  Héllo→World  ";
+    prt_("len={} first={} at2={}", s.len, s[0], s[4]);
+    prt_("trim='{}'", s.trim());
+    prt_("upper={} lower={}", "aBc".to_upper(), "AbC".to_lower());
+    prt_("contains={} starts={} ends={}", s.contains("→"), s.trim_start().starts_with("Hé"), s.trim_end().ends_with("d"));
+    prt_("replace={}", "a-b-a".replace("-", "+"));
+    let parts := "one,two,three".split(',');
+    prt_("parts={} joined={}", parts, parts.join(";"));
+    prt_("slice={} {} {} {}", s[2..7], s[..3], s[9..], s[..]);
+    let mut count: i64 = 0;
+    for ch in "héllo" { count += 1; prt_("{} ", ch); }
+    }
+    prt_("");
+    prt_("count={} eq={} cmp={}", count, "abc" == "abc", "abc" < "abd");
+    prt_("concat={}", "con" + "cat" + "enate");
+    prt_("ord={} chr={}", ord('A'), chr(937));
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/systemproc.ro</code> — systemproc.ro -- Python's os/sys/platform, in English (one import)</summary>
+
+```ro
+// systemproc.ro -- Python's os/sys/platform, in English (one import).
+// Run it with: rolang run examples/systemproc.ro one two
+rolang::import::<systemproc>
+rolang::import::<quickprt>
+
+stack->main() {
+    platform as p;
+    machine as m;
+    system name as sn;
+    node name as node;
+    kernel release as rel;
+    processor count as cpus;
+    process id as pid;
+    arguments as args;
+    argument count as na;
+    prt_("platform={} machine={} system={} node={}", p, m, sn, node);
+    prt_("kernel={} cpus={} pid>0={} argc={}", rel, cpus, pid > 0, na);
+    prt_("args={}", args);
+    set environment "ROLANG_DEMO_VAR" to "hello-env";
+    environment "ROLANG_DEMO_VAR" as val;
+    prt_("env={}", val);
+    join path "/tmp" "sub/file.txt" as joined;
+    folder of "/a/b/c.txt" as dir;
+    file name of "/a/b/c.txt" as base;
+    prt_("joined={} dir={} base={}", joined, dir, base);
+    is file "examples/systemproc.ro" as isf;
+    is folder "examples" as isdir;
+    prt_("isfile={} isfolder={}", isf, isdir);
+    run command "exit 3" as code;
+    prt_("run code={}", code);
+    rolang version as rv;
+    prt_("rolang={}", rv);
+    home folder as home;
+    prt_("home set={}", home.len > 0);
+    sleep 1 milliseconds;
+    prt_("done");
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/time.ro</code> — time.ro -- telling time in English (Python's time library)</summary>
+
+```ro
+// time.ro -- telling time in English (Python's time library).
+// Run it with: rolang run examples/time.ro
+rolang::import::<time>
+rolang::import::<quickprt>
+
+stack->main() {
+    parse time "%Y-%m-%d %H:%M:%S" from "2026-06-15 12:30:45" as t;
+    year of t as y;
+    month of t as mo;
+    day of t as d;
+    hour of t as h;
+    minute of t as mi;
+    second of t as se;
+    weekday of t as wd;
+    yearday of t as yd;
+    daylight of t as dst;
+    prt_("{}-{}-{} {}:{}:{} weekday={} yearday={} dst={}", y, mo, d, h, mi, se, wd, yd, dst);
+    format time "%Y-%m-%d" from t as text;
+    prt_("formatted={}", text);
+    readable time from t as read;
+    prt_("readable={}", read);
+    parse utc time "%Y-%m-%d %H:%M:%S" from "1970-01-01 00:00:00" as epoch;
+    prt_("epoch={}", epoch);
+    now as n;
+    monotonic as m;
+    performance counter as pc;
+    process time as pt;
+    thread time as tt;
+    prt_("clocks sane={}", n > 0 && m > 0 && pc > 0 && pt >= 0 && tt >= 0);
+    now in nanoseconds as ns;
+    monotonic in nanoseconds as mns;
+    prt_("nanoseconds sane={}", ns > 0 && mns > 0);
+    sleep for 1 milliseconds;
+    sleep for 0.001 seconds;
+    prt_("slept ok");
+    timezone offset as tz;
+    observes daylight as od;
+    prt_("tz known={}", tz == tz && od == od);
+  }
+}
+```
+</details>
+
+## Appendix C — Command reference
+
+```
+rolang run <file.ro>        run a RoLang program (interpreter)
+rolang <file.ro>            shorthand for `run`
+rolang check <file.ro>      parse and validate without running
+rolang compile <file.ro> -o <prog>
+                            compile to a native binary (via C; -O0..-O3, -Os)
+rolang compile <file.ro> --emit-c <file.c>
+                            emit generated C only
+rolang fmt [--check|--stdout] <file.ro>
+                            format (4-space indent, }} block closes)
+rolang build [target]       bundle a project/file into one runnable .ro
+rolang new <name>           scaffold a project (rolang.toml + src/)
+rolang init <name>          create <name>.ro (hello world)
+rolang repl                 interactive REPL with persistent state
+rolang lsp                  language server over stdio
+rolang debug <file.ro>      run under the RoStudio debugger protocol
+rolang --version            print the version (1.0.0)
+rolang --help               the built-in help, including the import list
+```
+
+Environment variables that change behavior (same in both engines):
+
+```
+ROLANG_GUI_HEADLESS=1   GUI import prints a transcript instead of opening a window
+ROLANG_AI_SIM=1         AI import uses the built-in simulated model (no server)
+```
+
+Exit codes: `0` success; compile-time type errors `4`, other
+compile errors `1`; runtime error kinds — file=2, divzero=3,
+type=4, range=5, parse=6, input=7, network=8, permission=9,
+state=10, assert=11, math=12, memory=13, timeout=14; CLI usage
+errors `2`; a `main` returning `Result` exits with its error
+kind's code.
+

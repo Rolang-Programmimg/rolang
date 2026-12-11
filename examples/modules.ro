@@ -1,0 +1,23 @@
+// modules.ro -- multi-file programs with `rolang::import::<./path>`.
+//
+// This file is the entry point; it imports "modules_lib" (next to it).
+// Only `pub` items from a module are usable here; private helpers and
+// globals stay inside their own file. Try running it:
+//
+//   rolang run examples/modules.ro
+//
+// Bundle the whole thing into ONE runnable file with:
+//
+//   rolang build examples/modules.ro   (writes modules.ro.ro)
+//
+// or scaffold a fresh project with `rolang new myapp`.
+rolang::import::<quickprt>
+rolang::import::<./modules_lib>
+
+stack->main() {
+    prt_("greeting: {}", greeting("Ada"));
+    prt_("added: {} (counter now {})", add_to_counter(5), counter);
+    // helper() and secret_note are private to modules_lib.ro --
+    // using them here would be a compile error.
+  }
+}

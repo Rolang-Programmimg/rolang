@@ -1,0 +1,1301 @@
+# RoLang Language Specification
+
+**Version 1.0.0** — this document is the definition of the language.
+The syntax frozen here is the 1.0 series syntax: changing it requires
+updating this file, the tests, and the examples together.
+
+RoLang is a small, statically-checked, interpreted language mixing
+C, Rust, and Go syntax. Its implementation (`src/rolang.c`, C11)
+is a lexer → parser → static type checker → tree-walking interpreter.
+
+---
+
+## 1. Lexical structure
+
+- Source files use the `.ro` extension (`.rolang` and `.rol` also work).
+- Comments: `//` line comments and `/* ... */` block comments.
+- Identifiers: `[A-Za-z_][A-Za-z0-9_]*`.
+- Keywords (reserved, cannot be identifiers):
+
+  `let mut build stack class roply pub enum interface consultate super
+  return if else while for in break continue defer true false`
+
+  (`fn` is **not** a keyword and using it as one is an error pointing
+  at `build->` / `stack->`.)
+
+- Literals:
+  - integers: decimal or `0x` hex; `_` separators are ignored (`1_000_000`)
+  - floats: `1.5`, `1e3`, `2.5e-2`
+  - strings: `"..."` with C escapes (`\n \t \r \0 \\ \" \'`)
+  - chars: `'a'`, `'\n'` (exactly one character)
+  - booleans: `true`, `false`
+- Operators: `+ - * / % == != < <= > >= && || ! = += -= *= /= %=
+  ++ -- := -> :: .. ..= ? ( ) { } [ ] ; , : .`
+
+## 2. Grammar (EBNF)
+
+```ebnf
+program      := { import | function | class_decl | roply_block
+                | ["pub"] statement }
+import       := "rolang" "::" "import" "::<" import_name ">" [";"]
+import_name  := "quickprt" | "errors" | "io" | "linux" | module_path
+module_path  := "." "/" ident { "/" ident } [ "." "ro" ]   (* ./a/b, ../up *)
+function     := ["pub"] "build->" name "(" params ")" ["->" type] block
+              | "stack->main" "(" ")" ["->" type] block
+params       := [ param { "," param } [","] ]
+param        := ["mut"] name ":" type
+class_decl   := ["pub"] "class" name "{" { field } "}}"
+field        := ["mut"] name ":" type ";"
+roply_block  := "roply" name "{" { method } "}}"
+method       := "build->" name "(" method_params ")" ["->" type] block
+method_params:= [ ["mut"] "self" [":" type] ] [ "," params ]
+statement    := block
+              | "let" ["mut"] name [":" type] ("=" | ":=") expr ";"
+              | name ":=" expr ";"                       (* Go style *)
+              | name assign_op expr ";"
+              | target assign_op expr ";"                (* obj.field *)
+              | name ("++" | "--") ";" | target ("++" | "--") ";"
+              | "if" expr block ["else" (block | if_stmt)]
+              | "while" expr block
+              | "for" range_for | "for" each_for | "for" c_for | "for" expr block
+              | "return" [expr] ";"
+              | "break" ";" | "continue" ";"
+              | "defer" call_expr ";"
+              | expr ";"
+              | ";"
+range_for    := name "in" expr (".." | "..=") expr block
+each_for     := name "in" expr block            (* array or string *)
+c_for        := [simple_stmt ";"] [expr] ";" [simple_stmt] block
+target       := expr "." name                            (* a field *)
+block        := "{" { statement } "}}"
+expr         := or_expr
+or_expr      := and_expr { "||" and_expr }
+and_expr     := eq_expr { "&&" eq_expr }
+eq_expr      := cmp_expr { ("==" | "!=") cmp_expr }
+cmp_expr     := add_expr { ("<"|"<="|">"|">=") add_expr }
+add_expr     := mul_expr { ("+"|"-") mul_expr }
+mul_expr     := unary { ("*"|"/"|"%") unary }
+unary        := ("-" | "!") unary | postfix
+try_postfix  := postfix { "?" }            (* Result unwrapping, see §10.3 *)
+postfix      := primary { "." name [ "(" args ")" ] | "[" expr "]" }
+primary      := literal | name | name "(" args ")"
+              | "[" [expr { "," expr } [","]] "]"       (* array literal *)
+              | print_call | "(" expr ")"
+print_call   := ("prt_" | "prt" | "eprt_" | "eprt") "(" args ")"
+              | "eprt_" kind ["?"] "(" args ")"
+args         := [ expr { "," expr } [","] ]
+type         := scalar_type | class_name | "[" type "]"
+              | "Result" "[" type "," ident "]"
+              | "(" [type { "," type }] ")" "->" type        (* fn type *)
+              | (class_name | enum_name) "<" type { "," type } ">"  (* generic *)
+```
+
+Amended by later sections (normative there): generic parameter lists
+with optional bounds `build-> f<T: B>(...)`, `class Box<T> { ... }}`,
+`enum Option<T> { ... }}`, `interface Getter<T> { ... }}`, generic
+methods `build-> m<T>(...)` (§6c); lambda literals
+`|x: T| [-> R] { ... }}` and generic lambdas
+`|<T>|x: T| [-> R] { ... }}`, postfix invoke
+`expr(args)` on closure values, and `Enum<T>::Variant` construction
+(§6b, §6c); `interface I { build-> m(...) -> T; ... }}` and
+`class B : A, I` lineage (§6a); `consultate::(expr) { Variant => {
+... }} _ => { ... }} }}` statements (§7a). `postfix` also includes
+slices `x[a..b]` (§7) and the `?` Result postfix (§10.2).
+
+Notes: braces are required for `if`/`while`/`for` bodies; conditions
+need no parentheses. Semicolons terminate simple statements (C-style).
+Every block closes with **two** closing braces (`}}`); the single
+exceptions are ex_lang brace paths (`{./file.py}`), which keep one.
+Precedence (low→high): `||`, `&&`, `== !=`, `< <= > >=`, `+ -`,
+`* / %`, unary, postfix `.`.
+
+## 3. Types and conversions
+
+Canonical types (0.7): `i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 bool
+string char void`, and any declared class name. Aliases accepted and
+normalized: `isize` → `i64`; `usize` → `u64`; `int` → `i64`;
+`float` → `f64`; `str` → `string`; `unit` → `void`.
+
+**Integer widths (0.7).** Each integer type has its width and
+signedness. Converting a value to an integer type **wraps** modulo
+2^width (signed types reinterpret the low bits as signed), so
+`127i8 + 1 == -128` and `255u8 + 1 == 0`. Binary arithmetic promotes
+both operands to the wider of the two types (unsigned wins ties at
+equal width; `char` is 1 byte), computes, and wraps to the promoted
+width. Literals are `i64`. `++`/`--` and compound assignment wrap to
+the variable's type. `f32` values are rounded through single
+precision on every store/computation; `f32 op f32` stays `f32`, any
+`f64` operand promotes to `f64`. Decimal integer literals above
+`i64::MAX` saturate to `i64::MAX` (use hex literals for full `u64`
+range). Division/modulo by zero remains a fatal `error[divzero]`.
+The one overflow case in division, `INT64_MIN / -1`, **wraps** to
+`INT64_MIN` (and `INT64_MIN % -1 == 0`) instead of trapping; narrow
+widths divide on the widened values and wrap the result, so
+`-128i8 / -1` stored back to `i8` is `-128`. Float `%` follows C99
+`fmod` (sign of the dividend). Negating `INT64_MIN` wraps to itself.
+These rules are identical in the interpreter and compiled output.
+
+Assignability (used for declarations, assignments, arguments, returns,
+constructor/field values):
+
+- identical types are assignable;
+- array types `[A]` and `[B]` are assignable when `A` is assignable
+  to `B` (elements are converted on assignment); the empty array
+  literal has the special type `[unknown]`, assignable to any `[T]`
+  in a typed context (declaration with a type, assignment, argument,
+  return) — but a bare `let x := [];` with no declared type is a
+  compile error, since the element type cannot be inferred (0.9);
+- all numeric types (`i8`…`u64`, `f32`, `f64`, `char`) are mutually
+  assignable with wrapping/truncating conversion as above;
+- everything else is a compile-time `error[type]` (exit code 4).
+
+`void` is the type of functions without `-> type`, of `prt_` calls,
+and of a bare `return;` in such functions.
+
+Operator typing mirrors the runtime: numeric arithmetic promotes as
+described above, string `+` (concatenation) and
+string comparisons, bool `==`/`!=` only, object `==`/`!=` by identity.
+`&&`/`||` short-circuit. Truthiness: `false`, `0`, `0.0`, `""` are
+falsy; every other scalar and every object is truthy; using a `void`
+value as a condition is an error.
+
+## 4. Variables, scope, and mutability
+
+- `let x: T = e;` declares an **immutable** variable (Rust rule).
+  `let mut x: T = e;` declares a mutable one. `x := e;` (Go style,
+  also via `let x := e;`) infers the type and is mutable.
+  Every variable must be initialized at declaration.
+- Assigning to, `++`/`--` on, or compound-assigning an immutable
+  variable is a compile error.
+- Scope is lexical and block-based: each `{ }` block, each `for`
+  statement, and each function call introduces a scope. Redeclaring
+  (`let`) the same name in the same scope shadows the previous
+  binding. Parameters are immutable unless declared `mut`.
+  A range-for variable (`for i in 0..10`) is immutable.
+- Top-level `let` statements declare **globals**, executed in source
+  order before `stack->main` runs; functions may read and (if `mut`)
+  assign them.
+- A variable's type is its declared type, or the type of its
+  initializer (*inferred variables keep that type*, with numeric
+  conversion on assignment, e.g. an `f64` variable may be assigned
+  an `i64`).
+
+## 5. Functions and the entry point
+
+- `build-> name(p: T, ...) -> R { ... }}` defines a function.
+  Without `-> R` the function returns `void`.
+- `stack->main() { ... }}` is the **only** entry point (`stack->` with
+  any other name, and `build->main`, are errors). `main` takes no
+  arguments. If it declares `-> i64`, its return value (mod 256)
+  becomes the process exit code.
+- A non-void function must return on every path: falling off the end
+  without a `return` is a compile error. `return;` in a void
+  function and `return expr;` in a void function are compile errors.
+- Recursion works. Call depth is capped (1000) at runtime.
+- Using an unknown function, or calling with the wrong number of
+  arguments, is a compile error.
+
+## 6. Classes and roply
+
+```ro
+class Point { x: i64; y: i64; }}            // fields (data)
+roply Point { build-> dist2(self) -> i64 {  // methods (behavior)
+        return self.x * self.x + self.y * self.y;
+      }} }}
+```
+
+- A `class` block declares fields only: `[mut] name: type;`.
+  A `roply` block adds methods to an **already declared** class
+  (multiple `roply` blocks for one class merge). Methods inside a
+  `class` block, or fields inside a `roply` block, are errors.
+  Duplicate fields or methods are errors.
+- Construction is positional, in field-declaration order
+  (`Point(3, 4)`), or Rust-style associated (`Point.new(3, 4)`).
+  Argument count/types are checked against the fields.
+- `obj.field` reads a field; `obj.field = v;` / `+=` / `++` assign it
+  **only if the field was declared `mut`**, or the assignment is
+  inside a `mut self` method (`build-> m(mut self, ...)`), which may
+  assign any field of its object. Reading/assigning an unknown field
+  is a compile error.
+- Methods receive the object as `self` (writable only via field
+  assignment rules above); `self` may also be omitted from the
+  parameter list (it is still available in the body). Calling an
+  unknown method is a compile error listing the class's methods.
+- Objects are **reference-like (v1 semantics)**: assigning an object
+  variable aliases the same object; mutations are visible through all
+  aliases; `==`/`!=` compare identity.
+- A value of a class type must be an object of that class or a
+  subclass of it (see §6a for inheritance and interfaces).
+
+## 7. Arrays and strings
+
+- **Arrays** are dynamic, length-unbounded `[T]` values (slices).
+  `[1, 2, 3]` is an array literal; all elements must unify to one
+  element type (numeric elements widen: `[1, 2.5]` is `[f64]` at
+  check time, and a declared `[f64]` converts each element). A
+  declared element type may be a scalar or a class (`[Point]`).
+- Arrays are **reference-like**, like objects: assigning an array
+  variable aliases the same array. `==`/`!=` compare identity.
+- `xs[i]` indexes (the index must be `i64`/`char`); out-of-bounds
+  indexing is a runtime `error[range]` (exit 5). Negative indices
+  are errors, never wrap-around.
+- `xs.len` and `xs.len()` give the length. `xs.push(v)` appends and
+  `xs.pop()` removes/returns the last element (empty pop is
+  `error[range]`). Element assignment (`xs[i] = v;`, `+=`, `++`)
+  and `push`/`pop` require the **root variable** of the access
+  chain to be mutable (`let mut xs` or `xs := ...`); assigning to an
+  element of an immutable array variable is a compile error.
+- `for x in xs { ... }}` iterates an array's elements (or a string's
+  characters); the loop variable is immutable and typed as the
+  element type.
+- **Strings** are UTF-8 byte sequences (0.8) indexed by
+  **codepoint**: `.len` / `.len()` count codepoints, `[index]`
+  returns the `char` (codepoint) at that position (bounds are
+  `error[range]`), `for ch in s` iterates codepoints, `+`
+  concatenates bytes, comparisons are bytewise. Invalid UTF-8
+  bytes decode as U+FFFD and advance one byte, so length/index/
+  iteration are total. `prt_` precision (`{:.3}`) truncates by
+  codepoint. Strings are immutable: assigning to `s[i]` is a
+  compile error. Arrays and strings print with `prt_` as
+  `[1, 2, 3]` / nested recursively; objects print as
+  `Point{x: 3, y: 4}`. `char` values print as their UTF-8 encoding;
+  out-of-range codepoints print as U+FFFD.
+- **String methods & slicing (0.9, B11):**
+  `s.trim()/trim_start()/trim_end()` (whitespace),
+  `s.to_upper()/to_lower()` (ASCII case), `s.contains(sub)`,
+  `s.starts_with(p)`, `s.ends_with(p)`, `s.replace(a, b)`,
+  `s.split(sep: char) -> [string]`, `[string].join(sep)`,
+  `chr(codepoint) -> string` (invalid → `error[range]`),
+  `ord(char) -> i64`. Slices `s[a..b]`, `s[a..]`, `s[..b]`, `s[..]`
+  (and `..=` inclusive) work on strings (by codepoint) and arrays
+  (by element, copied); bounds are checked (`error[range]`).
+
+## 6a. Inheritance and interfaces (1.0, B8)
+
+```ro
+class Animal { name: string; mut legs: i64; }}
+roply Animal { build-> describe(self) -> string { return self.name + " has legs"; }} }}
+
+class Dog: Animal { good: bool; }}  // subclass: inherits fields + methods
+roply Dog {
+    build-> describe(self) -> string { return super.describe() + " (good dog)"; }}
+  }}
+
+interface Speaker { build-> speak(self) -> string; }}
+class Cat: Animal, Speaker { indoor: bool; }}
+roply Cat { build-> speak(self) -> string { return "meow"; }} }}
+```
+
+- `class B : A` — B has A's fields first (constructor order), then
+  its own. Method resolution is virtual: the most-derived
+  definition wins, even through an `A`-typed variable.
+  `super.m()` / `super.field` start lookup at the parent of the
+  defining class (the class whose `roply` block contains the code).
+- `interface I { build-> m(self, ...) -> T; ... }}` declares
+  signatures only. `class C : A, I` (parent optional) must implement
+  every interface method with a matching signature — checked
+  statically. Interface-typed parameters dispatch virtually.
+- Substitutability: a subclass value is assignable to ancestor
+  class types and to any implemented interface type.
+  `pub` methods in `roply` blocks are visible to importers;
+  otherwise methods follow their class's visibility.
+- Cycles in the parent chain and unknown parents/interfaces are
+  compile errors.
+
+## 6b. Closures (1.0, B9)
+
+```ro
+let base := 10;
+let add := |x: i64| -> i64 { return x + base; }};  // capture-by-value
+let fs: [(i64) -> i64] = [add, |x: i64| -> i64 { return x * 2; }}];
+build-> apply(f: (i64) -> i64, x: i64) -> i64 { return f(x); }}
+```
+
+- Lambda literals `|name: T, ...| [-> R] { body }` (`||` for zero
+  parameters, `| |` also accepted). The return type may be omitted
+  for `void` bodies. A lambda may be called directly
+  `(|x: i64| -> i64 { return x; })(5)`, stored in variables, fields,
+  array elements, and enum payloads, passed as an argument, and
+  returned. `fs[0](3)`, `obj.step(x)` (a closure-typed field), and
+  `defer f(x)` all invoke closures.
+- Function types are written `(T1, ...) -> R` and canonicalize to
+  `fn(T1,...)->R`. Assignability between function types is exact
+  signature equality; call arguments and returns convert to the
+  declared types as usual.
+- Captures are by value: at creation the closure snapshots the
+  visible locals (innermost binding wins). Objects, arrays, enums,
+  and closures are reference-like, so mutation through a captured
+  object/array is visible; scalar and string captures do not observe
+  later assignments to the outer variable. Inside functions,
+  globals are read live (not captured); a lambda created at top
+  level snapshots the globals bound so far.
+- Mutable captures: if the body assigns to a captured variable that
+  was declared `mut`, that capture becomes a per-closure cell,
+  initialized from the variable's value at creation. Assignments
+  persist across calls (counter closures work) but do not write
+  back to the outer variable. Assigning to a capture of an
+  immutable variable is a compile error.
+- Recursive lambdas: `let f := |n: i64| -> i64 { ... f(n - 1) ... };`
+  works when the lambda is the direct initializer of a `let` — the
+  closure captures itself. Recursion also works through named
+  functions: a plain function name used as a value lifts to a
+  closure (`let f := fib;`), and named functions recurse normally.
+- Lambda parameter types may be omitted (`|x| { ... }}`) when an
+  expected function type is available from a typed declaration,
+  assignment, or return (`let f: (i64) -> i64 = |x| { ... }};`);
+  otherwise a type is required for every parameter.
+- Closures support `==`/`!=` by identity, are truthy, and print as
+  `<closure>`. Deferred closure calls capture the callee and
+  arguments at the `defer` statement (the Go rule).
+
+## 6c. Generics (1.0, B10)
+
+```ro
+build-> first<T>(xs: [T]) -> T { return xs[0]; }}
+class Box<T> { mut value: T; }}
+roply Box { build-> get(self) -> T { return self.value; }} }}
+enum Option<T> { Some(T), None }}
+```
+
+- Generic functions (`build-> f<T, U>(...)`), generic methods
+  (`build-> m<T>(...)`, called `obj.m<i64>(...)` or inferred),
+  classes (`class Box<T> { ... }}`, including `roply` methods and
+  generic superclasses `class Fancy<T> : Box<T>`), enums
+  (`enum Option<T> { Some(T), None }}`), and interfaces
+  (`interface Getter<T> { ... }}`, implemented as
+  `class Box<T> : Getter<T>`; values typed `Getter<i64>` dispatch to
+  the object's implementation) take type parameters (uppercase
+  identifiers). Type arguments are written in type position:
+  `Box<i64>`, `[Box<T>]`, `fn(T) -> T`, `Result[T, parse]`.
+- Bounds: a parameter may carry `: Bound`, where Bound is a type
+  (usually an interface application): `build-> f<T: Getter<i64>>(...)`,
+  `class Hold<T: Getter<i64>> { ... }}`, `enum Maybe<T: Getter<i64>>`,
+  `interface Wrap<T: Getter<i64>>`, generic methods and lambdas
+  likewise. Bounds are checked at each instantiation: the type
+  argument must equal the bound or be a class subtype of it
+  (subclass, or implementer of the bound interface). A later bound
+  may mention earlier parameters.
+- Instantiation is inferred from call, constructor (including
+  `.new`), and enum-payload arguments, or given explicitly:
+  `identity<i64>(7)`, `Box<string>("x")`, `first<i64>` as a lifted
+  function value, `Option<i64>::Some(1)`. Expected types from
+  declarations, assignments, and returns also complete inference
+  (`let n: Option<string> = Option::None;`). Uninferred parameters
+  and conflicting inferences are compile errors. A bare template
+  name (`Box`) cannot be used as a value type.
+- Semantics are monomorphizing: each distinct instantiation is
+  checked and compiled separately, so operations inside a body are
+  checked against the concrete types (`xs[0] + xs[1]` works for
+  `[i64]` instantiations). Explicit type arguments must match the
+  declared count. Generic values print with their instantiation
+  (`Box<i64>{value: 42}`, `Option<i64>::Some(1)`).
+- Generic lambdas (B10+): `|<T>|x: T| -> T { ... }}` declares its own
+  parameters (bounds allowed; the separator bar after `<...>` may be
+  omitted, and `|<T>||` is the zero-parameter form). A lambda inside
+  a generic function, method, or class may also use the enclosing
+  parameters in its signature (`|x: T|`) and captures. Generic
+  lambdas are monomorphized from an expected function type
+  (`let f: (i64) -> i64 = |<T>|x: T| -> T { ... }};`, assignment, or
+  return), from a direct call (`(|<T>|x: T| -> T { ... }})(42)`), or
+  per call when stored untyped: `let f := |<T>|x: T| -> T { ... }};`
+  keeps the template and each call (`f(42)`, `f("hi")`,
+  `f<i64>(7)`) instantiates a clone from the argument types (in
+  compiled code via per-instantiation dispatchers). Passing or
+  returning a stored generic closure where a concrete function
+  type is expected converts it the same way. Capturing a generic
+  closure inside another lambda, storing one in arrays/`Result`s,
+  and generic-typed fields are compile errors.
+- Generic entry point: `stack->main<T>(...)` is instantiated from
+  the CLI: `rolang run|check|compile prog.ro --main-types i64`
+  (comma-separated, top-level split; bounds are checked). Without
+  `--main-types` it is a compile error naming the expected count.
+  The REPL and LSP do not instantiate it.
+
+## 7a. Enums and `consultate::` (1.0, B7)
+
+```ro
+enum Status { Operational, Warning, Offline }}
+enum Event { Hit(i64), Miss, Respawn(string) }}
+
+let st := Status::Warning;
+consultate::(st) {
+    Status::Operational => { prt_("ok"); }}
+    Status::Warning => { prt_("warn"); }}
+    Status::Offline => { prt_("down"); }}
+  }}
+consultate::(ev) {
+    Event::Hit(n) => { prt_("hit {}", n); }}  // payload bindings
+    _ => { prt_("other"); }}                  // wildcard
+  }}
+```
+
+- Variants are unit (`Warning`) or payload-carrying
+  (`Hit(i64)`, multiple fields allowed). Construction is
+  `Enum::Variant` / `Enum::Variant(args...)`, type-checked.
+- `consultate::(expr) { arms }}` dispatches on the variant; arm
+  patterns are `Enum::Variant`, bare `Variant`, or `_`, with
+  optional `(binding, ...)` payload destructuring (immutable
+  bindings). Patterns execute first-match-wins.
+- **Exhaustiveness is checked:** without a `_` arm, every variant
+  must appear, else a compile error names the missing variant.
+- Enums compare structurally with `==`/`!=` (same enum, variant,
+  and payloads) and print as `Enum::Variant` / `Enum::Variant(v, …)`.
+- `pub enum` and `pub` visibility follow §10.5 like classes.
+
+## 8. Control flow
+
+`if`/`else if`/`else`, `while`, and three `for` forms: Rust ranges
+(`for i in 0..10`, `0..=10` inclusive; bounds are evaluated once and
+must be integers), C/Go three-part (`for init; cond; post`), and
+Go condition-only (`for cond { ... }}`). `break`/`continue` are only
+valid inside loops (compile error otherwise). `break`/`continue`
+outside a loop, and `return` at top level, are compile errors.
+
+## 9. defer
+
+`defer call;` (Go semantics): the call's **arguments are evaluated
+immediately**, the call itself runs when the enclosing function
+returns, in last-in-first-out order. The deferred expression must be
+a call (function, method, or printing builtin).
+
+## 10. Imports: quickprt, errors, io, and modules
+
+Three builtin imports exist — `quickprt`, `errors`, `io` — plus module
+imports `rolang::import::<./path>` (§10.5). Imports appear at the top
+level, each on its own line. Importing any other name is an error.
+Any combination may be imported.
+
+### 10.1 quickprt — printing
+
+Requires `rolang::import::<quickprt>`:
+
+- `prt_(fmt, args...)` — formatted print **with** newline (to stdout)
+- `prt(fmt, args...)` — formatted print, no newline (stdout)
+- `eprt_(fmt, args...)` / `eprt(fmt, args...)` — same, to stderr
+
+Placeholders (Rust-style): `{}`, `{:.2}` (float precision / string
+truncate / int min-digits), `{:x} {:X} {:b} {:o}`, `{:#x}` (0x/0b/0o
+prefix), `{:05}`, `{:8}`, `{:8.2}`, and literal `{{` / `}}`.
+Precision on radix formats is a minimum digit count (`{:.4x}` of
+255 is `00ff`); unsigned values render their full unsigned magnitude
+(`u64` max is `ffffffffffffffff` in hex). Width is a minimum field
+width counted in bytes; zero-padding applies to numeric values
+(after any sign/`0x` prefix). The format argument must be a string.
+When the format is a string literal, placeholder count, spec syntax,
+and spec/type applicability (radix needs an integer, `f`/`e`/`E`
+needs a number) are checked **statically** with the same messages
+the runtime produces; dynamic format strings are checked at
+runtime, where both engines report `file:line: error: prt_: ...`
+identically. `prt_`, `prt`, `eprt_`, `eprt` are reserved
+names and cannot be used as variable/function/class names.
+
+### 10.2 errors — categorized error printing and Result
+
+Requires `rolang::import::<errors>`. Pattern: `eprt_` + kind +
+optional `?`:
+
+- `eprt_<kind>(fmt, args...)` — **warning**: prints
+  `error[<kind>]: ...` to stderr, execution continues.
+- `eprt_<kind>?(fmt, args...)` — **fatal**: prints the same line,
+  then exits immediately with the kind's exit code (pending `defer`s
+  do not run).
+- `eprt_?("...")` — fatal general error, kind `unknown`, exit 1.
+
+| Kind | Exit | Meaning |
+|------|------|---------|
+| `unknown` | 1 | general / catch-all |
+| `file` | 2 | missing/unreadable/unwritable file |
+| `divzero` | 3 | division or modulo by zero |
+| `type` | 4 | wrong type |
+| `range` | 5 | value out of range |
+| `parse` | 6 | text could not be parsed |
+| `input` | 7 | input unavailable / EOF |
+| `network` | 8 | connection failure |
+| `permission` | 9 | operation not allowed |
+| `state` | 10 | invalid state or order |
+| `assert` | 11 | assertion failed |
+| `math` | 12 | math domain error |
+| `memory` | 13 | out of memory |
+| `timeout` | 14 | operation took too long |
+
+An unknown kind is a compile error listing all kinds. The runtime
+itself uses two kinds: division by zero reports `error[divzero]`
+(exit 3) and type mismatches detected at runtime report
+`error[type]` (exit 4).
+
+#### Result values and `?` propagation
+
+`Result[T, K]` is a value type holding either a success payload of
+type `T` or an error with kind `K` (one of the kinds above) and a
+string message. It is built with `ok(v)` (type `Result[T, unknown]`)
+and `err_<kind>("message")` (type `Result[unknown, <kind>]`, the
+message must be a string), and inspected through the fields
+`r.ok` (bool), `r.kind` (string; `""` when ok), `r.message`
+(string; `""` when ok), `r.value` (the payload; accessing it on an
+error is a fatal `error[<kind>]`), and the method `r.unwrap()`
+(same as `.value`). Results print as their payload when ok, or as
+`error[<kind>]: message` when err. `Result[A,P]` is assignable to
+`Result[B,Q]` when `A` is assignable to `B` and the kinds match or
+either is `unknown`. Results are value-copied (deep-copied payload)
+on assignment. Using `ok`/`err_<kind>` requires the `errors` import.
+
+The postfix `?` operator unwraps a `Result`: `expr?` yields the
+payload if ok; if err, it **returns that error from the enclosing
+function** (running its defers first). `?` is only legal inside a
+function whose declared return type is a `Result` whose error kind
+matches the propagated kind (or is `unknown`), and only on a
+`Result`-typed expression — both are compile errors otherwise.
+If `stack->main` returns `-> Result[T, K]` and the result is an
+error, the driver prints `error[<kind>]: message` to stderr and
+exits with the kind's code; `Result[i64, K]` ok values exit with
+the payload (mod 256), like a plain `i64` return.
+
+### 10.3 io — input, files, and parsing
+
+Requires `rolang::import::<io>`:
+
+- `readln() -> string` — reads one line from stdin (without the
+  newline); returns `""` at EOF.
+- `read_file(path) -> Result[string, file]` — reads a whole file;
+  on failure, `err` with kind `file` and message
+  `could not read file '<path>'`.
+- `write_file(path, content) -> Result[void, file]` — writes
+  (creating/truncating) a file; failure → kind `file`,
+  `could not write file '<path>'`.
+- `file_exists(path) -> bool`.
+- `parse_i64(s) -> Result[i64, parse]` / `parse_f64(s) ->
+  Result[f64, parse]` — strict whole-string parses; failure →
+  kind `parse`, message `could not parse '<s>' as i64|f64`.
+
+All path/content arguments must be strings. Wrong argument counts
+or types are compile errors.
+
+### 10.4 linux — executing commands and code files
+
+Requires `rolang::import::<linux>`:
+
+```ro
+rolang::import::<linux>
+ex_cmd = ["ls", "-l"];                   // run a command (argv array)
+let rc := ex_cmd(["false"]);             // -> i64 exit code (1)
+ex_lang({./scripts/hello.py});           // run a code file (by extension)
+ex_lang = [{./main.go}}];                // array form
+ex_lang ={./run.sh};                     // bare-brace form
+ex_cmd_&_lang = ["ls", "{./hello.py}"];  // command(s), then file(s), in order
+```
+
+- `ex_cmd` takes an argv array (or varargs strings, or one string):
+  element 0 is the program, the rest its arguments, executed via
+  `fork`/`execvp` with inherited stdin/stdout/stderr. Returns the
+  exit code (`128+signal` if killed, `127` if the program cannot be
+  executed, with `ex_cmd: cannot execute '<prog>': <strerror>` on
+  stderr).
+- `ex_lang` takes a file path (braced `{./path}` in statement forms,
+  or a quoted string) or an array of them, and runs each file with
+  the interpreter for its extension, sequentially: `.py` →
+  `python3` (falling back to `python`), `.go` → `go run`, `.js`/`.mjs`
+  → `node`, `.sh`/`.bash` → `bash`, `.rb` → `ruby`, `.pl` → `perl`,
+  `.php` → `php`, `.lua` → `lua`, `.java` → `java` (single-file
+  source mode), and `.c`/`.cpp`/`.cc`/`.cxx`/`.rs` are compiled
+  (`cc -O2` / `c++ -O2` / `rustc -O`) to a temp binary in `$TMPDIR`,
+  run, and removed. An unknown extension is an error
+  (`ex_lang: cannot determine interpreter for '<path>'`, exit 1).
+- `ex_cmd_&_lang` takes an array mixing both: consecutive unbraced
+  strings form one command (program + arguments); braced elements
+  (`{./path}` or the string `"{./path}"`) are code files run with
+  `ex_lang` semantics. Units run **in order**, one after another.
+  All three forms return an `i64`: the first nonzero exit code
+  encountered, else the last unit's code (0 if there are none).
+- Paths are relative to the process's working directory. The braced
+  `{path}` spelling is only parsed in these statement forms; quoted
+  strings work everywhere the forms accept strings.
+
+### 10.5 Modules (`rolang::import::<./path>`)
+
+`rolang::import::<./path>` imports another `.ro` file as a module,
+resolved relative to the importing file (`.ro` is appended when the
+path has no extension; `../` and subdirectories are allowed).
+Modules merge into one program with **one flat namespace** (like C):
+all top-level functions, classes, methods, and globals are collected.
+
+- **Visibility (`pub`):** without `pub`, an item is private to its defining file — other files referencing it is a compile error. `pub build->`, `pub class`, and `pub let` (also `pub` on a top-level statement is only valid before `let`) make it visible to importers. Within its own file anything is usable. Fields/methods follow their class's visibility.
+- **Loading:** depth-first, in source order; each file loads once (diamond imports share it). Circular imports are an error with the chain shown. A missing module file is an error naming the path. Module top-level statements run before the entry file's, in import order.
+- **Builtins:** the `quickprt`/`errors`/`io`/`linux` flags of every loaded file merge — a module's imports enable its tools (and the merged program's, because there is one namespace).
+- **Projects:** `rolang new <name>` scaffolds `rolang.toml`
+  (`name`, `version`, `entry`) with `src/main.ro`, an example
+  module `src/lib.ro`, a project `README.md`, and a `.gitignore`.
+  `run`/`check`/`compile` accept a project directory (or no file
+  argument for `run`/`check` inside a project dir) and resolve its
+  `entry`. `rolang build [target] [-o out.ro | --stdout]` (default
+  `.`) reads `entry` from `rolang.toml` (or takes a `.ro` file
+  directly) and writes one self-contained bundle — the entry and
+  module sources concatenated under a `//!ro` header line — that
+  `rolang run` executes without the module files. Bundles are
+  verified (merged,
+  then type-checked) before being written.
+
+### 10.6 CLI — building command-line tools
+
+Requires `rolang::import::<CLI>` (also accepted spelled `cli`).
+A `cli` statement declares an app with subcommands, in English-like
+syntax mixed with ordinary statements:
+
+```ro
+cli "deploy" about "ship things" {
+    command "push" about "push to prod" {
+        flag "force" about "skip checks"
+        option "env" about "target env" default "staging"
+        argument "target" about "what to push"
+        if force {
+            prt_("push {} to {}", target, env);
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+- `flag "name"` is a boolean (`--name`, default false);
+  `option "name"` is a `--name value` / `--name=value` string
+  (default `""`, or its `default "..."`); `argument "name"` is a
+  required positional string (a `default` makes it optional).
+  `about "..."` clauses feed the generated help text. Parameters
+  are in scope as immutable variables (`bool` for flags, `string`
+  otherwise) throughout the command body.
+- Dispatch is on the program's first real argument
+  (`rolang run prog.ro push app --env prod`): no argument or
+  `-h`/`--help` prints app usage to stdout and exits 0;
+  `<cmd> --help` prints command usage and exits 0. Unknown
+  commands/options, missing values, missing or extra arguments
+  print a short error plus the relevant usage to stderr and exit 2.
+  Usage text is identical in the interpreter and compiled binaries.
+- Program arguments come from the process argv in both engines
+  (the compiled binary's `main(argc, argv)`).
+
+### 10.7 GUI — building windows
+
+Requires `rolang::import::<GUI>` (also accepted spelled `gui`).
+A `window` statement opens a window, runs its event loop until the
+window is closed, and then execution continues after the statement:
+
+```ro
+window "Counter" about "a tiny greeter" {
+    label "Who are you?" as greeting
+    entry "Name" as name
+    checkbox "Subscribe" as subscribed
+    button "Greet" {
+        greeting = "Hello, " + name + "!";
+      }
+    }
+    button "Quit" {
+        close;
+      }
+    }
+  }
+}
+```
+
+Widgets (top to bottom, in declaration order):
+
+- `label "text" as name` — static text; with `as name` the text is a
+  mutable `string` variable (assigning it redraws the label).
+- `entry "Prompt" as name` — a one-line text field bound to the
+  mutable `string` variable `name` (click to focus, type to edit,
+  Backspace erases; optional `default "..."` initial text).
+- `checkbox "Caption" as name` — a toggle bound to the mutable
+  `bool` variable `name` (optional trailing `checked` starts ticked).
+- `button "Caption" { ... }` — clicking runs the body with all
+  widget variables (and enclosing locals) in scope. `close;` (also
+  `close window;`) inside a button closes the window; `return` is
+  not allowed inside a button (the checker rejects it).
+  Closing the window via the window manager ends the loop too.
+
+Rendering is a small X11 backend loaded at runtime (`dlopen` of
+libX11, so non-GUI programs gain no dependency); both engines draw
+the same layout. If `ROLANG_GUI_HEADLESS` is set to a non-empty
+value, no window opens: the statement instead prints a transcript
+(`window: <title>`, then one `label/button/entry/checkbox` line per
+widget) and returns immediately — identical in the interpreter and
+in compiled binaries, and handy in CI. With no display available
+(and no headless override) both engines print
+`error[state]: cannot open display (set ROLANG_GUI_HEADLESS=1 to run without a window)`
+to stderr and exit 10.
+
+### 10.8 Sockets — clients and servers
+
+Requires `rolang::import::<socket>` (also `Socket`/`SOCKET`).
+`set_client("host:port") { ... }` and
+`set_server("host:port") { ... }` open a TCP socket (append `udp`
+after the address — `set_server("127.0.0.1:9000") udp { ... }` —
+for datagrams). A server binds and listens on entry
+(`SO_REUSEADDR`); a client connects when its body says so.
+Inside the block, English-like statements drive the connection:
+
+```ro
+set_client("127.0.0.1:9000") {
+    connect;
+    send "hello";
+    receive as reply;
+    close;
+  }
+}
+set_server("127.0.0.1:9000") {
+    accept;
+    receive as msg;
+    send "pong";
+    close;
+  }
+}
+```
+
+- `connect;` (clients) connects; `accept;` (servers) blocks until
+  a client connects. Using either in the wrong block is a checker
+  error.
+- `send <expr>;` sends a string, looping until it is all sent
+  (`send` on a connected UDP socket goes to the peer; a UDP server
+  replies to whoever spoke last).
+- `receive as <name>;` declares/updates a mutable `string`
+  variable `name` with one received chunk (up to 4096 bytes; text
+  is NUL-terminated, a closed peer reads as `""`).
+- `timeout <seconds>;` sets send/receive timeouts; a timed-out
+  receive is `error[timeout]` (exit 14).
+- `close;` closes the socket and leaves the block.
+- `hostname()` (no arguments) returns this machine's name as a
+  `string`.
+- Failures (`error[network]`, exit 8; `error[state]`, exit 10 for
+  using an unconnected socket) print identical messages in the
+  interpreter and in compiled binaries.
+- `return` is not allowed inside a socket block (checker error;
+  use `close;`).
+
+### 10.9 ESP32 mod — programming an ESP32 in English
+
+Requires `rolang::mod::<esp32>` (the `import::<esp32>` spelling is
+also accepted). An `esp32 { ... }` block drives the chip with
+English-like statements; widget-style read statements declare their
+result variable in scope. On the host both engines run the block
+against an identical simulated device model (pin/sensor/bus state
+in memory; `wait` really sleeps) — the same source shape as a
+firmware sketch, with deterministic output in tests.
+
+```ro
+esp32 {
+    pin 2 as output;
+    led on pin 2;
+    wait 1 seconds;
+    led off pin 2;
+    set analog pin 34 to 2048;
+    read analog pin 34 as raw;
+  }
+}
+```
+
+Device operations (inside `esp32 { ... }` only):
+
+- GPIO: `pin N as output;` / `as input;` / `as input pullup;`
+  `led on|off pin N;` `set pin N high|low;`
+  `read pin N as name;` (bool). Pins are 0–39
+  (`error[range]`, exit 5, outside).
+- PWM: `pwm pin N duty V;` (V 0–255).
+- Analog in: `set analog pin N to V;` (the simulated signal,
+  0–4095) and `read analog pin N as name;` (i64 counts).
+- DAC: `set dac pin N to V;` (0–255).
+- Touch: `touch pin N;` / `release touch pin N;`
+  `read touch pin N as name;` (bool).
+- Internal sensors: `read temperature as name;` (f64 °C, default
+  25.0) / `set temperature to V;` `read hall sensor as name;`
+  (i64) / `set hall sensor to V;`.
+- Serial: `serial begin 115200;` `serial print "text";`
+  `serial read as name;` (one line from stdin, `""` at EOF).
+- I2C: `i2c begin;` `i2c send to <addr> "data";`
+  `i2c receive from <addr> as name;` and `simulate i2c <addr> with
+  "data";` to model a device's reply (unknown addresses read `""`).
+- SPI: `spi begin;` `spi send "data";` `spi receive as name;`
+  (loopback: returns the last sent string).
+- WiFi: `wifi connect "SSID" "password";`
+  `wifi start hotspot "SSID" "password";` `wifi disconnect;`
+  `wifi status as name;` (`"connected"`/`"hotspot"`/`"offline"`).
+- Bluetooth: `bluetooth advertise "Name";`
+  `bluetooth name as name;`.
+- Timing/control: `wait N seconds|milliseconds;` (alias `sleep`),
+  `every N seconds|milliseconds M times { ... }` (waits between
+  runs), `deep sleep;` (ends the block), `restart;` (re-runs the
+  block with fresh device state), `watchdog on|off;`.
+  `return` is not allowed inside the block (checker error).
+
+### 10.10 Arduino mod
+
+Requires `rolang::mod::<arduino>`. Same device operations as the
+ESP32 mod (§10.9), in the classic sketch shape — optional `setup
+{ ... }` (runs once) and `loop { ... }` (repeats) sections inside
+the `arduino { ... }` block; variables declared in `setup` stay
+visible in `loop`. Differences from ESP32: pins are 0–19
+(`error[range]` outside); analog pins may be written `A0`–`A5`
+(= pins 14–19) with or without the word `pin` (`read analog A0 as
+raw;`); `serial print` also accepts numbers/bools/chars; there are
+no built-in touch pins, hall sensor, WiFi or Bluetooth, and no
+camera (the checker rejects those operations with a pointer to
+the right mod).
+
+### 10.11 Raspberry Pi mod
+
+Requires `rolang::mod::<raspberrypi>`. Same device operations,
+with Pi differences: pins are BCM GPIO numbers 0–27
+(`error[range]` outside); there are no analog or DAC pins (the
+checker rejects `read analog`/`set analog`/`set dac` — use
+`read pin` or `pwm pin`); the internal temperature sensor reads
+the CPU temperature (default 45.0); `camera capture "file";` /
+`camera last as name;` remember the last captured filename; and
+`display text <expr>;` writes a line to the display. WiFi and
+Bluetooth operations work as on ESP32.
+
+Mods are intentionally few: exactly three exist — `esp32`,
+`arduino`, `raspberrypi` — and more can be added later the same
+way. An unknown mod name is a checker error listing the three.
+
+### 10.12 Filesys — files and folders in English
+
+Requires `rolang::import::<filesys>`. Bare statements (like the
+`linux` import's `ex_cmd`) manage files through a *current file*
+session:
+
+```ro
+create_file("notes.txt");          // create/truncate, becomes current
+write_file("hello");
+write_file_newline(" world");      // appends text + newline
+close_file;
+read_text("notes.txt") as content; // string variable with the file
+```
+
+- `create_file("path");` creates/truncates and opens for writing;
+  `open_file("path");` opens for appending (creating if needed).
+  Opening a new file closes the previous current one.
+- `write_file("text");` appends without a newline;
+  `write_file_newline("text");` appends text plus a newline.
+  Writing with nothing open is `error[state]` (exit 10).
+  `close_file;` closes the current file (idempotent).
+- Reading/querying (each declares its variable with `as`):
+  `read_text("path") as name;` (string, whole file),
+  `list_files("dir") as name;` (`[string]`, sorted entry names),
+  `file_exists("path") as name;` (bool), `file_size("path") as
+  name;` (i64 bytes), `current_folder as name;` (string cwd).
+- Moving things: `copy_file("src", "dst");`
+  `move_file("src", "dst");` (alias `rename_file`),
+  `delete_file("path");`, `make_folder("path");` (parents too),
+  `remove_folder("path");` (empty folders), `change_folder("path");`.
+- Failures are `error[file]` (exit 2) with identical messages in
+  both engines: `could not create/open/read/list/delete file …`,
+  `could not copy/move file "…" to "…": …`, `could not create/
+  remove folder …`, `could not change folder to …`,
+  `could not get size of file …`, each followed by the OS error.
+
+Note the disambiguation with the `io` import: its
+`write_file(path, content)` builtin takes two arguments and returns
+a `Result`; the filesys `write_file("text")` takes one and is a
+statement. Both can be imported together.
+
+### 10.13 AI — local models in English
+
+Requires `rolang::import::<ai>`. Bare statements talk to a local
+AI server (Ollama-compatible HTTP API, default
+`http://127.0.0.1:11434`, model `llama3.2`):
+
+```ro
+model "llama3.2" at "http://127.0.0.1:11434";   // both optional
+set system "You are concise.";
+ask "Say hello in one word" as reply;
+stream "Tell a story" as tale;      // prints as it generates
+embed "some text" as vec;           // [f64] embedding
+similarity between vec1 and vec2 as score;
+forget;                             // clear the conversation
+status as s;                        // "online"/"offline"/"simulated"
+embed model "nomic-embed-text";     // separate embedding model
+```
+
+- `ask <expr> as <name>;` sends the conversation (system prompt
+  plus history plus this prompt) and declares `name` as the reply;
+  the exchange is remembered for the next `ask` (multi-turn).
+  `stream` does the same but prints each generated fragment as it
+  arrives. `forget;` clears the history (not the system prompt).
+- `embed <expr> as <name>;` declares a `[f64]` embedding vector;
+  `similarity between a and b as s;` declares the cosine
+  similarity `s` (f64). Comparing different sizes is
+  `error[state]` (exit 10).
+- Generation speed is the server's (your model, your hardware);
+  RoLang's overhead is one localhost HTTP request per call and,
+  for `stream`, first-token latency with no buffering delay. No
+  Python, no SDK installation — the interpreter and compiled
+  binaries speak the HTTP API directly.
+- Set `ROLANG_AI_SIM` (non-empty) to run against the built-in
+  simulated model instead: replies are a deterministic function
+  of the prompt (`simulated answer to: <prompt>`), embeddings are
+  8-dimensional hashed vectors, and `status` reads
+  `"simulated"`. Identical in both engines; this is how the test
+  suite exercises the import with no server running.
+- Unreachable server: `error[network]` (exit 8) `could not reach
+  the AI server at <url>: …`; non-200 replies and unreadable
+  bodies are the same kind with `AI server returned HTTP <code>` /
+  `AI server gave an unreadable reply`. Only `http://` URLs are
+  supported. Composes with the other imports: `ask` inside a
+  `cli` command body builds an AI CLI; inside a GUI button it
+  builds an AI window (see `examples/ai_cli.ro`, `ai_gui.ro`).
+
+### 10.15 Systemproc — os/sys/platform in English
+
+Requires `rolang::import::<systemproc>`. Bare statements cover
+Python's `os`, `sys` and `platform` modules:
+
+- Process: `exit with <code>;` / `exit;` (terminates with the
+  code), `sleep <n> seconds|milliseconds;`,
+  `run command "<shell string>" as code;` (i64 decoded exit code;
+  signals report 128+n).
+- Arguments: `arguments as args;` (`[string]` of program
+  arguments, excluding the program itself),
+  `argument count as n;` (i64).
+- Platform (all declare string vars): `platform as s;`
+  (`sys.platform()`, e.g. `"linux"`), `system name as s;`
+  (`platform.system()`, e.g. `"Linux"`), `machine as s;`
+  (`platform.machine()`), `node name as s;` (`platform.node()`),
+  `kernel release as s;` / `kernel version as s;`
+  (`platform.release()`/`version()`), `rolang version as s;`,
+  `program path as s;` (`sys.executable` analogue).
+- Machine/org: `processor count as n;` (`os.cpu_count()`),
+  `process id as pid;` / `parent process id as ppid;` (i64),
+  `home folder as h;`, `working folder as here;` (getcwd),
+  `change folder to "dir";` (chdir; `error[file]` on failure).
+- Environment: `environment "NAME" as val;` (`os.environ.get`,
+  `""` if unset), `set environment "NAME" to "value";`.
+- Paths/files: `is file "path" as ok;` / `is folder "path" as ok;`
+  (bools), `file modified "path" as t;` (i64 epoch seconds;
+  missing file is `error[file]` exit 2), `join path "a" "b" as p;`
+  (`os.path.join`: an absolute second part wins),
+  `folder of "path" as d;` (`dirname`, `"."` when none),
+  `file name of "path" as n;` (`basename`),
+  `absolute path "path" as p;` (joined onto the cwd if relative),
+  `walk folder "dir" as names;` (`[string]` of every file path
+  under dir, sorted depth-first).
+
+### 10.16 Code mod — foreign languages inside a function
+
+Requires `rolang::mod::<code>`. `start_coding("python") { ... }`
+captures the block verbatim (brace/string/comment-aware, dedented
+to the common indent), runs it with that language's real
+toolchain, inheriting stdout/stderr, and remembers the source as
+the current `code` value. `end_code();` then returns that `code`
+value from the enclosing function when its return type is `code`
+(otherwise it is a no-op marker). Supported languages (aliases in
+parentheses): `python` (`py`), `c`, `c++` (`cpp`), `c#`
+(`cs`/`csharp`), `golang` (`go`), `rust` (`rs`) — anything else is
+an error naming the six. `code` is a string-backed type: it
+assigns to/from `string`, supports `.len`/indexing/printing like
+a string, and a function may declare `-> code`.
+
+```ro
+build-> code_editor() -> code {
+    start_coding("python") {
+        x = 41
+        print("hello from python", x + 1)
+    }
+    end_code();
+  }
+}
+let src: code = code_editor();   // runs the Python, returns its source
+```
+
+Execution model (identical in the interpreter and compiled
+binaries): compiled languages (c, c++, rust, golang, c#) are built
+once per unique source and cached by content hash under
+`$TMPDIR/rolang_code_cache`, so repeat runs skip recompiling
+(shared between the interpreter and native binaries); the captured
+source is written to a temp file and run
+— `python3`, `cc`, `c++`, `rustc`, `go run`, or `dotnet run` on a
+generated project. Compile failures are `error[state]`
+`could not compile <lang> code`; a nonzero foreign exit is
+`error[state]` `<lang> code exited with <n>` (both exit 10).
+The foreign block's own braces are balanced as written; the
+closing brace of `start_coding { }` is a single `}` (the one
+place the `}}` pair does not apply), and Python indentation is
+recovered by dedent.
+
+### 10.17 Hashit — hashlib in English
+
+Requires `rolang::import::<hashit>`. Backed by OpenSSL EVP
+(loaded at runtime), so digests match Python's `hashlib`
+exactly. Algorithms: `md5`, `sha1`, `sha224`, `sha256`,
+`sha384`, `sha512`, `sha3-224`, `sha3-256`, `sha3-384`,
+`sha3-512`, `blake2b`, `blake2s`, `shake128`, `shake256`
+(shake digests are 32 bytes). Unknown names are
+`error[state]` (exit 10) listing them.
+
+```ro
+hash "sha256" of "hello" as h;          // one-shot hex string
+hash "sha256" of file "data.bin" as fh; // stream a file
+start hash "sha256" as acc;             // incremental hasher var
+add to acc "hel";
+add to acc "lo";
+hex of acc as acchex;                   // finish -> hex string
+digest of acc as bytes;                 // [i64] raw bytes
+copy hash acc as acc2;                  // independent copy
+derive key from "password" with salt "salt" for 100000 rounds as k;
+derive scrypt key from "password" with salt "salt" as sk;
+```
+
+- Hasher variables have type `hasher` (declared by
+  `start hash … as h;` / `copy hash … as h;`); `add to`,
+  `hex of` and `digest of` check it statically. Computing
+  `hex`/`digest` finishes the hasher — a later `add to` is
+  `error[state]` (`hash is already finished (start a new hash
+  to add more)`), in both engines. Printing a hasher with
+  `prt_` shows `<hash <algo>>`.
+- `derive key …` is PBKDF2-HMAC-SHA256 (32-byte key, hex);
+  `derive scrypt key …` is scrypt (N=16384, r=8, p=1, 32-byte
+  key, hex). Non-positive rounds are `error[state]`.
+
+### 10.18 JSON — Python's `json` in English
+
+Requires `rolang::import::<json>`. Values are `json` trees
+(null/bool/int/float/string/array/object, mirroring Python's
+`json` values), built by parsing, by literals, or by converting
+RoLang values:
+
+```ro
+from json "{\"name\": \"Ada\", \"age\": 36}" as data;  // parse text
+let lit = json {"name": "Bo", "age": 7, "ok": true};  // literal
+let arr = json [1, 2.5, "three", true];              // mixed array
+to json arr as text;                                 // compact text
+to pretty json data as pretty;                       // 2-space indent
+read json file "data.json" as loaded;                // parse a file
+write json file "data.json" with data;               // write compact
+```
+
+- Reading fields: `data.name`, `data["name"]` (objects) and
+  `data[0]` (arrays) return `json` subtrees; `.len` (and
+  `.len()`) is the count for arrays/objects and the character
+  count for strings. Extract typed values by assigning to a
+  typed variable — conversion is dynamic:
+  `let age: i64 = data.age;`, `let name: string = data.name;`,
+  `let active: bool = data.active;`. A json string used as
+  `string` is its text; any other kind becomes its compact JSON
+  text. Wrong-kind extractions are `error[type]` (exit 4);
+  missing keys are `error[range]` (exit 5); malformed JSON is
+  `error[parse]` (exit 6) with the byte position; unreadable
+  files are `error[file]` (exit 2).
+- Operators: a json operand next to a scalar converts to that
+  scalar's type (`data.age + 1`, `data.name == "Ada"`); two json
+  values compare structurally (`==`, `!=`, `<`, ...). Printing
+  a json value shows its compact JSON (a json string prints
+  bare). `to json` accepts numbers, text, bools, chars and
+  arrays thereof; json literals hold the same. Numbers round
+  trip: integral floats serialize with `.0`. Duplicate object
+  keys keep the last value (Python behavior).
+
+### 10.19 Concurrency — threading, multiprocessing and asyncio, one import
+
+Requires `rolang::import::<thread/multiproc/asyncio>` (all three
+Python libraries in a single import). Work is described as
+**jobs**: named functions started in the background, waited on,
+and read results from. Threads and async tasks run on real
+threads; processes run in forked child processes and return
+their result over a pipe (number/text/bool/char/json results).
+
+```ro
+start thread square(7) as t1;        // background thread
+start process square(9) as p1;       // child process
+start task square(11) as a1;         // async task
+result of t1 as a;                   // wait + collect
+wait for p1 as b;                    // wait + collect
+await a1 as c;                       // await a task
+gather jobs t1, p1, a1 as all;       // asyncio.gather
+run square in parallel process over [1, 2, 3, 4] as squares;
+start timer nap() after 10 milliseconds as tm;
+cancel a1;                           // tasks/timers/processes only
+is a1 alive as running;
+wait for a1 within 2 seconds as r;   // timed wait (error on timeout)
+```
+
+Shared state and synchronization (threading/asyncio names, one
+set of primitives):
+
+```ro
+shared total = 0;                    // cross-process counter (i64)
+increase total by 1;
+decrease total by 1;
+set total to 42;
+read total as current;
+make lock guard;                     // lock guard; ... unlock guard;
+make event ready;                    // signal ready; wait for signal ready;
+make semaphore permits = 2;          // acquire permits; release permits;
+make condition changed with lock guard;
+make barrier gate = 3;               // wait at barrier gate;
+make queue jobs;                     // put 42 into jobs; take from jobs as x;
+size of jobs as n;
+sleep for 200 milliseconds;          // also fractional: sleep for 0.5 seconds;
+worker count as cpus;
+current worker as id;
+```
+
+Jobs have type `job`; handles are `lock`, `event`, `semaphore`,
+`condition`, `barrier`, `queue`, `shared`. A job's result type
+is known where it was started, so `result of`/`await`/`gather`
+declare correctly typed variables. Canceling a task is
+cooperative: it stops at the next statement or sleep slice, and
+taking its result is `error[state]` ("task was canceled").
+Canceling a thread is `error[state]`. Queues, locks, events,
+semaphores, conditions and barriers synchronize threads and
+tasks in-process; `shared` counters also work across processes
+declared before `start process`. Process results are limited
+to number/text/bool/char/json/void (checked statically);
+threads and tasks may return anything.
+
+### 10.20 Time — Python's `time` in English
+
+Requires `rolang::import::<time>`. Times are `f64` epoch
+seconds (like Python floats); nanosecond clocks are `i64`:
+
+```ro
+now as t;                            // time.time()
+now in nanoseconds as ns;            // time.time_ns()
+monotonic as m;                      // time.monotonic()
+monotonic in nanoseconds as mns;
+performance counter as pc;           // time.perf_counter()
+process time as pt;                  // time.process_time()
+thread time as tt;                   // time.thread_time()
+sleep for 1 seconds;                 // time.sleep (fractions ok)
+format time "%Y-%m-%d" from t as d;  // time.strftime (local)
+format utc time "%H:%M" as d;        // ... in UTC, now
+parse time "%Y-%m-%d" from "2026-01-02" as t;   // time.strptime
+readable time from t as s;           // time.ctime
+year of t as y;                      // broken-down fields (local)
+utc month of t as mo;                // ... in UTC
+weekday of t as wd;                  // Monday = 0, like Python
+yearday of t as yd;                  // 1..366
+daylight of t as dst;                // bool
+timezone offset as secs;             // time.timezone
+daylight saving offset as alt;       // time.altzone
+observes daylight as flag;           // time.daylight
+```
+
+`format time` with no `from` formats the current time.
+Unparseable text is `error[parse]` (exit 6). `sleep for` is
+shared with the concurrency import (either import enables it).
+
+
+## 11. Static checking (`rolang check`)
+
+`rolang check` parses the program and statically verifies, before
+anything runs: import usage, undefined variables/functions/classes/
+fields/methods, argument counts and types, mutability (variables and
+fields), `break`/`continue`/`return` placement, loop conditions,
+range bounds, literal `prt_` format counts, constructor arity/types,
+array element homogeneity, index types, `.len`/`push`/`pop` and
+for-in usage, `Result` construction/assignability and `?`
+propagation rules (operand and enclosing-function checks), io
+builtin signatures, and return coverage. The same checks run before
+`rolang run`, so a
+program that passes `check` cannot fail later for any of these
+reasons. Compile-time type errors exit with code 4; other compile
+errors exit 1.
+
+**Diagnostics (0.9, A6).** Errors print as
+`file:line:column: error: message` followed by the offending source
+line with a caret span (columns count codepoints). Undefined
+variables/functions/fields/methods may include a
+`= help: did you mean '...'?` suggestion (Levenshtein over visible
+names). `rolang check <file> --json` instead prints one JSON object
+on stdout — `{"file","line","column","code","message"[,"suggestion"]}`
+on error (exit code as above), or `{"file": "...", "ok": true}` on
+success — for editor/LSP consumption. Settings: the legacy
+`file:line:` form is used when no column is known.
+
+Runtime backstops remain for value-dependent failures: division by
+zero with a non-literal divisor, `prt_` formats built from variables,
+and the call-depth cap.
+
+## 12. Implementation notes (non-normative)
+
+The reference implementation is a tree-walking interpreter in C11
+(`src/rolang.c`). Objects and arrays are heap allocations shared by
+alias and **reference counted** (0.6): each owning `Value` holds one
+reference; assignment retains, scope exit / reassignment / element
+overwrite releases, and reaching zero frees (cascading into fields
+and elements). Memory use is therefore bounded by *live* data, not
+by total allocations. Known limitations: (1) reference **cycles**
+(an object/array/enum reachable from itself, including
+self-recursive let-lambdas whose environment captures
+themselves) are not collected and leak until exit; (2) in
+compiled code, a few nested temporaries still leak until exit
+(fresh values consumed only for truthiness, e.g. `if f() { }}`).
+Strings, enums, and `Result`s are otherwise fully
+reference counted in both engines: compiled strings are
+refcounted boxes (literals are interned immortals), payloads
+retained on alias stores and released at block scope exit as
+well as function exit, discarded temporaries at statement,
+call-argument, `prt_`-argument, string-concat/comparison, and
+equality boundaries are released, and enum payloads that are
+`Result`s compare structurally (ok/kind/message, then payload
+identity for objects, arrays, enums, and closures).
+The interpreter caps call depth at 1000; compiled programs carry
+the same counter guard.
+
+**Native compilation** (`rolang compile file.ro -o prog`, v0.5):
+the checked AST is transpiled to C11 (`src/emit.c`) and linked with
+`cc`. Scalars map to `int64_t`/`double`/`_Bool`/`char*`; arrays and
+objects are heap structs (shared/aliased, as in the interpreter);
+`Result[T,K]` are by-value structs; formatting (`prt_`), division
+traps, index bounds, and error exit codes reproduce the
+interpreter's behavior exactly, as does `defer` (heap defer
+contexts + per-function cleanup labels) and `?` propagation.
+Arguments are pre-evaluated left-to-right to match the interpreter.
+`--emit-c <file.c>` writes only the C source; `--keep-c <file.c>`
+keeps it after a successful build; `--cc <compiler>` selects the
+C compiler (default `cc`); `-O0|-O1|-O2|-O3|-Os|-Oz` (default `-O2`),
+`-g`, and `--cflags "<flags>"` pass through to the C compiler.
+Temporary C files go under `$TMPDIR` (default `/tmp`) and output
+paths are shell-quoted. The compiler itself builds with a plain
+C11 `cc` (the emitter's in-memory streams fall back to `tmpfile`
+on platforms without `open_memstream`); generated C needs only
+POSIX.1-2008 (`getline`) plus GNU statement expressions, which both
+gcc and clang provide. The test suite compiles every example
+and diffs native output against interpreted output, and since 0.9
+also runs a seeded random-program parity fuzzer
+(`tests/fuzz_parity.py`: `check` + run + compile + exec, diffing
+stdout/stderr/exit codes). Mixed signed/unsigned comparisons
+convert both operands to the promoted type before comparing
+(unsigned wins width ties), in both engines.
+
+**Formatting** (`rolang fmt [--check|--stdout] file.ro`): a
+token-stream formatter — 4 spaces per brace level, normalized
+spacing around operators/commas/colons (generic `Box<T>` and
+`build->`/`stack->` kept tight, lambda bars tight inside), trailing
+`//` comments aligned within consecutive-line groups, blank runs
+collapsed to one line, and unbalanced braces are an error (nothing
+is written). Strings, char literals, and comment contents are
+preserved byte-for-byte, and original line breaks are kept
+(continuation lines take their block's indent). A tree-sitter
+grammar lives in `editor/tree-sitter/` (validated against every
+example).
+
+**REPL** (`rolang repl`, §D): chunks are parsed, merged into one
+persistent program, fully validated, and only their new top-level
+statements execute in the persistent global scope; bare expressions
+echo their value. Errors are trapped and reported without exiting
+(declarations from a failed chunk are rolled back by count; module
+imports are rejected). `prt_` is pre-imported. Interactive sessions
+get raw-mode line editing with persistent history
+(`$ROLANG_HISTORY`/`~/.rolang_history`), Ctrl-C both cancels the
+current chunk and interrupts running code, and dot-commands
+`.vars` (globals with values), `.defs` (declared names), `.type
+<expr>`, `.clear` (reset state), `.help`, and `.quit`.
+
+**LSP** (`rolang lsp`, §D): JSON-RPC over stdio with `initialize`,
+`shutdown`/`exit`, incremental-sync `didOpen`/`didChange`/`didClose`
+(multiple documents; range edits applied in order), `hover` showing
+the defining line of functions/classes/enums/interfaces/lets, and
+`publishDiagnostics` carrying the checker's collected errors (it
+recovers per statement/function body and reports many at once,
+sorted by position, or an empty list when clean) with UTF-16
+ranges. Module imports in a document produce a diagnostic.
+
+See `README.md` for building, running, and the roadmap beyond this
+specification.

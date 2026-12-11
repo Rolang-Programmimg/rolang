@@ -1,0 +1,15 @@
+// Hello from RoLang! Run it with: rolang run examples/hello.ro
+rolang::import::<quickprt>
+
+stack->main() {
+    let name := "world";     // Go-style := , type inferred, mutable
+    let mut count: i64 = 0;  // Rust-style let mut with a type
+    count += 2;              // C-style compound assignment
+
+    prt_("Hello, {}!", name);
+    prt_("count = {}", count);
+    prt_("pi = {:.2}", 3.14159265);
+    prt_("answer in hex = {:#x}", 255);
+    prt_("padded = {:05}", 42);
+  }
+}

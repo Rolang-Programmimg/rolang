@@ -1,0 +1,40 @@
+// time.ro -- telling time in English (Python's time library).
+// Run it with: rolang run examples/time.ro
+rolang::import::<time>
+rolang::import::<quickprt>
+
+stack->main() {
+    parse time "%Y-%m-%d %H:%M:%S" from "2026-06-15 12:30:45" as t;
+    year of t as y;
+    month of t as mo;
+    day of t as d;
+    hour of t as h;
+    minute of t as mi;
+    second of t as se;
+    weekday of t as wd;
+    yearday of t as yd;
+    daylight of t as dst;
+    prt_("{}-{}-{} {}:{}:{} weekday={} yearday={} dst={}", y, mo, d, h, mi, se, wd, yd, dst);
+    format time "%Y-%m-%d" from t as text;
+    prt_("formatted={}", text);
+    readable time from t as read;
+    prt_("readable={}", read);
+    parse utc time "%Y-%m-%d %H:%M:%S" from "1970-01-01 00:00:00" as epoch;
+    prt_("epoch={}", epoch);
+    now as n;
+    monotonic as m;
+    performance counter as pc;
+    process time as pt;
+    thread time as tt;
+    prt_("clocks sane={}", n > 0 && m > 0 && pc > 0 && pt >= 0 && tt >= 0);
+    now in nanoseconds as ns;
+    monotonic in nanoseconds as mns;
+    prt_("nanoseconds sane={}", ns > 0 && mns > 0);
+    sleep for 1 milliseconds;
+    sleep for 0.001 seconds;
+    prt_("slept ok");
+    timezone offset as tz;
+    observes daylight as od;
+    prt_("tz known={}", tz == tz && od == od);
+  }
+}

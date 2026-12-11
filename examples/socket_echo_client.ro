@@ -1,0 +1,21 @@
+// socket_echo_client.ro -- TCP echo client (pair with socket_echo_server.ro).
+// Run it with: rolang run examples/socket_echo_client.ro
+rolang::import::<quickprt>
+rolang::import::<socket>
+stack->main() {
+    prt_("host={}", hostname());
+    set_client("127.0.0.1:19121") {
+        connect;
+        timeout 5;
+        send "ping";
+        receive as reply;
+        prt_("client got: {}", reply);
+        send "ping2";
+        receive as reply2;
+        prt_("client got2: {}", reply2);
+        close;
+      }
+    }
+    prt_("client done");
+  }
+}

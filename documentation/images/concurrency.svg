@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="470" viewBox="0 0 1060 470" role="img">
+<title>Jobs: threads, processes and async tasks</title>
+<rect width="1060" height="470" fill="#ffffff"/>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#17323f"/></marker></defs>
+<text x="530" y="34" text-anchor="middle" font-family="Verdana, sans-serif" font-size="22" font-weight="bold" fill="#17323f">Jobs: threads, processes and async tasks</text>
+<rect x="380" y="55" width="300" height="70" rx="10" fill="#fdeed3" stroke="#e8a33d" stroke-width="2"/>
+<text x="530.0" y="84.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="15" font-weight="bold" fill="#17323f">main</text>
+<text x="530.0" y="106.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="12" fill="#5b7183">start … as job;  wait / await / result of</text>
+<rect x="40" y="180" width="300" height="84" rx="10" fill="#d9efee" stroke="#0e7c7b" stroke-width="2"/>
+<text x="190.0" y="216.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="15" font-weight="bold" fill="#17323f">thread</text>
+<text x="190.0" y="238.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="12" fill="#5b7183">real pthread · shared memory</text>
+<rect x="380" y="180" width="300" height="84" rx="10" fill="#d9efee" stroke="#0e7c7b" stroke-width="2"/>
+<text x="530.0" y="216.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="15" font-weight="bold" fill="#17323f">process</text>
+<text x="530.0" y="238.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="12" fill="#5b7183">fork() + pipe · own memory</text>
+<rect x="720" y="180" width="300" height="84" rx="10" fill="#d9efee" stroke="#0e7c7b" stroke-width="2"/>
+<text x="870.0" y="216.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="15" font-weight="bold" fill="#17323f">async task</text>
+<text x="870.0" y="238.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="12" fill="#5b7183">cooperative cancel · await</text>
+<line x1="530" y1="125" x2="190" y2="176" stroke="#17323f" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="530" y1="125" x2="530" y2="176" stroke="#17323f" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="530" y1="125" x2="870" y2="176" stroke="#17323f" stroke-width="2" marker-end="url(#arr)"/>
+<rect x="40" y="320" width="300" height="80" rx="10" fill="#ffffff" stroke="#17323f" stroke-width="2"/>
+<text x="190.0" y="354.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="15" font-weight="bold" fill="#17323f">shared counter</text>
+<text x="190.0" y="376.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="12" fill="#5b7183">increase total by 1;</text>
+<rect x="380" y="320" width="300" height="80" rx="10" fill="#ffffff" stroke="#17323f" stroke-width="2"/>
+<text x="530.0" y="354.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="15" font-weight="bold" fill="#17323f">queue · lock · event</text>
+<text x="530.0" y="376.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="12" fill="#5b7183">put 7 into jobs;  take from jobs as x;</text>
+<rect x="720" y="320" width="300" height="80" rx="10" fill="#ffffff" stroke="#17323f" stroke-width="2"/>
+<text x="870.0" y="354.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="15" font-weight="bold" fill="#17323f">gather + parallel over</text>
+<text x="870.0" y="376.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="12" fill="#5b7183">run f in parallel process over xs as ys;</text>
+<line x1="190" y1="264" x2="190" y2="316" stroke="#17323f" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="530" y1="264" x2="530" y2="316" stroke="#17323f" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="870" y1="264" x2="870" y2="316" stroke="#17323f" stroke-width="2" marker-end="url(#arr)"/>
+</svg>

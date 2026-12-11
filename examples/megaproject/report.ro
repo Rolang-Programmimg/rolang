@@ -1,0 +1,14 @@
+// report.ro -- helper module for the megaproject (see main.ro).
+rolang::import::<quickprt>
+
+// pub function: a ruled section title for the tour below.
+pub build-> section_title(name: string) -> string {
+    return "== " + name + " ==";
+  }
+}
+
+// pub function: used by main for a quick arithmetic check.
+pub build-> double_it(x: i64) -> i64 {
+    return x * 2;
+  }
+}

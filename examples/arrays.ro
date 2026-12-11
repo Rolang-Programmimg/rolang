@@ -1,0 +1,95 @@
+// arrays.ro -- arrays/slices and string operations.
+// Run it with: rolang run examples/arrays.ro
+rolang::import::<quickprt>
+rolang::import::<errors>
+
+class Point {
+    x: i64;
+    y: i64;
+  }
+}
+
+roply Point {
+    build-> dist2(self) -> i64 {
+        return self.x * self.x + self.y * self.y;
+      }
+    }
+  }
+}
+
+// typed array parameters: [i64] is "an array of i64", any length
+build-> sum(xs: [i64]) -> i64 {
+    let mut total: i64 = 0;
+    for x in xs {
+        total += x;
+      }
+    }
+    return total;
+  }
+}
+
+build-> max(xs: [i64]) -> i64 {
+    if xs.len == 0 {
+        eprt_range? ("max of an empty array");  // exit code 5 if reached
+      }
+    }
+    let mut best: i64 = xs[0];
+    for i in 1..xs.len {
+        if xs[i] > best {
+            best = xs[i];
+          }
+        }
+      }
+    }
+    return best;
+  }
+}
+
+stack->main() {
+    // array literals + .len + printing whole arrays
+    let scores := [10, 42, 7, 99, 23];
+    prt_("scores={} len={} sum={} max={}", scores, scores.len, sum(scores), max(scores));
+
+    // push / pop (the array variable must be mutable: scores came from :=)
+    scores.push(100);
+    prt_("push 100 -> {} max={}", scores, max(scores));
+    prt_("pop -> {} now {}", scores.pop(), scores);
+
+    // element assignment and ++
+    scores[0] = 11;
+    scores[1]++;
+    prt_("mutated {}", scores);
+
+    // declared element type converts values: ints become floats here
+    let floats: [f64] = [1, 2.5, 3];
+    prt_("floats={} first={:.1}", floats, floats[0]);
+
+    // arrays of objects, iterated with for-in
+    let points := [Point(3, 4), Point(6, 8)];
+    prt_("points={}", points);
+    let mut total2: i64 = 0;
+    for p in points {
+        total2 += p.dist2();
+      }
+    }
+    prt_("sum of dist2 = {}", total2);
+
+    // nested arrays
+    let matrix := [[1, 2], [3, 4]];
+    prt_("matrix[1][0] = {}  matrix={}", matrix[1][0], matrix);
+
+    // strings: .len, [index] -> char, iterate by character
+    let word := "RoLang";
+    prt_("word={} len={} [0]={} [5]={}", word, word.len, word[0], word[5]);
+    let mut vowels: i64 = 0;
+    for ch in word {
+        if ch == 'o' || ch == 'a' {
+            vowels++;
+          }
+        }
+      }
+    }
+    prt_("vowels in {} = {}", word, vowels);
+    prt_("len() call form = {} / {}", scores.len(), word.len());
+  }
+}

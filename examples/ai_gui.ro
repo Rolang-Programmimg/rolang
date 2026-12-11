@@ -1,0 +1,25 @@
+// ai_gui.ro -- an AI desktop window: ask the model from a button.
+// Run it with: rolang run examples/ai_gui.ro
+// Type a question, press Ask. Needs a local Ollama server (or
+// ROLANG_AI_SIM=1). With ROLANG_GUI_HEADLESS=1 it prints the layout.
+rolang::import::<ai>
+rolang::import::<GUI>
+rolang::import::<quickprt>
+
+stack->main() {
+    window "AI Assistant" about "ask the local model" {
+        label "Answer" as answer
+        entry "Question" as question
+        button "Ask" {
+            ask question as reply;
+            answer = reply;
+          }
+        }
+        button "Quit" {
+            close;
+          }
+        }
+      }
+    }
+  }
+}

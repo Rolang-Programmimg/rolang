@@ -1,0 +1,30 @@
+{
+  "grammars": [
+    {
+      "name": "rolang",
+      "camelcase": "Roland",
+      "scope": "source.rolang",
+      "path": ".",
+      "file-types": ["ro", "rolang", "rol", "bundle.ro"],
+      "highlights": "queries/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "1.0.0",
+    "license": "MIT",
+    "description": "Tree-sitter grammar for the RoLang programming language",
+    "authors": [
+      {
+        "name": "RoLang contributors"
+      }
+    ]
+  },
+  "bindings": {
+    "c": true,
+    "go": false,
+    "node": false,
+    "rust": false,
+    "swift": false,
+    "zig": false
+  }
+}

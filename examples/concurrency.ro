@@ -1,0 +1,102 @@
+// concurrency.ro -- threads, processes and async tasks in English:
+// Python's threading + multiprocessing + asyncio in one import.
+// Run it with: rolang run examples/concurrency.ro
+rolang::import::<thread/multiproc/asyncio>
+rolang::import::<quickprt>
+
+shared total = 0;
+make lock guard;
+make queue jobs;
+make event ready;
+make semaphore permits = 2;
+make barrier gate = 2;
+
+build-> square(x: i64) -> i64 {
+    return x * x;
+  }
+}
+build-> bump_locked(n: i64) -> i64 {
+    for i in 0..n {
+        lock guard;
+        increase total by 1;
+        unlock guard;
+      }
+    }
+    return 0;
+  }
+}
+build-> producer(n: i64) -> i64 {
+    for i in 0..n {
+        put i into jobs;
+      }
+    }
+    return 0;
+  }
+}
+build-> announce() -> i64 {
+    signal ready;
+    return 1;
+  }
+}
+build-> take_perm() -> i64 {
+    acquire permits;
+    release permits;
+    return 1;
+  }
+}
+build-> meet() -> i64 {
+    wait at barrier gate;
+    return 1;
+  }
+}
+build-> nap() -> i64 {
+    sleep for 20 milliseconds;
+    return 5;
+  }
+}
+stack->main() {
+    start thread square(7) as t1;
+    result of t1 as a;
+    prt_("thread square={}", a);
+    start process square(9) as p1;
+    wait for p1 as b;
+    prt_("process square={}", b);
+    start task square(11) as a1;
+    await a1 as c;
+    prt_("task square={}", c);
+    gather jobs t1, p1, a1 as all;
+    prt_("gather={}", all);
+    start thread bump_locked(50) as w1;
+    start thread bump_locked(50) as w2;
+    wait for w1;
+    wait for w2;
+    read total as cur;
+    prt_("total={}", cur);
+    run square in parallel process over[1, 2, 3, 4] as squares;
+    prt_("parallel={}", squares);
+    start thread producer(4) as prod;
+    wait for prod;
+    size of jobs as n;
+    prt_("queue size={}", n);
+    take from jobs as first;
+    take from jobs as second;
+    prt_("took {} {}", first, second);
+    start task announce() as ann;
+    await ann as annr;
+    wait for signal ready within 1000 milliseconds as ok;
+    prt_("event ready={} ann={}", ok, annr);
+    start task take_perm() as tp;
+    await tp as tpr;
+    prt_("sem={}", tpr);
+    start task meet() as m1;
+    start task meet() as m2;
+    await m1 as mr1;
+    await m2 as mr2;
+    prt_("barrier={}{}", mr1, mr2);
+    start timer nap() after 10 milliseconds as tm;
+    await tm as tv;
+    prt_("timer={}", tv);
+    worker count as cpus;
+    prt_("cpus positive={}", cpus > 0);
+  }
+}
