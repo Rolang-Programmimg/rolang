@@ -5629,7 +5629,7 @@ static void em_stmt(Stmt *s) {
                         em_ind(g_em->indent);
                         fprintf(g_em->out, "pid_t __pid%d = ro_conc_fork(); if (__pid%d < 0) ro_conc_die(\"state\", \"could not start the process\");\n", lid, lid);
                         em_ind(g_em->indent);
-                        fprintf(g_em->out, "if (__pid%d == 0) { close(__fds%d[0]); #ifndef _WIN32\n" "signal(SIGPIPE, SIG_IGN);\n" "#endif\n" "ro_job_entry%d(__ja%d); _exit(127); }\n",
+                        fprintf(g_em->out, "if (__pid%d == 0) { close(__fds%d[0]);\n#ifndef _WIN32\n" "signal(SIGPIPE, SIG_IGN);\n" "#endif\n" "ro_job_entry%d(__ja%d); _exit(127); }\n",
                                 lid, lid, entry, lid);
                         em_ind(g_em->indent);
                         fprintf(g_em->out, "close(__fds%d[1]); __box%d->pid = __pid%d; __box%d->read_fd = __fds%d[0];\n",
@@ -6035,7 +6035,7 @@ static void em_stmt(Stmt *s) {
                         if (rc) { fprintf(g_em->out, "%s; ", rc); free(rc); }
                     }
                     if (s->conc_kind == CONC_K_PROCESS) {
-                        fprintf(g_em->out, "int __fds%d[2]; if (pipe(__fds%d) != 0) ro_conc_die(\"state\", \"could not create a pipe for the process\"); fflush(NULL); __ja%d->box->write_fd = __fds%d[1]; pid_t __pid%d = ro_conc_fork(); if (__pid%d < 0) ro_conc_die(\"state\", \"could not start the process\"); if (__pid%d == 0) { close(__fds%d[0]); #ifndef _WIN32\n" "signal(SIGPIPE, SIG_IGN);\n" "#endif\n" "ro_job_entry%d(__ja%d); _exit(127); } close(__fds%d[1]); __ja%d->box->pid = __pid%d; __ja%d->box->read_fd = __fds%d[0]; ",
+                        fprintf(g_em->out, "int __fds%d[2]; if (pipe(__fds%d) != 0) ro_conc_die(\"state\", \"could not create a pipe for the process\"); fflush(NULL); __ja%d->box->write_fd = __fds%d[1]; pid_t __pid%d = ro_conc_fork(); if (__pid%d < 0) ro_conc_die(\"state\", \"could not start the process\"); if (__pid%d == 0) { close(__fds%d[0]);\n#ifndef _WIN32\n" "signal(SIGPIPE, SIG_IGN);\n" "#endif\n" "ro_job_entry%d(__ja%d); _exit(127); } close(__fds%d[1]); __ja%d->box->pid = __pid%d; __ja%d->box->read_fd = __fds%d[0]; ",
                                 lid, lid, lid, lid, lid, lid, lid, lid, entry, lid, lid, lid, lid, lid, lid);
                         if (em_is_owned_type(pt)) {
                             char abuf[96];
