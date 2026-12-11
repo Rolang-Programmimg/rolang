@@ -88,17 +88,86 @@
 
 #ifdef _WIN32
 #define close closesocket
-struct pollfd { SOCKET fd; short events; short revents; };
 #ifndef POLLIN
 #define POLLIN 0x0001
 #define POLLERR 0x0008
 #define POLLHUP 0x0010
 #endif
-static int win32_poll(struct pollfd *fds, unsigned int nfds, int timeout) {
-    (void)fds; (void)nfds; (void)timeout;
-    return 0;
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+#ifndef SIGPIPE
+#define SIGPIPE SIGBREAK
+#endif
+#ifndef WNOHANG
+#define WNOHANG 1
+#endif
+#ifndef WIFEXITED
+#define WIFEXITED(st) (1)
+#define WEXITSTATUS(st) ((st) & 0xff)
+#define WIFSIGNALED(st) (0)
+#define WTERMSIG(st) (0)
+#endif
+#include <direct.h>
+#include <io.h>
+#include <fcntl.h>
+static int win32_mkdir(const char *path) { return _mkdir(path); }
+#define mkdir(path, mode) win32_mkdir(path)
+static int win32_pipe(int fds[2]) { return _pipe(fds, 256, _O_BINARY); }
+#define pipe(fds) win32_pipe(fds)
+static int win32_kill(int pid, int sig) { (void)pid; (void)sig; return -1; }
+#define kill(pid, sig) win32_kill(pid, sig)
+static ssize_t win32_getline(char **linep, size_t *n, FILE *stream) {
+    if (!*linep || *n == 0) { *n = 128; *linep = xmalloc(*n); }
+    size_t len = 0;
+    int c;
+    while ((c = fgetc(stream)) != EOF) {
+        if (len + 2 > *n) { *n *= 2; *linep = xrealloc(*linep, *n); }
+        (*linep)[len++] = (char)c;
+        if (c == '\n') break;
+    }
+    if (len == 0 && c == EOF) return -1;
+    if (len + 1 > *n) { *n = len + 1; *linep = xrealloc(*linep, *n); }
+    (*linep)[len] = '\0';
+    return (ssize_t)len;
 }
-#define poll(fds, nfds, timeout) win32_poll(fds, nfds, timeout)
+#define getline win32_getline
+static struct tm *win32_gmtime_r(const time_t *timer, struct tm *out) {
+    struct tm *tmp = gmtime(timer);
+    if (!tmp) return NULL;
+    *out = *tmp;
+    return out;
+}
+#define gmtime_r win32_gmtime_r
+static struct tm *win32_localtime_r(const time_t *timer, struct tm *out) {
+    struct tm *tmp = localtime(timer);
+    if (!tmp) return NULL;
+    *out = *tmp;
+    return out;
+}
+#define localtime_r win32_localtime_r
+/* COM VARENUM (via windows.h) already owns the VT_* names; rename ours. */
+#define VT_VOID RLVT_VOID
+#define VT_INT RLVT_INT
+#define VT_FLOAT RLVT_FLOAT
+#define VT_BOOL RLVT_BOOL
+#define VT_STRING RLVT_STRING
+#define VT_CHAR RLVT_CHAR
+#define VT_OBJECT RLVT_OBJECT
+#define VT_ARRAY RLVT_ARRAY
+#define VT_RESULT RLVT_RESULT
+#define VT_ENUM RLVT_ENUM
+#define VT_CLOSURE RLVT_CLOSURE
+#define VT_HASHER RLVT_HASHER
+#define VT_JSON RLVT_JSON
+#define VT_JOB RLVT_JOB
+#define VT_LOCK RLVT_LOCK
+#define VT_EVENT RLVT_EVENT
+#define VT_SEM RLVT_SEM
+#define VT_COND RLVT_COND
+#define VT_BARRIER RLVT_BARRIER
+#define VT_QUEUE RLVT_QUEUE
+#define VT_SHARED RLVT_SHARED
 /* Minimal Windows compatibility shims: fork/mmap/waitpid are
  * unavailable, so process-spawning features degrade to clean
  * failures (127 / state errors) and shared-memory allocation
@@ -10122,7 +10191,7 @@ static void sock_init(SockRt *rt, Stmt *s) {
         int fd = socket(rt->addr.ss_family, rt->udp ? SOCK_DGRAM : SOCK_STREAM, 0);
         if (fd < 0) sock_die_errno("network", "could not create socket");
         int one = 1;
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const void *)&one, sizeof one);
         if (bind(fd, (struct sockaddr *)&rt->addr, rt->addrlen) != 0) {
             char buf[512];
             snprintf(buf, sizeof buf, "could not listen on %s: %s",
@@ -10232,8 +10301,8 @@ static void sock_set_timeout(SockRt *rt, int64_t secs) {
     int fds[3] = { rt->listen_fd, rt->conn_fd, rt->fd };
     for (int i = 0; i < 3; i++) {
         if (fds[i] >= 0) {
-            setsockopt(fds[i], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-            setsockopt(fds[i], SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+            setsockopt(fds[i], SOL_SOCKET, SO_RCVTIMEO, (const void *)&tv, sizeof tv);
+            setsockopt(fds[i], SOL_SOCKET, SO_SNDTIMEO, (const void *)&tv, sizeof tv);
         }
     }
 }
