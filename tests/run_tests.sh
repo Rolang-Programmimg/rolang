@@ -127,6 +127,7 @@ expect_error "unknown import is rejected (only quickprt, errors, io, linux, CLI,
 # --- wifi/blues imports: name and start this machine's radios -------
 # The fake-tool tests stub nmcli/bluetoothctl, i.e. the Linux backends;
 # on macOS/Windows the same APIs drive networksetup/blueutil/netsh.
+export WIRELESS_LOG="$TMP/wireless.log"
 if [ "$(uname)" = "Linux" ]; then
 mkdir -p "$TMP/fakebin"
 cat > "$TMP/fakebin/nmcli" <<'EOF2'
