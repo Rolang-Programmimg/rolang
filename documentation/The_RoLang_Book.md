@@ -734,9 +734,15 @@ with your SSID, and brings it up. It returns `true` only when the hotspot
 actually started, and prints why not otherwise (no NetworkManager, no
 AP-capable adapter, or no permission). The hotspot is open — no password —
 so keep it to trusted places. Stop it with
-`nmcli connection down rolang-hotspot`. On macOS and Windows there is no
-supported command-line way to create a hotspot, so the function reports
-that and returns `false`.
+`nmcli connection down rolang-hotspot`.
+
+Passwords chain right onto the result: `name_and_start_wifi("Home Net").create_password("password123")`
+restarts the hotspot as WPA2-PSK, and `create_password("")` leaves it open.
+`start_wifi_hotspot(name, password)`, `stop_wifi_hotspot()` and
+`wifi_hotspot_active()` manage the same hotspot directly. On macOS the
+same calls use `networksetup` ad-hoc networks (best effort on modern
+macOS), and on Windows `netsh wlan` hosted networking where the adapter
+still supports it; unsupported paths report why and return `false`.
 
 ### 4.17 `blues` — name and start this machine's Bluetooth
 
@@ -755,8 +761,13 @@ stack->main() {
 then on Linux uses BlueZ (`bluetoothctl`) to power the adapter on, set its
 system alias to your name, and turn on discoverable and pairable modes.
 It returns `true` only when all of that succeeded. Turn discoverable off
-again from your Bluetooth settings when you are done. As with `wifi`,
-macOS and Windows return `false` with an explanation instead of faking it.
+again from your Bluetooth settings when you are done — or with
+`set_bluetooth_discoverable(false)`. `bluetooth_name()` reads the current
+alias/name back. Passwords chain here too:
+`name_and_start_blues("My Blues").create_password("1234")` validates a
+4-6 digit pairing PIN (`""` for none) and re-enables discoverable +
+pairable modes. As with `wifi`, macOS (via `blueutil`) and Windows are
+best-effort and say so instead of faking it.
 
 
 ## Chapter 5 — The five mods

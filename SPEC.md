@@ -1341,6 +1341,79 @@ and `transmission count`. Full tours:
 `examples/flipper_zero.ro`, `examples/flipper_one.ro`.
 
 
+### 10.22 Wireless imports — this machine's own Wi-Fi and Bluetooth
+
+Requires `rolang::import::<wifi>` and/or `rolang::import::<blues>`.
+These name/start the *host machine's* radios (unlike the embedded
+`wifi`/`bluetooth` device statements for ESP32-class targets).
+All functions return `bool` (`bluetooth_name` returns `string`)
+and print the reason to stderr when they return `false`. Names
+are validated before any tool runs: SSIDs are 1-32 bytes with no
+control characters; Bluetooth names are 1-248 bytes. No shell is
+involved on Linux/macOS (argv execution), so names with spaces
+are single arguments.
+
+```ro
+rolang::import::<wifi>
+rolang::import::<blues>
+rolang::import::<quickprt>
+
+stack->main() {
+    // start an open hotspot, then chain a password onto it
+    let open_ok: bool = name_and_start_wifi("Home Net");
+    let secured: bool = name_and_start_wifi("Home Net").create_password("password123");
+    let bt: bool = name_and_start_blues("My Blues").create_password("1234");
+    prt_("{} {} {}", open_ok, secured, bt);
+  }
+}
+```
+
+- `name_and_start_wifi(name) -> bool` — delete any previous
+  `rolang-hotspot` connection, create an AP with your SSID
+  (NetworkManager, shared IPv4) and bring it up. The hotspot is
+  open (no password).
+- `start_wifi_hotspot(name, password) -> bool` — same, with a
+  WPA2-PSK password (empty password = open; otherwise 8-63
+  printable characters).
+- `stop_wifi_hotspot() -> bool` — bring the hotspot down
+  (the NM profile is kept; on macOS the radio is cycled).
+- `wifi_hotspot_active() -> bool` — whether the RoLang hotspot
+  connection is currently active.
+- `name_and_start_blues(name) -> bool` — power on, set system
+  alias, discoverable + pairable on (BlueZ `bluetoothctl`).
+- `set_bluetooth_discoverable(on) -> bool` — toggle discoverable
+  mode only (`bluetoothctl discoverable on|off`; macOS via
+  `blueutil` if installed).
+- `bluetooth_name() -> string` — current adapter alias/name,
+  or `""` when unavailable.
+
+Chained passwords: both `name_and_start_*` functions return
+`bool`, and `bool` has one method, `.create_password(password)`:
+
+- On a Wi-Fi result: `create_password("")` keeps the open
+  hotspot and returns `true`; a valid password recreates the
+  hotspot as WPA2-PSK and returns its result. An invalid
+  password (not empty, not 8-63 printable) returns `false`
+  without touching the hardware. If the hotspot did not start,
+  `create_password` returns `false` immediately.
+- On a Bluetooth result: `create_password("")` returns `true`
+  (no PIN). A 4-6 digit PIN validates and re-enables
+  discoverable + pairable modes, returning their result; other
+  PINs return `false`. (BlueZ exposes no adapter-PIN-set
+  operation; the PIN is validated for pairing use.)
+
+Platforms: Linux is fully supported (NetworkManager + BlueZ;
+shared hotspots also need the `dnsmasq` package). macOS uses
+`networksetup -createadhocnetwork` (best effort: modern macOS
+restricts ad-hoc networks) and `blueutil` for discoverable
+mode. Windows uses `netsh wlan` hosted networking (many
+modern adapters/drivers dropped hostednetwork support) and
+reports Bluetooth discoverable toggling as unsupported. On
+unsupported platforms every function prints why and returns
+`false` (`bluetooth_name` returns `""`) — identical behavior
+in the interpreter and compiled binaries.
+
+
 ## 11. Static checking (`rolang check`)
 
 `rolang check` parses the program and statically verifies, before

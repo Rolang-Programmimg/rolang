@@ -441,11 +441,20 @@ a Bluetooth name is 1–248 bytes.
   system alias to your name, and turns on discoverable + pairable modes via
   BlueZ (`bluetoothctl`). Needs BlueZ and a Bluetooth adapter. To undo it:
   turn discoverable off in your Bluetooth settings/menu.
+- **Passwords chain onto both**: `name_and_start_wifi("Home Net").create_password("password123")`
+  restarts the hotspot as WPA2-PSK (`create_password("")` keeps it open),
+  and `name_and_start_blues("My Blues").create_password("1234")` validates a
+  4-6 digit pairing PIN. Direct forms: `start_wifi_hotspot(name, password)`,
+  `stop_wifi_hotspot()`, `wifi_hotspot_active()`,
+  `set_bluetooth_discoverable(on)`, `bluetooth_name()`.
 
-On macOS and Windows there is no supported command-line way to create a
-hotspot or rename/start Bluetooth, so both functions print why and return
-`false` there. RoLang's embedded `wifi`/`bluetooth` statements for
-ESP32-class targets are separate (see SPEC 10).
+Linux is fully supported (shared hotspots also need the `dnsmasq`
+package). macOS uses `networksetup` ad-hoc networks and `blueutil`;
+Windows uses `netsh wlan` hosted networking where the adapter still
+supports it — unsupported paths print why and return `false`.
+RoLang's embedded `wifi`/`bluetooth` statements for ESP32-class
+targets are separate (see SPEC 10.22). Runnable tour:
+[`examples/wifi_blues.ro`](examples/wifi_blues.ro).
 
 ## Modules & projects
 

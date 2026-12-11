@@ -1,0 +1,19 @@
+// wifi_blues.ro -- your own Wi-Fi hotspot and Bluetooth identity, in English.
+// Run it with: rolang run examples/wifi_blues.ro
+// Linux (NetworkManager + BlueZ) is fully supported; macOS uses
+// networksetup/blueutil, Windows uses netsh where still supported.
+rolang::import::<wifi>
+rolang::import::<blues>
+rolang::import::<quickprt>
+
+stack->main() {
+    let open_ok: bool = name_and_start_wifi("Home Net");
+    prt_("open hotspot={}", open_ok);
+    let secured: bool = name_and_start_wifi("Home Net").create_password("password123");
+    prt_("secured hotspot={} active={}", secured, wifi_hotspot_active());
+    prt_("stopped={}", stop_wifi_hotspot());
+    let bt: bool = name_and_start_blues("My Blues").create_password("1234");
+    prt_("bluetooth={} name='{}'", bt, bluetooth_name());
+    prt_("discoverable off={}", set_bluetooth_discoverable(false));
+  }
+}

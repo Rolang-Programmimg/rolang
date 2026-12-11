@@ -13592,6 +13592,9 @@ static double time_eval_number(Expr *e, Frame *fr) {
  * (bluetoothctl) through fork+execvp, so a name containing spaces is a
  * single argv entry and never reaches a shell. Other platforms report
  * unsupported and return false. */
+static char *g_wireless_ssid;
+static int g_wireless_kind;   /* 0 none, 1 wifi hotspot, 2 bluetooth (last started) */
+
 static int wireless_run(char *const argv[]) {
     pid_t pid = fork();
     if (pid == 0) {
@@ -13646,6 +13649,11 @@ static Value eval_wireless_call(Expr *e, Frame *fr) {
         char *up[] = {"nmcli", "connection", "up", "rolang-hotspot", NULL};
         (void)wireless_run(del); /* ignore: our previous hotspot may not exist */
         ok = wireless_run(add) == 0 && wireless_run(up) == 0;
+        if (ok) {
+            g_wireless_kind = 1;
+            free(g_wireless_ssid);
+            g_wireless_ssid = xstrdup(text);
+        }
         if (!ok)
             fprintf(stderr, "name_and_start_wifi: could not start hotspot '%s' "
                             "(NetworkManager, a Wi-Fi adapter with AP mode, and permission "
@@ -13657,6 +13665,7 @@ static Value eval_wireless_call(Expr *e, Frame *fr) {
         char *pair[] = {"bluetoothctl", "pairable", "on", NULL};
         ok = wireless_run(power) == 0 && wireless_run(alias) == 0
              && wireless_run(disc) == 0 && wireless_run(pair) == 0;
+        if (ok) g_wireless_kind = 2;
         if (!ok)
             fprintf(stderr, "name_and_start_blues: could not start Bluetooth as '%s' "
                             "(BlueZ and a Bluetooth adapter are required)\n", text);
@@ -13668,6 +13677,274 @@ static Value eval_wireless_call(Expr *e, Frame *fr) {
 #endif
     free(text);
     return val_bool(ok);
+}
+
+
+#ifdef _WIN32
+#define popen _popen
+#define pclose _pclose
+#endif
+
+static char *wireless_capture(const char *cmd) {
+    FILE *f = popen(cmd, "r");
+    if (!f) return xstrdup("");
+    StrBuf sb = {0};
+    char chunk[1024];
+    size_t n;
+    while ((n = fread(chunk, 1, sizeof chunk, f)) > 0) {
+        if (sb.len + n + 1 > sb.cap) {
+            while (sb.len + n + 1 > sb.cap) sb.cap = sb.cap ? sb.cap * 2 : 256;
+            sb.buf = xrealloc(sb.buf, sb.cap);
+        }
+        memcpy(sb.buf + sb.len, chunk, n);
+        sb.len += n;
+        sb.buf[sb.len] = '\0';
+    }
+    pclose(f);
+    return sb.buf ? sb.buf : xstrdup("");
+}
+
+static int wireless_password_ok(const char *pw) {
+    if (!pw || !pw[0]) return 1;    /* empty = open network */
+    size_t len = strlen(pw);
+    if (len < 8 || len > 63) return 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)pw[i];
+        if (c < 0x20 || c > 0x7e) return 0;
+    }
+    return 1;
+}
+
+static int wireless_hotspot_active(void) {
+#if defined(__linux__)
+    char *out = wireless_capture("nmcli -t -f NAME connection show --active 2>/dev/null");
+    int active = 0;
+    const char *p = out;
+    while (p && *p) {
+        const char *eol = strchr(p, '\n');
+        size_t len = eol ? (size_t)(eol - p) : strlen(p);
+        if (len == strlen("rolang-hotspot") &&
+            strncmp(p, "rolang-hotspot", len) == 0) { active = 1; break; }
+        p = eol ? eol + 1 : NULL;
+    }
+    free(out);
+    return active;
+#elif defined(__APPLE__)
+    char *out = wireless_capture("/usr/sbin/networksetup -getairportnetwork en0 2>/dev/null");
+    int active = strstr(out, "Current Wi-Fi Network:") != NULL &&
+                 strstr(out, "none") == NULL &&
+                 (!g_wireless_ssid || strstr(out, g_wireless_ssid) != NULL);
+    free(out);
+    return active;
+#elif defined(_WIN32)
+    char *out = wireless_capture("netsh wlan show hostednetwork");
+    int active = strstr(out, "Started") != NULL;
+    free(out);
+    return active;
+#else
+    return 0;
+#endif
+}
+
+#ifdef _WIN32
+static int wireless_system_ok(const char *cmd) {
+    return system(cmd) == 0;
+}
+#endif
+
+static Value eval_wireless_extra(Expr *e, Frame *fr) {
+    const char *name = e->name;
+    const int line = e->line;
+    if (strcmp(name, "start_wifi_hotspot") == 0) {
+        if (e->argc != 2)
+            fail_at(line, "function 'start_wifi_hotspot' takes 2 argument(s) but %d were given", e->argc);
+        Value a = eval_expr(e->args[0], fr);
+        Value b = eval_expr(e->args[1], fr);
+        if (a.type != VT_STRING || !a.s || b.type != VT_STRING || !b.s) {
+            val_free(&a); val_free(&b);
+            fail_at_code(4, line, "error[type]: start_wifi_hotspot expects string name and password");
+        }
+        char *text = xstrdup(a.s);
+        char *pw = xstrdup(b.s);
+        val_free(&a); val_free(&b);
+        if (!wireless_name_ok(text, 32)) {
+            fprintf(stderr, "start_wifi_hotspot: invalid name '%s' (1-32 bytes, no control characters)\n", text);
+            free(text); free(pw);
+            return val_bool(0);
+        }
+        if (!wireless_password_ok(pw)) {
+            fprintf(stderr, "start_wifi_hotspot: invalid password (empty for an open network, or 8-63 printable characters)\n");
+            free(text); free(pw);
+            return val_bool(0);
+        }
+        int ok = 0;
+#if defined(__linux__)
+        {
+            char *del[] = {"nmcli", "connection", "delete", "id", "rolang-hotspot", NULL};
+            (void)wireless_run(del);
+            char *add[32];
+            int n = 0;
+            add[n++] = "nmcli"; add[n++] = "connection"; add[n++] = "add";
+            add[n++] = "type"; add[n++] = "wifi";
+            add[n++] = "con-name"; add[n++] = "rolang-hotspot";
+            add[n++] = "ssid"; add[n++] = text;
+            add[n++] = "mode"; add[n++] = "ap";
+            add[n++] = "ipv4.method"; add[n++] = "shared";
+            add[n++] = "ipv6.method"; add[n++] = "disabled";
+            if (pw[0]) {
+                add[n++] = "wifi-sec.key-mgmt"; add[n++] = "wpa-psk";
+                add[n++] = "wifi-sec.psk"; add[n++] = pw;
+            }
+            add[n] = NULL;
+            char *up[] = {"nmcli", "connection", "up", "rolang-hotspot", NULL};
+            ok = wireless_run(add) == 0 && wireless_run(up) == 0;
+            if (!ok)
+                fprintf(stderr, "start_wifi_hotspot: could not start hotspot '%s' "
+                                "(NetworkManager, a Wi-Fi adapter with AP mode, and permission "
+                                "to manage connections are required)\n", text);
+        }
+#elif defined(__APPLE__)
+        {
+            char *argv2[10];
+            int n = 0;
+            argv2[n++] = "/usr/sbin/networksetup";
+            argv2[n++] = "-createadhocnetwork";
+            argv2[n++] = "en0";
+            argv2[n++] = text;
+            argv2[n++] = "6";
+            if (pw[0]) { argv2[n++] = "WPA2"; argv2[n++] = pw; }
+            argv2[n] = NULL;
+            ok = wireless_run(argv2) == 0;
+            if (!ok)
+                fprintf(stderr, "start_wifi_hotspot: could not start hotspot '%s' "
+                                "(macOS Internet Sharing / ad-hoc networks are restricted; "
+                                "this works best on older macOS versions)\n", text);
+        }
+#elif defined(_WIN32)
+        {
+            if (strchr(text, '"') || strchr(pw, '"') || strchr(text, '%') || strchr(pw, '%')) {
+                fprintf(stderr, "start_wifi_hotspot: name and password must not contain '\"' or '%%' on Windows\n");
+            } else {
+                char cmd[1024];
+                if (pw[0])
+                    snprintf(cmd, sizeof cmd, "netsh wlan set hostednetwork mode=allow ssid=\"%s\" key=\"%s\" keyUsage=persistent", text, pw);
+                else
+                    snprintf(cmd, sizeof cmd, "netsh wlan set hostednetwork mode=allow ssid=\"%s\"", text);
+                ok = wireless_system_ok(cmd) &&
+                     wireless_system_ok("netsh wlan start hostednetwork");
+                if (!ok)
+                    fprintf(stderr, "start_wifi_hotspot: could not start hosted network '%s'\n", text);
+            }
+        }
+#else
+        fprintf(stderr, "start_wifi_hotspot: Wi-Fi hotspots are only supported on Linux, macOS and Windows for now\n");
+        ok = 0;
+#endif
+        if (ok) {
+            g_wireless_kind = 1;
+            free(g_wireless_ssid);
+            g_wireless_ssid = xstrdup(text);
+        }
+        free(text); free(pw);
+        return val_bool(ok);
+    }
+    if (strcmp(name, "stop_wifi_hotspot") == 0) {
+        if (e->argc != 0)
+            fail_at(line, "function 'stop_wifi_hotspot' takes 0 argument(s) but %d were given", e->argc);
+        int ok = 0;
+#if defined(__linux__)
+        {
+            char *down[] = {"nmcli", "connection", "down", "id", "rolang-hotspot", NULL};
+            (void)wireless_run(down);
+            ok = !wireless_hotspot_active();
+        }
+#elif defined(__APPLE__)
+        {
+            char *off[] = {"/usr/sbin/networksetup", "-setairportpower", "en0", "off", NULL};
+            char *on[] = {"/usr/sbin/networksetup", "-setairportpower", "en0", "on", NULL};
+            ok = wireless_run(off) == 0;
+            (void)wireless_run(on);
+        }
+#elif defined(_WIN32)
+        ok = wireless_system_ok("netsh wlan stop hostednetwork");
+#else
+        fprintf(stderr, "stop_wifi_hotspot: not supported on this platform\n");
+        ok = 0;
+#endif
+        return val_bool(ok);
+    }
+    if (strcmp(name, "wifi_hotspot_active") == 0) {
+        if (e->argc != 0)
+            fail_at(line, "function 'wifi_hotspot_active' takes 0 argument(s) but %d were given", e->argc);
+        return val_bool(wireless_hotspot_active());
+    }
+    if (strcmp(name, "set_bluetooth_discoverable") == 0) {
+        if (e->argc != 1)
+            fail_at(line, "function 'set_bluetooth_discoverable' takes 1 argument(s) but %d were given", e->argc);
+        Value a = eval_expr(e->args[0], fr);
+        if (a.type != VT_BOOL) {
+            val_free(&a);
+            fail_at_code(4, line, "error[type]: set_bluetooth_discoverable expects a bool, got %s",
+                         val_type_name(a.type));
+        }
+        int onoff = a.b;
+        val_free(&a);
+        int ok = 0;
+#if defined(__linux__)
+        {
+            char *disc[] = {"bluetoothctl", "discoverable", onoff ? "on" : "off", NULL};
+            ok = wireless_run(disc) == 0;
+            if (!ok)
+                fprintf(stderr, "set_bluetooth_discoverable: could not %s discoverable mode "
+                                "(BlueZ is required)\n", onoff ? "enable" : "disable");
+        }
+#elif defined(__APPLE__)
+        {
+            char *disc[] = {"blueutil", "--discoverable", onoff ? "on" : "off", NULL};
+            ok = wireless_run(disc) == 0;
+            if (!ok)
+                fprintf(stderr, "set_bluetooth_discoverable: install blueutil (brew install blueutil) "
+                                "to toggle discoverable mode on macOS\n");
+        }
+#else
+        fprintf(stderr, "set_bluetooth_discoverable: not supported on this platform yet\n");
+        ok = 0;
+#endif
+        return val_bool(ok);
+    }
+    /* bluetooth_name() */
+    if (e->argc != 0)
+        fail_at(line, "function 'bluetooth_name' takes 0 argument(s) but %d were given", e->argc);
+    char *result = xstrdup("");
+#if defined(__linux__)
+    {
+        char *out = wireless_capture("bluetoothctl show 2>/dev/null");
+        const char *alias = strstr(out, "Alias:");
+        const char *nm = strstr(out, "Name:");
+        const char *src = alias ? alias + 6 : nm ? nm + 5 : NULL;
+        if (src) {
+            while (*src == ' ' || *src == '\t') src++;
+            const char *eol = strchr(src, '\n');
+            free(result);
+            result = eol ? xstrndup(src, (size_t)(eol - src)) : xstrdup(src);
+        }
+        free(out);
+    }
+#elif defined(__APPLE__)
+    {
+        char *out = wireless_capture("blueutil --info 2>/dev/null");
+        const char *nm = strstr(out, "name:");
+        if (nm) {
+            const char *src = nm + 5;
+            while (*src == ' ') src++;
+            const char *eol = strchr(src, '\n');
+            free(result);
+            result = eol ? xstrndup(src, (size_t)(eol - src)) : xstrdup(src);
+        }
+        free(out);
+    }
+#endif
+    return val_string_take(result);
 }
 
 static Value eval_ex_call(Expr *e, Frame *fr) {
@@ -14108,6 +14385,112 @@ static Value eval_expr(Expr *e, Frame *fr) {
                 }
             }
             Value base = eval_expr(e->left, fr);
+            if (base.type == VT_BOOL && strcmp(e->name, "create_password") == 0) {
+                /* Chained password on a name_and_start_* result:
+                   name_and_start_wifi("SSID").create_password("pw") */
+                if (e->argc != 1) {
+                    val_free(&base);
+                    fail_at(e->line, "function 'create_password' takes 1 argument(s) but %d were given", e->argc);
+                }
+                int started = base.b;
+                val_free(&base);
+                Value pwv = eval_expr(e->args[0], fr);
+                if (pwv.type != VT_STRING || !pwv.s) {
+                    val_free(&pwv);
+                    fail_at_code(4, e->line, "error[type]: create_password expects a string password");
+                }
+                char *pw = xstrdup(pwv.s);
+                val_free(&pwv);
+                int ok = 0;
+                if (!started) {
+                    ok = 0;
+                } else if (g_wireless_kind == 1) {
+                    if (!pw[0]) {
+                        ok = 1;   /* optional password: hotspot stays open */
+                    } else if (!wireless_password_ok(pw)) {
+                        fprintf(stderr, "start_wifi_hotspot: invalid password (empty for an open network, or 8-63 printable characters)\n");
+                        ok = 0;
+                    } else {
+                        /* restart the hotspot with WPA2-PSK */
+#if defined(__linux__)
+                        {
+                            char *del[] = {"nmcli", "connection", "delete", "id", "rolang-hotspot", NULL};
+                            char *add[] = {"nmcli", "connection", "add", "type", "wifi",
+                                           "con-name", "rolang-hotspot", "ssid", g_wireless_ssid, "mode", "ap",
+                                           "ipv4.method", "shared", "ipv6.method", "disabled",
+                                           "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", pw, NULL};
+                            char *up[] = {"nmcli", "connection", "up", "rolang-hotspot", NULL};
+                            (void)wireless_run(del);
+                            ok = wireless_run(add) == 0 && wireless_run(up) == 0;
+                            if (!ok)
+                                fprintf(stderr, "start_wifi_hotspot: could not start hotspot '%s' "
+                                                "(NetworkManager, a Wi-Fi adapter with AP mode, and permission "
+                                                "to manage connections are required)\n",
+                                        g_wireless_ssid ? g_wireless_ssid : "");
+                        }
+#elif defined(__APPLE__)
+                        {
+                            char *argv2[10];
+                            int n = 0;
+                            argv2[n++] = "/usr/sbin/networksetup";
+                            argv2[n++] = "-createadhocnetwork";
+                            argv2[n++] = "en0";
+                            argv2[n++] = g_wireless_ssid;
+                            argv2[n++] = "6";
+                            argv2[n++] = "WPA2";
+                            argv2[n++] = pw;
+                            argv2[n] = NULL;
+                            ok = wireless_run(argv2) == 0;
+                        }
+#elif defined(_WIN32)
+                        {
+                            char cmd[1024];
+                            snprintf(cmd, sizeof cmd, "netsh wlan set hostednetwork mode=allow ssid=\"%s\" key=\"%s\" keyUsage=persistent",
+                                     g_wireless_ssid ? g_wireless_ssid : "", pw);
+                            ok = wireless_system_ok(cmd) &&
+                                 wireless_system_ok("netsh wlan start hostednetwork");
+                        }
+#else
+                        ok = 0;
+#endif
+                    }
+                } else if (g_wireless_kind == 2) {
+                    if (!pw[0]) {
+                        ok = 1;   /* optional PIN: none set */
+                    } else {
+                        size_t len = strlen(pw);
+                        int digits = len >= 4 && len <= 6;
+                        for (size_t i = 0; digits && i < len; i++)
+                            if (pw[i] < '0' || pw[i] > '9') digits = 0;
+                        if (!digits) {
+                            fprintf(stderr, "create_password: Bluetooth PIN must be 4-6 digits (or empty for no PIN)\n");
+                            ok = 0;
+                        }
+#if defined(__linux__)
+                        else {
+                            char *disc[] = {"bluetoothctl", "discoverable", "on", NULL};
+                            char *pair[] = {"bluetoothctl", "pairable", "on", NULL};
+                            ok = wireless_run(disc) == 0 && wireless_run(pair) == 0;
+                        }
+#elif defined(__APPLE__)
+                        else {
+                            char *disc[] = {"blueutil", "--discoverable", "on", NULL};
+                            ok = wireless_run(disc) == 0;
+                        }
+#else
+                        else {
+                            fprintf(stderr, "create_password: not supported on this platform yet\n");
+                            ok = 0;
+                        }
+#endif
+                    }
+                } else {
+                    fprintf(stderr, "create_password: no wifi/blues radio was started\n");
+                    ok = 0;
+                }
+                free(pw);
+                return val_bool(ok);
+            }
             if (base.type == VT_RESULT && base.res) {
                 if (strcmp(e->name, "unwrap") == 0) {
                     if (e->argc != 0)
@@ -14685,6 +15068,12 @@ static Value eval_expr(Expr *e, Frame *fr) {
             if (strcmp(e->name, "name_and_start_wifi") == 0 ||
                 strcmp(e->name, "name_and_start_blues") == 0)
                 return eval_wireless_call(e, fr);
+            if (strcmp(e->name, "start_wifi_hotspot") == 0 ||
+                strcmp(e->name, "stop_wifi_hotspot") == 0 ||
+                strcmp(e->name, "wifi_hotspot_active") == 0 ||
+                strcmp(e->name, "set_bluetooth_discoverable") == 0 ||
+                strcmp(e->name, "bluetooth_name") == 0)
+                return eval_wireless_extra(e, fr);
             if (strcmp(e->name, "hostname") == 0) {
                 char hbuf[256];
                 hbuf[0] = 0;
@@ -15216,6 +15605,8 @@ static TokType compound_op_to_binary(TokType op) {
 typedef struct {
     char *file;
     int line;
+    char *condition;   /* NULL = unconditional */
+    int temporary;     /* run-to-cursor: removed when hit */
 } DebugBreakpoint;
 
 #define DEBUG_MAX_BREAKPOINTS 256
@@ -15258,14 +15649,23 @@ static DebugBreakpoint *debug_find_breakpoint(const char *file, int line) {
     return NULL;
 }
 
-static void debug_add_breakpoint(const char *file, int line) {
+static DebugBreakpoint *debug_add_breakpoint(const char *file, int line,
+                                             const char *condition, int temporary) {
     if (!file || !file[0] || line <= 0 || g_dbg_breakpoint_count >= DEBUG_MAX_BREAKPOINTS)
-        return;
-    if (debug_find_breakpoint(file, line))
-        return;
-    g_dbg_breakpoints[g_dbg_breakpoint_count].file = xstrdup(file);
-    g_dbg_breakpoints[g_dbg_breakpoint_count].line = line;
-    ++g_dbg_breakpoint_count;
+        return NULL;
+    DebugBreakpoint *existing = debug_find_breakpoint(file, line);
+    if (existing) {
+        free(existing->condition);
+        existing->condition = condition && condition[0] ? xstrdup(condition) : NULL;
+        if (temporary) existing->temporary = 1;
+        return existing;
+    }
+    DebugBreakpoint *bp = &g_dbg_breakpoints[g_dbg_breakpoint_count++];
+    bp->file = xstrdup(file);
+    bp->line = line;
+    bp->condition = condition && condition[0] ? xstrdup(condition) : NULL;
+    bp->temporary = temporary;
+    return bp;
 }
 
 static void debug_remove_breakpoint(const char *file, int line) {
@@ -15273,6 +15673,7 @@ static void debug_remove_breakpoint(const char *file, int line) {
         if (g_dbg_breakpoints[i].line == line
             && debug_path_equal(g_dbg_breakpoints[i].file, file)) {
             free(g_dbg_breakpoints[i].file);
+            free(g_dbg_breakpoints[i].condition);
             memmove(&g_dbg_breakpoints[i], &g_dbg_breakpoints[i + 1],
                     sizeof(DebugBreakpoint) * (size_t)(g_dbg_breakpoint_count - i - 1));
             --g_dbg_breakpoint_count;
@@ -15289,11 +15690,17 @@ static void debug_load_breakpoints(void) {
     while (line && *line) {
         char *next = strchr(line, '\n');
         if (next) *next++ = '\0';
+        char *tab = strchr(line, '\t');
+        const char *condition = NULL;
+        if (tab) {
+            *tab = '\0';
+            condition = tab + 1;
+        }
         char *colon = strrchr(line, ':');
         if (colon) {
             *colon = '\0';
             int number = atoi(colon + 1);
-            if (number > 0) debug_add_breakpoint(line, number);
+            if (number > 0) debug_add_breakpoint(line, number, condition, 0);
         }
         line = next;
     }
@@ -15367,7 +15774,40 @@ static void debug_send_variables_event(Frame *fr) {
 
 static Expr *repl_try_parse_expr(const char *src);
 
-static void debug_pause(const char *reason, Stmt *s, Frame *fr) {
+static int debug_condition_true(const char *condition, Frame *fr) {
+    Expr *e = repl_try_parse_expr(condition);
+    if (!e) return 0;
+    jmp_buf jb;
+    jmp_buf *save_trap = g_diag_trap;
+    g_diag_trap = &jb;
+    if (setjmp(jb) != 0) {
+        g_diag_trap = save_trap;
+        return 0;
+    }
+    Frame ef;
+    if (fr) {
+        ef = *fr;
+    } else {
+        memset(&ef, 0, sizeof ef);
+        ef.scope = g_global_scope;
+        ef.ret_val = val_void();
+    }
+    Value v = eval_expr(e, &ef);
+    g_diag_trap = save_trap;
+    int truth = 0;
+    switch (v.type) {
+        case VT_BOOL: truth = v.b; break;
+        case VT_INT:
+        case VT_CHAR: truth = v.i != 0; break;
+        case VT_FLOAT: truth = v.f != 0; break;
+        case VT_STRING: truth = v.s && v.s[0]; break;
+        default: truth = 0;
+    }
+    val_free(&v);
+    return truth;
+}
+
+static void debug_pause(const char *reason, Stmt *s, Frame *fr, const char *condition) {
     const char *file = (fr && fr->debug_file) ? fr->debug_file : g_entry_path;
     fputs("@@RODEBUG {\"event\":\"stopped\",\"reason\":", stderr);
     json_escape(stderr, reason);
@@ -15377,6 +15817,10 @@ static void debug_pause(const char *reason, Stmt *s, Frame *fr) {
     debug_emit_stack(fr);
     fputs(",\"variables\":", stderr);
     debug_emit_variables(fr);
+    if (condition && condition[0]) {
+        fputs(",\"condition\":", stderr);
+        json_escape(stderr, condition);
+    }
     fputs("}\n", stderr);
     fflush(stderr);
 
@@ -15454,14 +15898,31 @@ static void debug_pause(const char *reason, Stmt *s, Frame *fr) {
         if (strncmp(command, "break ", 6) == 0 || strncmp(command, "clear ", 6) == 0) {
             const int add = command[0] == 'b';
             char *arg = command + 6;
+            char *tab = strchr(arg, '\t');
+            const char *condition = NULL;
+            if (tab) {
+                *tab = '\0';
+                condition = tab + 1;
+            }
             char *colon = strrchr(arg, ':');
             if (colon) {
                 *colon = '\0';
                 int number = atoi(colon + 1);
-                if (add) debug_add_breakpoint(arg, number);
+                if (add) debug_add_breakpoint(arg, number, condition, 0);
                 else debug_remove_breakpoint(arg, number);
             }
             continue;
+        }
+        if (strncmp(command, "runTo ", 6) == 0) {
+            char *arg = command + 6;
+            char *colon = strrchr(arg, ':');
+            if (colon) {
+                *colon = '\0';
+                int number = atoi(colon + 1);
+                if (number > 0) debug_add_breakpoint(arg, number, NULL, 1);
+            }
+            g_dbg_step_mode = 0;
+            break;
         }
         if (strcmp(command, "quit") == 0 || strcmp(command, "disconnect") == 0)
             exit(0);
@@ -15474,7 +15935,16 @@ static void debug_before_stmt(Stmt *s, Frame *fr) {
     if (s->kind == ST_BLOCK || s->kind == ST_EMPTY) return;
     fr->debug_line = s->line;
     const char *file = fr->debug_file ? fr->debug_file : g_entry_path;
-    int hit = debug_find_breakpoint(file, s->line) != NULL;
+    DebugBreakpoint *bp = debug_find_breakpoint(file, s->line);
+    int hit = 0;
+    char *hit_condition = NULL;
+    if (bp) {
+        hit = !bp->condition || debug_condition_true(bp->condition, fr);
+        if (hit) {
+            if (bp->condition) hit_condition = xstrdup(bp->condition);
+            if (bp->temporary) debug_remove_breakpoint(bp->file, bp->line);
+        }
+    }
     int step = 0;
     if (g_dbg_step_mode == 1)
         step = g_dbg_frame_count <= g_dbg_step_depth;
@@ -15482,8 +15952,10 @@ static void debug_before_stmt(Stmt *s, Frame *fr) {
         step = 1;
     else if (g_dbg_step_mode == 3)
         step = g_dbg_frame_count < g_dbg_step_depth;
-    if (hit || step)
-        debug_pause(hit ? "breakpoint" : "step", s, fr);
+    if (hit || step) {
+        debug_pause(hit ? "breakpoint" : "step", s, fr, hit_condition);
+        free(hit_condition);
+    }
 }
 
 static int exec_stmt(Stmt *s, Frame *fr) {
@@ -17993,6 +18465,16 @@ static void validate_expr(Expr *e) {
     if (e->kind == EX_CALL && strcmp(e->name, "name_and_start_blues") == 0 && !g_prog->imported_blues)
         fail_at(e->line, "'name_and_start_blues' needs the blues import; add this line at the top of the file:\n"
                          "    rolang::import::<blues>");
+    if (e->kind == EX_CALL &&
+        (strcmp(e->name, "start_wifi_hotspot") == 0 || strcmp(e->name, "stop_wifi_hotspot") == 0 ||
+         strcmp(e->name, "wifi_hotspot_active") == 0) && !g_prog->imported_wifi)
+        fail_at(e->line, "'%s' needs the wifi import; add this line at the top of the file:\n"
+                         "    rolang::import::<wifi>", e->name);
+    if (e->kind == EX_CALL &&
+        (strcmp(e->name, "set_bluetooth_discoverable") == 0 || strcmp(e->name, "bluetooth_name") == 0) &&
+        !g_prog->imported_blues)
+        fail_at(e->line, "'%s' needs the blues import; add this line at the top of the file:\n"
+                         "    rolang::import::<blues>", e->name);
     if (e->kind == EX_CALL && strcmp(e->name, "hostname") == 0 && !g_prog->imported_socket)
         fail_at(e->line, "'hostname' needs the socket import; add this line at the top of the file:\n"
                          "    rolang::import::<socket>");
@@ -19390,6 +19872,42 @@ static char *ct_check_expr(Expr *e) {
                 ct_check_assignable_c(at[0], "string", e->line, e->col, "argument");
                 return xstrdup("bool");
             }
+            if (strcmp(e->name, "start_wifi_hotspot") == 0 || strcmp(e->name, "stop_wifi_hotspot") == 0 ||
+                strcmp(e->name, "wifi_hotspot_active") == 0 ||
+                strcmp(e->name, "set_bluetooth_discoverable") == 0 ||
+                strcmp(e->name, "bluetooth_name") == 0) {
+                int is_wifi_fn = strcmp(e->name, "set_bluetooth_discoverable") != 0 &&
+                                 strcmp(e->name, "bluetooth_name") != 0;
+                if (is_wifi_fn && !g_prog->imported_wifi)
+                    fail_at(e->line, "'%s' needs the wifi import; add this line at the top of the file:\n"
+                                     "    rolang::import::<wifi>", e->name);
+                if (!is_wifi_fn && !g_prog->imported_blues)
+                    fail_at(e->line, "'%s' needs the blues import; add this line at the top of the file:\n"
+                                     "    rolang::import::<blues>", e->name);
+                if (strcmp(e->name, "start_wifi_hotspot") == 0) {
+                    if (e->argc != 2)
+                        fail_at(e->line, "function 'start_wifi_hotspot' takes 2 argument(s) but %d were given", e->argc);
+                    char **at = ct_check_args(e);
+                    ct_check_assignable_c(at[0], "string", e->line, e->col, "argument");
+                    ct_check_assignable_c(at[1], "string", e->line, e->col, "argument");
+                    return xstrdup("bool");
+                }
+                if (strcmp(e->name, "stop_wifi_hotspot") == 0 || strcmp(e->name, "wifi_hotspot_active") == 0) {
+                    if (e->argc != 0)
+                        fail_at(e->line, "function '%s' takes 0 argument(s) but %d were given", e->name, e->argc);
+                    return xstrdup("bool");
+                }
+                if (strcmp(e->name, "set_bluetooth_discoverable") == 0) {
+                    if (e->argc != 1)
+                        fail_at(e->line, "function 'set_bluetooth_discoverable' takes 1 argument(s) but %d were given", e->argc);
+                    char **at = ct_check_args(e);
+                    ct_check_assignable_c(at[0], "bool", e->line, e->col, "argument");
+                    return xstrdup("bool");
+                }
+                if (e->argc != 0)
+                    fail_at(e->line, "function 'bluetooth_name' takes 0 argument(s) but %d were given", e->argc);
+                return xstrdup("string");
+            }
             if (strcmp(e->name, "hostname") == 0) {
                 if (!g_prog->imported_socket)
                     fail_at(e->line, "'hostname' needs the socket import; add this line at the top of the file:\n"
@@ -19765,6 +20283,13 @@ static char *ct_check_expr(Expr *e) {
                 }
                 fail_at(e->line, "Result has no method '%s' (use .unwrap(), or the fields "
                                  "ok, kind, message, value)", e->name);
+            }
+            if (strcmp(bt, "bool") == 0 && strcmp(e->name, "create_password") == 0) {
+                if (e->argc != 1)
+                    fail_at(e->line, "function 'create_password' takes 1 argument(s) but %d were given", e->argc);
+                char **at2 = ct_check_args(e);
+                ct_check_assignable_c(at2[0], "string", e->line, e->col, "argument");
+                return xstrdup("bool");
             }
             if (!find_class(bt) && !find_iface(bt))
                 fail_at_code(4, e->line, "error[type]: cannot call method '%s' on a %s value "
@@ -24245,8 +24770,8 @@ static void lsp_emit_completions(StrBuf *sb, const char *txt) {
         {"json", 14, {"to json", "from json", "read json file", "write json file", NULL}},
         {"thread/multiproc/asyncio", 14, {"start thread", "start process", "start task", "wait for", "gather jobs", NULL}},
         {"time", 14, {"now", "monotonic", "performance counter", "process time", "thread time", "format time", "parse time", "readable time", NULL}},
-        {"wifi", 3, {"name_and_start_wifi", NULL}},
-        {"blues", 3, {"name_and_start_blues", NULL}},
+        {"wifi", 3, {"name_and_start_wifi", "start_wifi_hotspot", "stop_wifi_hotspot", "wifi_hotspot_active", NULL}},
+        {"blues", 3, {"name_and_start_blues", "set_bluetooth_discoverable", "bluetooth_name", NULL}},
         {"esp32", 14, {"pin", "led", "serial", "i2c", "spi", "wifi", "bluetooth", NULL}},
         {"arduino", 14, {"pin", "led", "serial", "i2c", "spi", "pwm", "adc", NULL}},
         {"raspberrypi", 14, {"pin", "led", "serial", "i2c", "spi", "gpio", NULL}},
@@ -24438,6 +24963,11 @@ static void lsp_emit_signature_help(StrBuf *sb, const char *txt, size_t cursor) 
         {"readln", "readln() -> str", {NULL}},
         {"name_and_start_wifi", "name_and_start_wifi(name: str) -> bool", {"name: str", NULL}},
         {"name_and_start_blues", "name_and_start_blues(name: str) -> bool", {"name: str", NULL}},
+        {"start_wifi_hotspot", "start_wifi_hotspot(name: str, password: str) -> bool", {"name: str", "password: str", NULL}},
+        {"stop_wifi_hotspot", "stop_wifi_hotspot() -> bool", {NULL}},
+        {"wifi_hotspot_active", "wifi_hotspot_active() -> bool", {NULL}},
+        {"set_bluetooth_discoverable", "set_bluetooth_discoverable(on: bool) -> bool", {"on: bool", NULL}},
+        {"bluetooth_name", "bluetooth_name() -> string", {NULL}},
         {"hostname", "hostname() -> string", {NULL}},
         {"parse_i64", "parse_i64(s: str) -> Result[i64,parse]", {"s: str", NULL}},
         {"parse_f64", "parse_f64(s: str) -> Result[f64,parse]", {"s: str", NULL}},
@@ -25668,8 +26198,8 @@ static void print_usage(FILE *out) {
         "    rolang::import::<json>       enables to json/from json/read json file/write json file statements\n",
         "    rolang::import::<thread/multiproc/asyncio> enables start thread/process/task, locks, queues\n",
         "    rolang::import::<time>       enables now/monotonic/performance counter/format time statements\n"
-        "    rolang::import::<wifi>       enables name_and_start_wifi(name) hotspot creation (Linux)\n"
-        "    rolang::import::<blues>      enables name_and_start_blues(name) Bluetooth naming (Linux)\n",
+        "    rolang::import::<wifi>       enables name_and_start_wifi/start_wifi_hotspot/stop_wifi_hotspot/wifi_hotspot_active\n"
+        "    rolang::import::<blues>      enables name_and_start_blues/set_bluetooth_discoverable/bluetooth_name\n",
         ROLANG_VERSION);
 }
 

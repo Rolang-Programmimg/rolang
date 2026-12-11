@@ -1403,6 +1403,39 @@ See [`examples/time.ro`](examples/time.ro).
 
 ---
 
+### Wi-Fi and Bluetooth (the `wifi` and `blues` imports)
+
+Name and start *this machine's* radios — a hotspot with your
+SSID and Bluetooth under your own name:
+
+```ro
+rolang::import::<wifi>
+rolang::import::<blues>
+rolang::import::<quickprt>
+
+stack->main() {
+    prt_("hotspot={}", name_and_start_wifi("Home Net").create_password("password123"));
+    prt_("bluetooth={}", name_and_start_blues("My Blues").create_password("1234"));
+    prt_("still up={}", wifi_hotspot_active());
+  }
+}
+```
+
+`name_and_start_wifi(name)` starts an open hotspot;
+`.create_password(pw)` chains on a WPA2 password (`""` keeps it
+open). `start_wifi_hotspot(name, password)`, `stop_wifi_hotspot()`
+and `wifi_hotspot_active()` manage the same hotspot directly.
+`name_and_start_blues(name)` powers Bluetooth on, sets its alias
+and makes it discoverable/pairable; `.create_password(pin)`
+validates a 4-6 digit PIN (`""` = none). Also
+`set_bluetooth_discoverable(on)` and `bluetooth_name()`.
+Linux (NetworkManager/BlueZ) is fully supported — shared
+hotspots need the `dnsmasq` package; macOS/Windows are
+best-effort and say so when they cannot. See
+[`examples/wifi_blues.ro`](examples/wifi_blues.ro).
+
+---
+
 ### Flipper Zero and Flipper One (the `flipper` mod)
 
 `rolang::mod::<flipper>` brings two device blocks. Like the

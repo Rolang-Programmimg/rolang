@@ -164,6 +164,49 @@ else
     bad "wifi/blues imports work in compiled binaries"
     cat "$TMP/err.txt"
 fi
+cat > "$TMP/wifinew.ro" <<'EOF2'
+rolang::import::<wifi>
+rolang::import::<blues>
+rolang::import::<quickprt>
+stack->main() {
+    prt_("chain={}", name_and_start_wifi("LabNet").create_password("password123"));
+    prt_("open={}", name_and_start_wifi("LabNet").create_password(""));
+    prt_("start={}", start_wifi_hotspot("OfficeNet", "password999"));
+    prt_("active={}", wifi_hotspot_active());
+    prt_("stop={}", stop_wifi_hotspot());
+    prt_("bchain={}", name_and_start_blues("My Blues").create_password("1234"));
+    prt_("badpin={}", name_and_start_blues("My Blues").create_password("12"));
+    prt_("disc={}", set_bluetooth_discoverable(true));
+    prt_("btname='{}'", bluetooth_name());
+  }
+}
+EOF2
+: > "$WIRELESS_LOG"
+if PATH="$TMP/fakebin:$PATH" "$BIN" run "$TMP/wifinew.ro" >"$TMP/out.txt" 2>"$TMP/err.txt" \
+   && grep -qF 'chain=true' "$TMP/out.txt" && grep -qF 'open=true' "$TMP/out.txt" \
+   && grep -qF 'start=true' "$TMP/out.txt" && grep -qF 'stop=true' "$TMP/out.txt" \
+   && grep -qF 'bchain=true' "$TMP/out.txt" && grep -qF 'badpin=false' "$TMP/out.txt" \
+   && grep -qF 'disc=true' "$TMP/out.txt" && grep -qF "btname=''" "$TMP/out.txt" \
+   && grep -qF 'wifi-sec.psk password123' "$WIRELESS_LOG" \
+   && grep -qF 'wifi-sec.psk password999' "$WIRELESS_LOG" \
+   && grep -qF 'connection down id rolang-hotspot' "$WIRELESS_LOG"; then
+    pass "wifi/blues: chained create_password + start/stop/status/discoverable/name (fake tools)"
+else
+    bad "wifi/blues: new API (interp)"
+    cat "$TMP/err.txt" "$TMP/out.txt" "$WIRELESS_LOG" 2>/dev/null
+fi
+cp "$TMP/out.txt" "$TMP/wifinew_i.out"; cp "$WIRELESS_LOG" "$TMP/wifinew_i.log"
+if PATH="$TMP/fakebin:$PATH" "$BIN" compile "$TMP/wifinew.ro" -o "$TMP/wifinew-bin" >"$TMP/out.txt" 2>"$TMP/err.txt" \
+   && : > "$WIRELESS_LOG" \
+   && PATH="$TMP/fakebin:$PATH" "$TMP/wifinew-bin" >"$TMP/out.txt" 2>"$TMP/err.txt" \
+   && diff -q "$TMP/out.txt" "$TMP/wifinew_i.out" >/dev/null \
+   && diff -q "$WIRELESS_LOG" "$TMP/wifinew_i.log" >/dev/null; then
+    pass "wifi/blues: new API identical in compiled binaries"
+else
+    bad "wifi/blues: new API (native parity)"
+    cat "$TMP/err.txt" 2>/dev/null; diff "$TMP/out.txt" "$TMP/wifinew_i.out" 2>/dev/null | head -5
+fi
+
 cat > "$TMP/wifibadname.ro" <<'EOF'
 rolang::import::<wifi>
 rolang::import::<quickprt>
