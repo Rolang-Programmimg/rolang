@@ -9,6 +9,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p /tmp/opencode 2>/dev/null || true
+# GNU timeout is absent on macOS; fall back to running without a cap.
+if ! command -v timeout >/dev/null 2>&1; then
+    timeout() { shift; "$@"; }
+fi
 
 failures=0
 
@@ -2499,7 +2503,7 @@ EOF
 "$TMP/sys_main.bin" one two >"$TMP/sys_n.out" 2>"$TMP/sys_n.err"; syne=$?
 if [ "$syie" = "$syne" ] && diff -q "$TMP/sys_i.out" "$TMP/sys_n.out" >/dev/null \
    && diff -q "$TMP/sys_i.err" "$TMP/sys_n.err" >/dev/null \
-   && grep -q "platform=linux" "$TMP/sys_i.out" \
+   && grep -qE "platform=(linux|darwin|macos|windows)" "$TMP/sys_i.out" \
    && grep -q "args=\[one, two\]" "$TMP/sys_i.out" \
    && grep -q "run code=3" "$TMP/sys_i.out"; then
     pass "systemproc: platform/args/env/paths/run interp==native"
@@ -3297,7 +3301,7 @@ let arr:=[1,2,3];
 prt_("{} {} {} {}",x,ok,f(41),arr[1]);
 }}
 EOF
-sed -i '/struct_placeholder_never/d' "$TMP/fmt_space_in.ro"
+sed '/struct_placeholder_never/d' "$TMP/fmt_space_in.ro" > "$TMP/fmt_space_in.tmp" && mv "$TMP/fmt_space_in.tmp" "$TMP/fmt_space_in.ro"
 cat > "$TMP/fmt_space_expected.ro" <<'EOF'
 rolang::import::<quickprt>
 build-> f<T>(xs: [T]) -> T { return xs[0]; }}

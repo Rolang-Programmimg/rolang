@@ -11210,6 +11210,8 @@ static void sql_load(void) {
     memset(&g_sql, 0, sizeof g_sql);
     g_sql.handle = dlopen("libsqlite3.so.0", RTLD_NOW);
     if (!g_sql.handle) g_sql.handle = dlopen("libsqlite3.so", RTLD_NOW);
+    if (!g_sql.handle) g_sql.handle = dlopen("libsqlite3.dylib", RTLD_NOW);
+    if (!g_sql.handle) g_sql.handle = dlopen("/usr/lib/libsqlite3.dylib", RTLD_NOW);
     if (!g_sql.handle)
         sql_die("state", "could not load libsqlite3");
 #define SQL_SYM(field, sym) do { \
@@ -11559,6 +11561,10 @@ static void hash_load(void) {
     memset(&g_hashapi, 0, sizeof g_hashapi);
     g_hashapi.handle = dlopen("libcrypto.so.3", RTLD_NOW);
     if (!g_hashapi.handle) g_hashapi.handle = dlopen("libcrypto.so", RTLD_NOW);
+    if (!g_hashapi.handle) g_hashapi.handle = dlopen("libcrypto.dylib", RTLD_NOW);
+    if (!g_hashapi.handle) g_hashapi.handle = dlopen("/usr/lib/libcrypto.dylib", RTLD_NOW);
+    if (!g_hashapi.handle) g_hashapi.handle = dlopen("/opt/homebrew/lib/libcrypto.dylib", RTLD_NOW);
+    if (!g_hashapi.handle) g_hashapi.handle = dlopen("/usr/local/lib/libcrypto.dylib", RTLD_NOW);
     if (!g_hashapi.handle)
         hash_die("state", "could not load libcrypto");
 #define HASH_SYM(field, sym) do { \
