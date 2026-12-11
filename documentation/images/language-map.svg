@@ -13,8 +13,8 @@
 <line x1="190" y1="134" x2="190" y2="186" stroke="#17323f" stroke-width="2" marker-end="url(#arr)"/>
 <rect x="380" y="190" width="320" height="96" rx="10" fill="#d9efee" stroke="#0e7c7b" stroke-width="2"/>
 <text x="540.0" y="243.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="15" font-weight="bold" fill="#17323f">Data &amp; systems</text>
-<text x="540" y="236" text-anchor="middle" font-family="Verdana, sans-serif" font-size="14" fill="#17323f">json · hashit · sql</text>
-<text x="540" y="270" text-anchor="middle" font-family="Verdana, sans-serif" font-size="14" fill="#17323f">socket · systemproc</text>
+<text x="540" y="236" text-anchor="middle" font-family="Verdana, sans-serif" font-size="14" fill="#17323f">json · hashit · sql · wifi</text>
+<text x="540" y="270" text-anchor="middle" font-family="Verdana, sans-serif" font-size="14" fill="#17323f">socket · systemproc · blues</text>
 <line x1="540" y1="134" x2="540" y2="186" stroke="#17323f" stroke-width="2" marker-end="url(#arr)"/>
 <rect x="730" y="190" width="320" height="96" rx="10" fill="#d9efee" stroke="#0e7c7b" stroke-width="2"/>
 <text x="890.0" y="243.0" text-anchor="middle" font-family="Verdana, sans-serif" font-size="15" font-weight="bold" fill="#17323f">Apps &amp; intelligence</text>

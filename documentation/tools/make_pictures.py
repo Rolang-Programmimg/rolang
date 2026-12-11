@@ -69,7 +69,7 @@ def language_map():
         fill=AMBER_LT, stroke=AMBER)
     cols = [
         ("Print, errors &amp; I/O", "quickprt · errors · io\nfilesys · linux", TEAL_LT),
-        ("Data &amp; systems", "json · hashit · sql\nsocket · systemproc", TEAL_LT),
+        ("Data &amp; systems", "json · hashit · sql · wifi\nsocket · systemproc · blues", TEAL_LT),
         ("Apps &amp; intelligence", "CLI · GUI · ai\nthread/multiproc/asyncio · time", TEAL_LT),
     ]
     x = 30
@@ -178,9 +178,9 @@ def megaproject():
 
 def benchmark_chart():
     data = [
-        ("C", 64.27), ("C++", 65.22), ("RoLang", 65.28), ("Rust", 68.00),
-        ("Go", 75.82), ("C#", 122.66), ("Java", 225.62), ("JavaScript", 237.79),
-        ("Python", 4902.91),
+        ("C", 62.46), ("C++", 63.70), ("RoLang", 63.28), ("Rust", 66.05),
+        ("Go", 74.37), ("C#", 110.77), ("Java", 157.74), ("JavaScript", 151.46),
+        ("Python", 2442.01),
     ]
     w, h = 1060, 520
     p = svg_begin(w, h, "Speed test: median-of-medians (log scale, lower is faster)")
@@ -216,7 +216,7 @@ def benchmark_chart():
     p.append(
         f'<text x="530" y="{top + len(data) * row_h + 52}" text-anchor="middle" '
         f'font-family="Verdana, sans-serif" font-size="13" fill="{GREY}">'
-        'Workload: fib(32) + sieve(5,000,000) + 600×600 Mandelbrot · 3 rounds × 11 processes · RoLang ranked #2, #3, #1</text>')
+        'Workload: fib(32) + sieve(5,000,000) + 600×600 Mandelbrot · 3 rounds × 11 processes · RoLang ranked #3, #2, #1</text>')
     save("benchmark.svg", p, w, h)
 
 

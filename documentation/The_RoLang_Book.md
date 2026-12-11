@@ -1074,7 +1074,7 @@ and `examples/flipper_one.ro`.
 ## Chapter 6 — The megaproject: everything at once
 
 [`examples/megaproject/main.ro`](../examples/megaproject/main.ro)
-is a large systems program that uses **all fifteen imports, all
+is a large systems program that uses **all seventeen imports, all
 five mods, and a local module** (`./report`) in one program:
 configuration from JSON, hashing, SQLite, a socket loopback
 between a worker thread and the main thread, threads/processes/
@@ -1114,14 +1114,15 @@ emitter (`src/emit.c`) for `rolang compile`. The checker runs
 before *both* engines, and the test suite treats
 stdout/stderr/exit-code equality between them as a hard rule:
 
-- **242 suite tests** (`make test`) — language, every
+- **254 suite tests** (`make test`) — language, every
   import/mod, error cases, and compile-parity for every example.
 - **Seeded parity fuzzing** (`tests/fuzz_parity.py`) — hundreds
   of generated programs across integer widths, floats, strings,
   classes, `Result`/`?` and error exits; latest spot check:
   60/60 agreeing (seed 20261211).
 - **Ten programs per import and mod** (`tests/run_ten_each.py`) —
-  190 programs, each run interpreted and compiled; all 190 agree.
+  227 programs across 22 areas, each run interpreted and compiled;
+  all 227 agree.
 
 ### The speed test
 
@@ -1135,18 +1136,18 @@ three rounds two minutes apart
 
 | # | Language | Mode | Median-of-medians |
 |---|----------|------|-------------------|
-| 1 | C | `cc -O3` | 64.3 ms |
-| 2 | C++ | `c++ -O3` | 65.2 ms |
-| 3 | **RoLang** | `rolang compile -O3` | **65.3 ms** |
-| 4 | Rust | `rustc -O3` | 68.0 ms |
-| 5 | Go | `go build` | 75.8 ms |
-| 6 | C# | dotnet Release, cold JIT | 122.7 ms |
-| 7 | Java | javac + java, cold JIT | 225.6 ms |
-| 8 | JavaScript | Node, cold JIT | 237.8 ms |
-| 9 | Python | script | 4902.9 ms |
+| 1 | C | `cc -O3` | 62.5 ms |
+| 2 | **RoLang** | `rolang compile -O3` | **63.3 ms** |
+| 3 | C++ | `c++ -O3` | 63.7 ms |
+| 4 | Rust | `rustc -O3` | 66.1 ms |
+| 5 | Go | `go build` | 74.4 ms |
+| 6 | C# | dotnet Release, cold JIT | 110.8 ms |
+| 7 | JavaScript | Node, cold JIT | 151.5 ms |
+| 8 | Java | javac + java, cold JIT | 157.7 ms |
+| 9 | Python | script | 2442.0 ms |
 
-RoLang ranked **2nd, 3rd and 1st** by round — top 3 every round,
-within about a millisecond of the leader by median. The compiled
+RoLang ranked **3rd, 2nd and 1st** by round — top 3 every round,
+2nd by median-of-medians, within a millisecond of the leader. The compiled
 cluster (C, C++, Rust, Go, RoLang) trades places with machine
 load on every rerun; the full tables live in
 [`../benchmarks/README.md`](../benchmarks/README.md). The
@@ -1218,6 +1219,7 @@ Every program in [`../examples/`](../examples), with the one-line purpose from i
 | [`examples/strings.ro`](../examples/strings.ro) | strings.ro -- string methods, slicing and Unicode codepoints |
 | [`examples/systemproc.ro`](../examples/systemproc.ro) | systemproc.ro -- Python's os/sys/platform, in English (one import) |
 | [`examples/time.ro`](../examples/time.ro) | time.ro -- telling time in English (Python's time library) |
+| [`examples/wifi_blues.ro`](../examples/wifi_blues.ro) | wifi_blues.ro -- your own Wi-Fi hotspot and Bluetooth identity, in English |
 
 ## Appendix B — The full example gallery
 
@@ -4856,6 +4858,31 @@ stack->main() {
     timezone offset as tz;
     observes daylight as od;
     prt_("tz known={}", tz == tz && od == od);
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/wifi_blues.ro</code> — wifi_blues.ro -- your own Wi-Fi hotspot and Bluetooth identity, in English</summary>
+
+```ro
+// wifi_blues.ro -- your own Wi-Fi hotspot and Bluetooth identity, in English.
+// Run it with: rolang run examples/wifi_blues.ro
+// Linux (NetworkManager + BlueZ) is fully supported; macOS uses
+// networksetup/blueutil, Windows uses netsh where still supported.
+rolang::import::<wifi>
+rolang::import::<blues>
+rolang::import::<quickprt>
+
+stack->main() {
+    let open_ok: bool = name_and_start_wifi("Home Net");
+    prt_("open hotspot={}", open_ok);
+    let secured: bool = name_and_start_wifi("Home Net").create_password("password123");
+    prt_("secured hotspot={} active={}", secured, wifi_hotspot_active());
+    prt_("stopped={}", stop_wifi_hotspot());
+    let bt: bool = name_and_start_blues("My Blues").create_password("1234");
+    prt_("bluetooth={} name='{}'", bt, bluetooth_name());
+    prt_("discoverable off={}", set_bluetooth_discoverable(false));
   }
 }
 ```
