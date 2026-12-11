@@ -21,7 +21,7 @@ test: rolang
 clean:
 	rm -f rolang
 
-VERSION ?= $(shell sed -n 's/#define ROLANG_VERSION "\([^"]*\)"/\1/p' src/rolang.c | head -1)
+VERSION ?= $(shell awk '/ROLANG_VERSION/{gsub(/"/,"",$$3); print $$3; exit}' src/rolang.c)
 
 # Source tarball for distribution (no build artifacts, no .git).
 dist: rolang-$(VERSION).tar.gz

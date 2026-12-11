@@ -68,6 +68,7 @@ jobs:
           install: >-
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-make
+            make
 
       - name: Build (Windows)
         if: runner.os == 'Windows'
@@ -81,7 +82,7 @@ jobs:
       - name: Smoke test the binary
         if: runner.os != 'Windows'
         run: |
-          printf 'rolang::import::<quickprt>\nstack->main() { prt_("hi {}", 41 + 1); }\n' > /tmp/smoke.ro
+          printf 'rolang::import::<quickprt>\nstack->main() {\n    prt_(\"hi {}\", 41 + 1);\n  }\n}\n' > /tmp/smoke.ro
           ./${{ matrix.asset }} run /tmp/smoke.ro
 
       - uses: actions/upload-artifact@v4
