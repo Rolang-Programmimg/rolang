@@ -74,7 +74,9 @@
 #include <string.h>
 #include <time.h>
 #include <pthread.h>
+#ifndef _WIN32
 #include <sys/resource.h>
+#endif
 #include <signal.h>
 #ifndef _WIN32
 #include <termios.h>
@@ -26377,6 +26379,7 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
     { WSADATA wsa_data; WSAStartup(MAKEWORD(2, 2), &wsa_data); }
 #endif
+#ifndef _WIN32
     {
         struct rlimit rl;
         if (getrlimit(RLIMIT_STACK, &rl) == 0) {
@@ -26385,6 +26388,7 @@ int main(int argc, char **argv) {
             if (rl.rlim_cur < want) { rl.rlim_cur = want; setrlimit(RLIMIT_STACK, &rl); }
         }
     }
+#endif
     g_argc = argc;
     g_argv = argv;
     if (argc < 2) {
