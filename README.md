@@ -407,6 +407,32 @@ host, identical in both engines) — see
 [`examples/flipper_zero.ro`](examples/flipper_zero.ro) and
 [`examples/flipper_one.ro`](examples/flipper_one.ro).
 
+## Downloading RoLang
+
+Prebuilt binaries for every release are on the
+[Releases page](https://github.com/Rolang-Programmimg/rolang/releases)
+— pick your platform, no build needed:
+
+| Platform | File |
+|---|---|
+| Linux (x86_64) | `rolang-linux-x86_64` |
+| macOS (Apple Silicon) | `rolang-macos-arm64` |
+| Windows (x86_64) | `rolang-windows-x86_64.exe` |
+
+```sh
+# Linux / macOS example:
+chmod +x rolang-<platform>
+./rolang-<platform> run examples/hello.ro
+```
+
+On Windows, put `rolang-windows-x86_64.exe` on your `PATH` as
+`rolang.exe`. The Windows build targets MSYS2/MinGW semantics:
+core language, tools and the `wifi` import work there; features
+built on POSIX processes (`linux` commands, `code` mod foreign
+execution, process jobs) degrade to clean failures instead of
+crashing. Building from source works the same everywhere:
+`make` (MSYS2 + `gcc make` on Windows).
+
 ## Wi-Fi and Bluetooth — naming this machine's own radios
 
 The `wifi` and `blues` imports each add one function that names and starts
