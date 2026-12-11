@@ -11561,10 +11561,12 @@ static void hash_load(void) {
     memset(&g_hashapi, 0, sizeof g_hashapi);
     g_hashapi.handle = dlopen("libcrypto.so.3", RTLD_NOW);
     if (!g_hashapi.handle) g_hashapi.handle = dlopen("libcrypto.so", RTLD_NOW);
-    if (!g_hashapi.handle) g_hashapi.handle = dlopen("libcrypto.dylib", RTLD_NOW);
-    if (!g_hashapi.handle) g_hashapi.handle = dlopen("/usr/lib/libcrypto.dylib", RTLD_NOW);
+    /* Homebrew OpenSSL first on macOS: /usr/lib/libcrypto.dylib is the
+     * LibreSSL shim, which aborts ("loading libcrypto in an unsafe way")
+     * when dlopened this way. */
     if (!g_hashapi.handle) g_hashapi.handle = dlopen("/opt/homebrew/lib/libcrypto.dylib", RTLD_NOW);
     if (!g_hashapi.handle) g_hashapi.handle = dlopen("/usr/local/lib/libcrypto.dylib", RTLD_NOW);
+    if (!g_hashapi.handle) g_hashapi.handle = dlopen("libcrypto.dylib", RTLD_NOW);
     if (!g_hashapi.handle)
         hash_die("state", "could not load libcrypto");
 #define HASH_SYM(field, sym) do { \
