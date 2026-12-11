@@ -24,11 +24,11 @@ BIN = os.environ.get("ROLANG_BIN") or os.path.join(ROOT, "rolang")
 CASES = []
 
 
-def add(area, name, src, args=None, stdin="", tool=None, timeout=30):
+def add(area, name, src, args=None, stdin="", tool=None, timeout=30, fake_wireless=False):
     CASES.append({
         "area": area, "name": name, "src": src,
         "args": args or [], "stdin": stdin, "tool": tool,
-        "timeout": timeout,
+        "timeout": timeout, "fake_wireless": fake_wireless,
     })
 
 
@@ -1001,6 +1001,65 @@ add("flipper", "one-network-services", flip_one(
     '        prt_("{} {} {}", devices, ports, answer);\n'))
 
 
+
+# ---------------------------------------------------------------- wifi imports
+def wifip(body):
+    return qp(body, 'rolang::import::<wifi>\n')
+
+
+for _nm, _ssid in [
+    ("basic", "Home Net"), ("spaces-dash", "Cafe-WiFi 5G"),
+    ("exact-32", "A" * 32), ("twice", "LabNet"),
+    ("unicode", "Café Net"), ("apostrophe", "Joe's Net"),
+]:
+    add("wifi", _nm, wifip(
+        f'    prt_("started={{}}", name_and_start_wifi("{_ssid}"));',
+    ), fake_wireless=True)
+add("wifi", "twice-both", wifip(
+    '    prt_("{} {}", name_and_start_wifi("One"), name_and_start_wifi("Two"));',
+), fake_wireless=True)
+add("wifi", "variable", wifip(
+    '    let ssid := "LabNet";\n    prt_("started={}", name_and_start_wifi(ssid));',
+), fake_wireless=True)
+add("wifi", "empty-name", wifip(
+    '    prt_("started={}", name_and_start_wifi(""));',
+), fake_wireless=True)
+add("wifi", "too-long", wifip(
+    '    prt_("started={}", name_and_start_wifi("' + "B" * 33 + '"));',
+), fake_wireless=True)
+add("wifi", "control-char", wifip(
+    r'    prt_("started={}", name_and_start_wifi("bad	name"));',
+), fake_wireless=True)
+
+# ---------------------------------------------------------------- blues imports
+def bluesp(body):
+    return qp(body, 'rolang::import::<blues>\n')
+
+
+for _nm, _alias in [
+    ("basic", "My Blues"), ("spaces", "Desk Speaker"),
+    ("long-100", "C" * 100), ("exact-248", "B" * 248),
+    ("unicode", "Bluëtöoth"),
+]:
+    add("blues", _nm, bluesp(
+        f'    prt_("started={{}}", name_and_start_blues("{_alias}"));',
+    ), fake_wireless=True)
+add("blues", "twice-both", bluesp(
+    '    prt_("{} {}", name_and_start_blues("One"), name_and_start_blues("Two"));',
+), fake_wireless=True)
+add("blues", "variable", bluesp(
+    '    let alias := "Desk Speaker";\n    prt_("started={}", name_and_start_blues(alias));',
+), fake_wireless=True)
+add("blues", "empty-name", bluesp(
+    '    prt_("started={}", name_and_start_blues(""));',
+), fake_wireless=True)
+add("blues", "too-long", bluesp(
+    '    prt_("started={}", name_and_start_blues("' + "D" * 249 + '"));',
+), fake_wireless=True)
+add("blues", "control-char", bluesp(
+    r'    prt_("started={}", name_and_start_blues("bad\nname"));',
+), fake_wireless=True)
+
 def free_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -1027,6 +1086,17 @@ def run_one(case, idx):
     extra = os.pathsep.join([os.path.expanduser("~/.cargo/bin"),
                              os.path.expanduser("~/.local/bin")])
     env["PATH"] = extra + os.pathsep + env.get("PATH", "")
+    if case.get("fake_wireless"):
+        fakebin = os.path.join(tmp, "fakebin")
+        os.makedirs(fakebin, exist_ok=True)
+        for toolname in ("nmcli", "bluetoothctl"):
+            stub = os.path.join(fakebin, toolname)
+            with open(stub, "w") as f:
+                f.write('#!/bin/sh\necho "' + toolname + ':$*" >> "$WIRELESS_LOG"\nexit 0\n')
+            os.chmod(stub, 0o755)
+        env["WIRELESS_LOG"] = os.path.join(tmp, "wireless.log")
+        open(env["WIRELESS_LOG"], "w").close()
+        env["PATH"] = fakebin + os.pathsep + env["PATH"]
     prog = os.path.join(tmp, "prog.ro")
     with open(prog, "w") as f:
         f.write(src)
