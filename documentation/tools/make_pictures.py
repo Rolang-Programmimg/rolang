@@ -178,9 +178,9 @@ def megaproject():
 
 def benchmark_chart():
     data = [
-        ("C", 62.46), ("C++", 63.70), ("RoLang", 63.28), ("Rust", 66.05),
-        ("Go", 74.37), ("C#", 110.77), ("Java", 157.74), ("JavaScript", 151.46),
-        ("Python", 2442.01),
+        ("C", 102.09), ("C++", 120.34), ("RoLang", 104.16), ("Rust", 102.29),
+        ("Go", 117.38), ("C#", 174.94), ("Java", 240.20), ("JavaScript", 199.58),
+        ("Python", 2760.64),
     ]
     w, h = 1060, 520
     p = svg_begin(w, h, "Speed test: median-of-medians (log scale, lower is faster)")
@@ -216,7 +216,7 @@ def benchmark_chart():
     p.append(
         f'<text x="530" y="{top + len(data) * row_h + 52}" text-anchor="middle" '
         f'font-family="Verdana, sans-serif" font-size="13" fill="{GREY}">'
-        'Workload: fib(32) + sieve(5,000,000) + 600×600 Mandelbrot · 3 rounds × 11 processes · RoLang ranked #3, #2, #1</text>')
+        'Workload: fib(32) + sieve(5,000,000) + 600×600 Mandelbrot · 3 rounds × 11 processes · RoLang ranked #3, #1, #3</text>')
     save("benchmark.svg", p, w, h)
 
 

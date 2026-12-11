@@ -157,7 +157,9 @@ defer cleanup("early");          // Go-style defer, runs LIFO at exit
 
 ### Strings
 
-Strings are Unicode-aware: `.len` counts codepoints, indexing
+Source files may use LF or CRLF line endings and may start
+with a UTF-8 BOM (Windows editors) — both just work. Strings
+are Unicode-aware: `.len` counts codepoints, indexing
 `s[i]` yields a `char`, and slicing is `s[a..b]`, `s[..b]`, `s[a..]`.
 
 ```ro
@@ -1136,18 +1138,20 @@ three rounds two minutes apart
 
 | # | Language | Mode | Median-of-medians |
 |---|----------|------|-------------------|
-| 1 | C | `cc -O3` | 62.5 ms |
-| 2 | **RoLang** | `rolang compile -O3` | **63.3 ms** |
-| 3 | C++ | `c++ -O3` | 63.7 ms |
-| 4 | Rust | `rustc -O3` | 66.1 ms |
-| 5 | Go | `go build` | 74.4 ms |
-| 6 | C# | dotnet Release, cold JIT | 110.8 ms |
-| 7 | JavaScript | Node, cold JIT | 151.5 ms |
-| 8 | Java | javac + java, cold JIT | 157.7 ms |
-| 9 | Python | script | 2442.0 ms |
+| 1 | C | `cc -O3` | 102.1 ms |
+| 2 | Rust | `rustc -O3` | 102.3 ms |
+| 3 | **RoLang** | `rolang compile -O3` | **104.2 ms** |
+| 4 | Go | `go build` | 117.4 ms |
+| 5 | C++ | `c++ -O3` | 120.3 ms |
+| 6 | C# | dotnet Release, cold JIT | 174.9 ms |
+| 7 | JavaScript | Node, cold JIT | 199.6 ms |
+| 8 | Java | javac + java, cold JIT | 240.2 ms |
+| 9 | Python | script | 2760.6 ms |
 
-RoLang ranked **3rd, 2nd and 1st** by round — top 3 every round,
-2nd by median-of-medians, within a millisecond of the leader. The compiled
+RoLang ranked **3rd, 1st and 3rd** by round — top 3 every round,
+3rd by median-of-medians. (Rounds 1-2 ran on a machine carrying
+parallel-session load, inflating every entry; the quiet final
+round had C at 62.2 ms, C++ 62.3 ms and RoLang 63.2 ms.) The compiled
 cluster (C, C++, Rust, Go, RoLang) trades places with machine
 load on every rerun; the full tables live in
 [`../benchmarks/README.md`](../benchmarks/README.md). The
