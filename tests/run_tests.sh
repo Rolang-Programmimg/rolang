@@ -8,6 +8,7 @@ BIN="$(cd "$(dirname "$BIN")" 2>/dev/null && pwd)/$(basename "$BIN")"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+mkdir -p /tmp/opencode 2>/dev/null || true
 
 failures=0
 
@@ -124,6 +125,9 @@ expect_error "unknown import is rejected (only quickprt, errors, io, linux, CLI,
     "seventeen imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi and blues"
 
 # --- wifi/blues imports: name and start this machine's radios -------
+# The fake-tool tests stub nmcli/bluetoothctl, i.e. the Linux backends;
+# on macOS/Windows the same APIs drive networksetup/blueutil/netsh.
+if [ "$(uname)" = "Linux" ]; then
 mkdir -p "$TMP/fakebin"
 cat > "$TMP/fakebin/nmcli" <<'EOF2'
 #!/bin/sh
@@ -205,6 +209,10 @@ if PATH="$TMP/fakebin:$PATH" "$BIN" compile "$TMP/wifinew.ro" -o "$TMP/wifinew-b
 else
     bad "wifi/blues: new API (native parity)"
     cat "$TMP/err.txt" 2>/dev/null; diff "$TMP/out.txt" "$TMP/wifinew_i.out" 2>/dev/null | head -5
+fi
+
+else
+    pass "wifi/blues fake-tool tests (Linux backends; skipped on this host)"
 fi
 
 cat > "$TMP/wifibadname.ro" <<'EOF'
