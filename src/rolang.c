@@ -3348,9 +3348,15 @@ static Stmt *parse_socket_stmt(Parser *p, Token *kw) {
     Stmt *s = new_stmt(ST_SOCKET, kw);
     s->sock_server = is_server;
     int paren = match(p, T_LPAREN);
-    s->sock_addr = parse_cli_string(p, is_server
-        ? "a listen address as a string (set_server \"127.0.0.1:9000\")"
-        : "a server address as a string (set_client \"127.0.0.1:9000\")");
+    if (peek(p)->type == T_STRING_LIT) {
+        s->sock_addr = parse_cli_string(p, is_server
+            ? "a listen address as a string (set_server \"127.0.0.1:9000\")"
+            : "a server address as a string (set_client \"127.0.0.1:9000\")");
+    } else {
+        /* Dynamic address: set_client("127.0.0.1:" + port_string) —
+         * any string expression, evaluated on block entry. */
+        s->expr = parse_expr(p);
+    }
     if (paren) expect(p, T_RPAREN, "')' after the socket address");
     if (cli_peek_word(p, "udp")) {
         advance(p);
@@ -10309,11 +10315,11 @@ static void sock_parse_addr(SockRt *rt, const char *addr) {
     free(host);
 }
 
-static void sock_init(SockRt *rt, Stmt *s) {
+static void sock_init(SockRt *rt, Stmt *s, const char *addr_override) {
     rt->listen_fd = rt->conn_fd = rt->fd = -1;
     rt->is_server = s->sock_server;
     rt->udp = s->sock_udp;
-    sock_parse_addr(rt, s->sock_addr ? s->sock_addr : "");
+    sock_parse_addr(rt, addr_override ? addr_override : (s->sock_addr ? s->sock_addr : ""));
     if (!rt->is_server && rt->udp) {
         rt->fd = socket(rt->addr.ss_family, SOCK_DGRAM, 0);
         if (rt->fd < 0) sock_die_errno("network", "could not create socket");
@@ -18241,7 +18247,9 @@ static int exec_stmt(Stmt *s, Frame *fr) {
         case ST_SOCKET: {
             SockRt rt;
             memset(&rt, 0, sizeof rt);
-            sock_init(&rt, s);
+            char *dyn_addr = s->expr ? esp_eval_string(s->expr, fr, s->line) : NULL;
+            sock_init(&rt, s, dyn_addr);
+            free(dyn_addr);
             SockRt *saved_sock = g_cur_socket;
             g_cur_socket = &rt;
             Frame fr2;
@@ -21113,6 +21121,12 @@ static void ct_check_stmt(Stmt *s) {
             int save_esp = g_in_esp32;
             int save_dev = g_device_kind;
             const char *save_hint = g_ct_expected;
+            if (s->expr) {
+                char *at = ct_check_expr(s->expr);
+                if (!ct_is_unknown(at) && strcmp(at, "string") != 0)
+                    fail_atc_code(4, s->line, s->col, "error[type]: socket address must be a string, got %s", at);
+                free(at);
+            }
             CScope *saved_scope = g_cscope;
             g_cscope = cscope_new(saved_scope);
             for (int wi = 0; wi < s->gui_widget_count; wi++) {

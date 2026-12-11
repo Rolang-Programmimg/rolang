@@ -751,6 +751,8 @@ set_server("127.0.0.1:9000") {
 }
 ```
 
+- The address may be any `string` expression, evaluated on block
+  entry (`set_client("127.0.0.1:" + port_text)`), not just a literal.
 - `connect;` (clients) connects; `accept;` (servers) blocks until
   a client connects. Using either in the wrong block is a checker
   error.
@@ -767,6 +769,12 @@ set_server("127.0.0.1:9000") {
   `connect;`/`accept;` is `error[state]`, exit 10.
 - `timeout <seconds>;` sets send/receive timeouts; a timed-out
   receive is `error[timeout]` (exit 14).
+- `probe as <name>;` (TCP clients) declares a mutable `bool`
+  that is `true` when the peer accepts a connection within the
+  socket timeout (default 1s; set with `timeout <seconds>;`) and
+  `false` when it refuses or times out — it never errors, which
+  makes port scanning possible; on success the client stays
+  connected. Servers reject `probe` at check time.
 - `close;` closes the socket and leaves the block.
 - `hostname()` (no arguments) returns this machine's name as a
   `string`.

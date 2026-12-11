@@ -1894,6 +1894,67 @@ else
     cat "$TMP/sock_s1.out" "$TMP/sock_c1.out" "$TMP/sock_s1.err" "$TMP/sock_c1.err" 2>/dev/null
     cat "$TMP/sock_s2.out" "$TMP/sock_c2.out" "$TMP/sock_s2.err" "$TMP/sock_c2.err" 2>/dev/null
 fi
+cat > "$TMP/sock_probe.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<socket>
+rolang::import::<thread/multiproc/asyncio>
+make event listening;
+build-> serve() -> i64 {
+    set_server("127.0.0.1:24977") {
+        signal listening;
+        accept;
+        close;
+      }
+    }
+    return 0;
+  }
+}
+stack->main() {
+    start thread serve() as srv;
+    wait for signal listening;
+    set_client("127.0.0.1:24977") {
+        timeout 1;
+        probe as open_now;
+        prt_("open={}", open_now);
+        close;
+      }
+    }
+    wait for srv;
+    let target := "127.0.0.1:" + "24977";
+    set_client(target) {
+        timeout 1;
+        probe as open_later;
+        prt_("after_close={}", open_later);
+        close;
+      }
+    }
+    prt_("done");
+  }
+}
+EOF
+printf 'open=true\nafter_close=false\ndone\n' > "$TMP/sock_probe.expected"
+"$BIN" compile "$TMP/sock_probe.ro" -o "$TMP/sock_probe.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/sock_probe.ro" >"$TMP/sp_i.out" 2>"$TMP/sp_i.err" \
+   && timeout 20 "$TMP/sock_probe.bin" >"$TMP/sp_n.out" 2>"$TMP/sp_n.err" \
+   && diff -q "$TMP/sock_probe.expected" "$TMP/sp_i.out" >/dev/null \
+   && diff -q "$TMP/sp_i.out" "$TMP/sp_n.out" >/dev/null; then
+    pass "socket: probe as ok (open=true, closed=false) interp==native"
+else
+    bad "socket: probe as ok interp==native"
+    cat "$TMP/sp_i.out" "$TMP/sp_n.out" "$TMP/sp_i.err" "$TMP/sp_n.err" 2>/dev/null
+fi
+cat > "$TMP/sock_probe_bad.ro" <<'EOF'
+rolang::import::<socket>
+stack->main() {
+    set_server("127.0.0.1:24978") {
+        probe as ok;
+      }
+    }
+  }
+}
+EOF
+expect_error "socket: probe in a server block is rejected" "$TMP/sock_probe_bad.ro" \
+    "'probe as ...;' is for clients (inside set_client)"
 cat > "$TMP/sock_noimport.ro" <<'EOF'
 stack->main() {
     set_client("127.0.0.1:9000") {

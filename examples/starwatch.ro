@@ -1,0 +1,270 @@
+// starwatch.ro -- STARWATCH orbital station integrity monitor, in RoLang 1.0.
+//
+// A companion to sentinel.ro (same syntax, different mission):
+//   enum StationStatus       -> enum StationStatus + consultate:: dispatch
+//   struct Station           -> class Station (fields)
+//   struct StationCheck      -> class StationCheck (fields)
+//   impl-style free fns      -> build-> functions taking the object
+//   &Station references      -> aliases (objects are reference-like)
+//   println!/print!          -> prt_/prt
+//   io::stdin().read_line    -> readln()        (io import)
+//   match menu               -> if/else-if on chars; consultate:: for enums
+//   String helpers           -> RoLang builtins (trim/case/contains/
+//                               starts_with/ends_with/replace/split/join)
+//
+// Run it:   echo 1 | rolang run examples/starwatch.ro   (then it reads EOF and exits)
+//           printf '1\n2\n3\n4\n5\n0\n' | rolang run examples/starwatch.ro
+rolang::import::<quickprt>
+rolang::import::<errors>
+rolang::import::<io>
+
+// ==========================================
+// STATUS (was: enum SystemStatus -- now a real RoLang enum, B7)
+// ==========================================
+
+enum StationStatus { Operational, Warning, Offline }}
+
+// ==========================================
+// CLASSES (were: structs)
+// ==========================================
+
+class Station {
+    name: string;
+    orbit: string;
+    hull: bool;
+    oxygen: bool;
+    comms: bool;
+  }
+}
+
+class StationCheck {
+    hull_ok: bool;
+    oxygen_ok: bool;
+    comms_ok: bool;
+  }
+}
+
+// ==========================================
+// BUILD STATION
+// ==========================================
+
+build-> build_station() -> Station {
+    return Station("STARWATCH-LEO", "alt 408km", true, true, true);
+  }
+}
+
+// ==========================================
+// INTEGRITY CHECKS
+// ==========================================
+
+build-> check_hull(station: Station) -> bool {
+    return station.hull;
+  }
+}
+
+build-> check_oxygen(station: Station) -> bool {
+    return station.oxygen;
+  }
+}
+
+build-> check_comms(station: Station) -> bool {
+    return station.comms;
+  }
+}
+
+// ==========================================
+// AGGREGATE CHECK
+// ==========================================
+
+build-> run_checks(station: Station) -> StationCheck {
+    return StationCheck(
+    check_hull(station),
+    check_oxygen(station),
+    check_comms(station)
+    );
+  }
+}
+
+// ==========================================
+// CENTRAL STATUS (was: get_status returning StationStatus)
+// ==========================================
+
+build-> get_status(checks: StationCheck) -> StationStatus {
+    if !checks.comms_ok {
+        return StationStatus::Offline;
+      }
+    } else if !checks.hull_ok || !checks.oxygen_ok {
+        return StationStatus::Warning;
+      }
+    } else {
+        return StationStatus::Operational;
+      }
+    }
+  }
+}
+
+// ==========================================
+// STRING HELPERS (now builtins, 0.9/B11)
+// ==========================================
+// s.trim()/to_upper()/to_lower()/contains()/starts_with()/ends_with()/
+// replace()/split(), chr()/ord() and s[a..b] slicing are all builtin
+// methods/functions now -- no hand-rolling needed.
+
+// describe_status via consultate:: (Rust: match on the enum)
+build-> describe_status(st: StationStatus) {
+    consultate::(st) {
+        StationStatus::Operational => { prt_("  -> all decks nominal, crew green"); }}
+        StationStatus::Warning => { prt_("  -> degraded: inspect hull/oxygen"); }}
+        StationStatus::Offline => { prt_("  -> DARK: comms lost, drifting silent"); }}
+      }
+    }
+  }
+}
+
+// ==========================================
+// DISPLAY DASHBOARD
+// ==========================================
+
+build-> display_station(station: Station, checks: StationCheck) {
+    prt_("\n================================");
+    prt_("       STARWATCH // ORBITAL");
+    prt_("================================");
+    prt_("Station:     {}", station.name);
+    prt_("Orbit:       {}", station.orbit);
+    prt_("Hull:        {}", checks.hull_ok);
+    prt_("Oxygen:      {}", checks.oxygen_ok);
+    prt_("Comms:       {}", checks.comms_ok);
+    prt_("--------------------------------");
+    prt_("STATUS:      {}", get_status(checks));
+    prt_("================================");
+  }
+}
+
+// ==========================================
+// FOR LOOP DEMO (was: array of tuples + for-in destructuring)
+// ==========================================
+
+build-> for_loop_demo(checks: StationCheck) {
+    // RoLang has no tuples; parallel arrays + index loop say the same thing.
+    let names := ["Hull", "Oxygen", "Comms"];
+    let mut results: [bool] = [];
+    results.push(checks.hull_ok);
+    results.push(checks.oxygen_ok);
+    results.push(checks.comms_ok);
+
+    prt_("\nINTEGRITY CHECK REPORT");
+    for i in 0..names.len {
+        prt_("{}: {}", names[i], results[i]);
+      }
+    }
+  }
+}
+
+// ==========================================
+// WHILE LOOP DEMO
+// ==========================================
+
+build-> while_loop_demo() {
+    let mut orbit: i64 = 1;
+    while orbit <= 3 {
+        prt_("Orbit pass: {}", orbit);
+        orbit += 1;
+      }
+    }
+  }
+}
+
+// ==========================================
+// STRING LAB
+// ==========================================
+
+build-> string_lab() {
+    let callsign := "  STARWATCH-LEO  ";
+
+    prt_("\nSTRING LAB");
+    prt_("Original:     '{}'", callsign);
+    prt_("is_empty:     {}", callsign.len == 0);
+    prt_("len:          {}", callsign.len);
+    prt_("trim:         '{}'", callsign.trim());
+    prt_("trim_start:   '{}'", callsign.trim_start());
+    prt_("trim_end:     '{}'", callsign.trim_end());
+    prt_("to_string:    {}", callsign.trim());
+    prt_("lowercase:    {}", callsign.to_lower());
+    prt_("uppercase:    {}", callsign.to_upper());
+    prt_("contains:     {}", callsign.contains("LEO"));
+    prt_("replace:      {}", callsign.replace("LEO", "GEO"));
+    prt_("starts_with:  {}", callsign.trim().starts_with("STARWATCH"));
+    prt_("ends_with:    {}", callsign.trim().ends_with("LEO"));
+    prt_("split:        {}", callsign.trim().split('-'));
+    prt_("slice[2..11]: '{}'", callsign[2..11]);
+  }
+}
+
+// ==========================================
+// MAIN MENU (was: loop + match on stdin line)
+// ==========================================
+
+stack->main() {
+    let station := build_station();
+
+    let mut running: bool = true;
+    while running {
+        prt_("\n================================");
+        prt_("       STARWATCH // CONSOLE");
+        prt_("================================");
+        prt_("1. Display Station");
+        prt_("2. Run Integrity Checks");
+        prt_("3. For Loop Demo");
+        prt_("4. While Loop Demo");
+        prt_("5. String Lab");
+        prt_("0. Exit");
+        prt("\nSelect: ");
+
+        let input := readln();
+        let trimmed := input.trim();
+        let mut choice: char = '?';
+        if trimmed.len == 1 {
+            choice = trimmed[0];
+          }
+        }
+
+        if choice == '1' {
+            let checks := run_checks(station);
+            display_station(station, checks);
+          }
+        } else if choice == '2' {
+            let checks := run_checks(station);
+            prt_("\nIntegrity checks completed.");
+            prt_("Hull: {}", checks.hull_ok);
+            prt_("Oxygen: {}", checks.oxygen_ok);
+            prt_("Comms: {}", checks.comms_ok);
+            prt_("Status: {}", get_status(checks));
+            describe_status(get_status(checks));
+          }
+        } else if choice == '3' {
+            let checks := run_checks(station);
+            for_loop_demo(checks);
+          }
+        } else if choice == '4' {
+            while_loop_demo();
+          }
+        } else if choice == '5' {
+            string_lab();
+          }
+        } else if choice == '0' {
+            prt_("Returning control to Mission Console...");
+            running = false;
+          }
+        } else if trimmed.len == 0 {
+            // EOF on stdin (scripted runs): exit cleanly instead of looping.
+            prt_("Returning control to Mission Console...");
+            running = false;
+          }
+        } else {
+            prt_("Invalid selection.");
+          }
+        }
+      }
+    }
+  }
+}

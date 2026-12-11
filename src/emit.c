@@ -6540,8 +6540,15 @@ static void em_stmt(Stmt *s) {
             char hname[64];
             snprintf(hname, sizeof hname, "ro_sock%d", sid);
             em_ind(g_em->indent);
-            fprintf(g_em->out, "{ struct RoSock %s; ro_sock_init(&%s, ", hname, hname);
-            em_c_string(s->sock_addr ? s->sock_addr : "");
+            if (s->expr) {
+                fprintf(g_em->out, "{ char *ro_addr%d = ", sid);
+                em_expr(s->expr, "string");
+                fputs("; ro_str_retain(ro_addr", g_em->out);
+                fprintf(g_em->out, "%d); struct RoSock %s; ro_sock_init(&%s, ro_addr%d", sid, hname, hname, sid);
+            } else {
+                fprintf(g_em->out, "{ struct RoSock %s; ro_sock_init(&%s, ", hname, hname);
+                em_c_string(s->sock_addr ? s->sock_addr : "");
+            }
             fprintf(g_em->out, ", %d, %d);\n", s->sock_udp ? 1 : 0, s->sock_server ? 1 : 0);
             if (g_em->sock_depth < 16) {
                 g_em->sock_handles[g_em->sock_depth] = xstrdup(hname);
@@ -6553,7 +6560,9 @@ static void em_stmt(Stmt *s) {
             em_var_pop_scope();
             if (g_em->sock_depth > 0) g_em->sock_depth--;
             em_ind(g_em->indent);
-            fprintf(g_em->out, "ro_sockend%d: ; ro_sock_cleanup(&%s); }\n", sid, hname);
+            fprintf(g_em->out, "ro_sockend%d: ; ro_sock_cleanup(&%s);", sid, hname);
+            if (s->expr) fprintf(g_em->out, " ro_release_str(ro_addr%d);", sid);
+            fputs(" }\n", g_em->out);
             return;
         }
         case ST_CONNECT: {
@@ -6586,6 +6595,15 @@ static void em_stmt(Stmt *s) {
                         s->name, g_em->sock_handles[g_em->sock_depth - 1]);
                 em_var_declare_mut(s->name, "string", 1);
                 em_owned_add_force(vb, "string", 1);
+            }
+            return;
+        }
+        case ST_PROBE: {
+            em_ind(g_em->indent);
+            if (g_em->sock_depth > 0) {
+                fprintf(g_em->out, "_Bool v_%s = ro_sock_probe(&%s);\n",
+                        s->name, g_em->sock_handles[g_em->sock_depth - 1]);
+                em_var_declare_mut(s->name, "bool", 1);
             }
             return;
         }
@@ -9337,6 +9355,10 @@ static const char EM_SOCK_PRELUDE[] =
 "#include <netinet/in.h>\n"
 "#include <sys/socket.h>\n"
 "#include <sys/time.h>\n"
+"#ifndef _WIN32\n"
+"#include <poll.h>\n"
+"#include <fcntl.h>\n"
+"#endif\n"
 "typedef struct RoSock {\n"
 "    int listen_fd, conn_fd, fd;\n"
 "    int is_server, udp, connected, has_peer;\n"
@@ -9345,6 +9367,8 @@ static const char EM_SOCK_PRELUDE[] =
 "    socklen_t peerlen;\n"
 "    struct sockaddr_storage addr;\n"
 "    socklen_t addrlen;\n"
+"    int64_t timeout_secs;\n"
+"    int timeout_set;\n"
 "} RoSock;\n"
 "static _Noreturn void ro_sock_die(const char *kind, const char *msg) {\n"
 "    int code = strcmp(kind, \"network\") == 0 ? 8 :\n"
@@ -9474,6 +9498,42 @@ static const char EM_SOCK_PRELUDE[] =
 "        off += (size_t)n;\n"
 "    }\n"
 "}\n"
+"static int ro_sock_probe(RoSock *rt) {\n"
+"    if (rt->is_server)\n"
+"        ro_sock_die(\"state\", \"'probe as ...;' is for clients (inside set_client)\");\n"
+"    if (rt->udp)\n"
+"        ro_sock_die(\"state\", \"'probe as ...;' needs a TCP client socket (not udp)\");\n"
+"    if (rt->connected && rt->fd >= 0) return 1;\n"
+"#ifdef _WIN32\n"
+"    return 0;\n"
+"#else\n"
+"    int fd = socket(rt->addr.ss_family, SOCK_STREAM, 0);\n"
+"    if (fd < 0) return 0;\n"
+"    int flags = fcntl(fd, F_GETFL, 0);\n"
+"    if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);\n"
+"    int r = connect(fd, (struct sockaddr *)&rt->addr, rt->addrlen);\n"
+"    int ok = 0;\n"
+"    if (r == 0) {\n"
+"        ok = 1;\n"
+"    } else if (errno == EINPROGRESS) {\n"
+"        struct pollfd pfd;\n"
+"        pfd.fd = fd;\n"
+"        pfd.events = POLLOUT;\n"
+"        pfd.revents = 0;\n"
+"        int ms = rt->timeout_set ? (int)(rt->timeout_secs * 1000) : 1000;\n"
+"        if (poll(&pfd, 1, ms) > 0) {\n"
+"            int err = 0;\n"
+"            socklen_t elen = sizeof err;\n"
+"            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen) == 0 && err == 0) ok = 1;\n"
+"        }\n"
+"    }\n"
+"    if (!ok) { close(fd); return 0; }\n"
+"    if (flags >= 0) fcntl(fd, F_SETFL, flags);\n"
+"    rt->fd = fd;\n"
+"    rt->connected = 1;\n"
+"    return 1;\n"
+"#endif\n"
+"}\n"
 "static char *ro_sock_recv(RoSock *rt) {\n"
 "    int fd = ro_sock_active_fd(rt);\n"
 "    if (fd < 0 || (!rt->connected && !(rt->udp && (rt->is_server || rt->has_peer)))) {\n"
@@ -9502,6 +9562,8 @@ static const char EM_SOCK_PRELUDE[] =
 "}\n"
 "static void ro_sock_set_timeout(RoSock *rt, int64_t secs) {\n"
 "    if (secs < 0) secs = 0;\n"
+"    rt->timeout_secs = secs;\n"
+"    rt->timeout_set = 1;\n"
 "    struct timeval tv;\n"
 "    tv.tv_sec = (time_t)secs;\n"
 "    tv.tv_usec = 0;\n"

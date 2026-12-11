@@ -374,6 +374,30 @@ add("socket", "two-clients-seq", (
     '      }\n    }\n'
     '    wait for srv;\n'
     '  }\n}\n'))
+add("socket", "probe-open-closed", (
+    'rolang::import::<quickprt>\nrolang::import::<socket>\n'
+    'rolang::import::<thread/multiproc/asyncio>\n'
+    'make event listening;\n'
+    'build-> serve() -> i64 {\n'
+    '    set_server("127.0.0.1:__PORT__") {\n'
+    '        signal listening;\n'
+    '        accept;\n        close;\n'
+    '      }\n    }\n'
+    '    return 0;\n  }\n}\n'
+    'stack->main() {\n'
+    '    start thread serve() as srv;\n'
+    '    wait for signal listening;\n'
+    '    set_client("127.0.0.1:__PORT__") {\n'
+    '        timeout 1;\n        probe as open_now;\n'
+    '        prt_("open={}", open_now);\n        close;\n'
+    '      }\n    }\n'
+    '    wait for srv;\n'
+    '    set_client("127.0.0.1:__PORT__") {\n'
+    '        timeout 1;\n        probe as open_later;\n'
+    '        prt_("after_close={}", open_later);\n        close;\n'
+    '      }\n    }\n'
+    '    prt_("done");\n'
+    '  }\n}\n'))
 add("socket", "connect-order", sock_prog(
     '        accept;\n        receive as msg;\n        send msg;\n        close;\n',
     '        connect;\n        send "mirror";\n        receive as reply;\n        prt_("mirrored={}", reply == "mirror");\n        close;\n'))

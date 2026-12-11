@@ -1,0 +1,41 @@
+// Port scanner using only RoLang's socket import (probe as ok;).
+// Sequential TCP connect scan of 127.0.0.1:20000..24999.
+rolang::import::<quickprt>
+rolang::import::<socket>
+
+build-> digits_of(n0: i64) -> string {
+    let d := "";
+    let mut n: i64 = n0;
+    if n == 0 {
+        d = "0";
+      }
+    }
+    while n > 0 {
+        d = chr(48 + n % 10) + d;
+        n /= 10;
+      }
+    }
+    return d;
+  }
+}
+
+stack->main() {
+    let host := "127.0.0.1:";
+    let mut found: i64 = 0;
+    for port in 20000..25000 {
+        set_client(host + digits_of(port)) {
+            timeout 1;
+            probe as ok;
+            if ok {
+                prt_("open {}", port);
+                found += 1;
+              }
+            }
+            close;
+          }
+        }
+      }
+    }
+    prt_("open_count={} scanned=5000", found);
+  }
+}
