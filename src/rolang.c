@@ -47,7 +47,6 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#define close closesocket
 #else
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -58,7 +57,9 @@
 #ifndef _WIN32
 #include <sys/utsname.h>
 #endif
+#ifndef _WIN32
 #include <pwd.h>
+#endif
 #include <sys/time.h>
 #include <sys/types.h>
 #ifndef _WIN32
@@ -82,10 +83,13 @@
 #include <poll.h>
 
 #ifdef _WIN32
+#define close closesocket
 /* Minimal Windows compatibility shims: fork/mmap/waitpid are
  * unavailable, so process-spawning features degrade to clean
  * failures (127 / state errors) and shared-memory allocation
  * falls back to plain malloc (threads still share it). */
+static pid_t win32_getppid(void) { return 0; }
+#define getppid win32_getppid
 static pid_t win32_fork(void) { return -1; }
 #define fork win32_fork
 static pid_t win32_waitpid(pid_t pid, int *status, int options) {
@@ -16608,8 +16612,13 @@ static int exec_stmt(Stmt *s, Frame *fr) {
                 case SYS_HOME: {
                     const char *home = getenv("HOME");
                     if (!home || !home[0]) {
+#ifndef _WIN32
                         struct passwd *pw = getpwuid(getuid());
                         home = pw ? pw->pw_dir : "";
+#else
+                        home = getenv("USERPROFILE");
+                        if (!home) home = "";
+#endif
                     }
                     Value v = val_string_take(xstrdup(home));
                     esp_declare(fr, s->name, &v, "string");
