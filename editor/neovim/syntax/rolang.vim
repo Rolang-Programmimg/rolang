@@ -29,7 +29,9 @@ syn keyword roBoolean true false
 syn keyword roType i8 i16 i32 i64 u8 u16 u32 u64 isize usize f32 f64 bool string str char void int float
 
 " Imports: builtin names, and module paths (rolang::import::<./path>)
-syn match roImport "rolang::import::<[a-zA-Z_][a-zA-Z0-9_]*\ze>"
+syn match roImport "rolang::\(import\|mod\)::<[a-zA-Z0-9_./-]*\ze>"
+syn keyword roKeyword pin led pwm analog touch hall serial i2c spi wifi bluetooth simulate camera display watchdog deep sleep restart setup loop every uart gpio adc dac
+syn keyword roKeyword flipper subghz rfid nfc mifare infrared ibutton badusb listen analyze record replay emulate scan capture inject terminal ssh wireguard openvpn ikev2 hotspot nvme sdr cellular satellite kodi plex
 " ex_lang brace paths: {./file.py}, {/abs/path}, {script.sh}
 syn match roBracePath "{[A-Za-z0-9_./-]\+}"
 syn match roImport "rolang::import::<\.\.\?/[a-zA-Z0-9_./-]*\ze>"
@@ -41,7 +43,7 @@ syn match roErrorPrint "\<eprt_[a-z][a-z0-9_]*\ze\s*("
 syn match roErrorPrint "\<eprt_[a-z][a-z0-9_]*\ze?"
 syn match roErrorMark "?"
 " io builtins and Result constructors
-syn match roIoBuiltin "\<\(readln\|read_file\|write_file\|file_exists\|parse_i64\|parse_f64\)\ze\s*("
+syn match roIoBuiltin "\<\(readln\|read_file\|write_file\|file_exists\|parse_i64\|parse_f64\|name_and_start_wifi\|name_and_start_blues\|hostname\)\ze\s*("
 syn match roIoBuiltin "\<ok\ze\s*("
 syn match roResultCtor "\<err_[a-z][a-z0-9_]*\ze\s*("
 " method calls: obj.method(...), xs.push(...), xs.len(), r.unwrap()
