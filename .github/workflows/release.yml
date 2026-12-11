@@ -75,7 +75,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
-          make clean all CC=gcc LDLIBS="-ldl"
+          make clean all CC=gcc LDLIBS="-ldl -lws2_32"
           ./rolang --version
           cp ./rolang "${{ matrix.asset }}"
           echo "built ${{ matrix.asset }}"

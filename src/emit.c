@@ -5624,9 +5624,9 @@ static void em_stmt(Stmt *s) {
                         em_ind(g_em->indent);
                         fprintf(g_em->out, "__box%d->write_fd = __fds%d[1];\n", lid, lid);
                         em_ind(g_em->indent);
-                        fprintf(g_em->out, "pid_t __pid%d = fork(); if (__pid%d < 0) ro_conc_die(\"state\", \"could not start the process\");\n", lid, lid);
+                        fprintf(g_em->out, "pid_t __pid%d = ro_conc_fork(); if (__pid%d < 0) ro_conc_die(\"state\", \"could not start the process\");\n", lid, lid);
                         em_ind(g_em->indent);
-                        fprintf(g_em->out, "if (__pid%d == 0) { close(__fds%d[0]); signal(SIGPIPE, SIG_IGN); ro_job_entry%d(__ja%d); _exit(127); }\n",
+                        fprintf(g_em->out, "if (__pid%d == 0) { close(__fds%d[0]); #ifndef _WIN32\n" "signal(SIGPIPE, SIG_IGN);\n" "#endif\n" "ro_job_entry%d(__ja%d); _exit(127); }\n",
                                 lid, lid, entry, lid);
                         em_ind(g_em->indent);
                         fprintf(g_em->out, "close(__fds%d[1]); __box%d->pid = __pid%d; __box%d->read_fd = __fds%d[0];\n",
@@ -6032,7 +6032,7 @@ static void em_stmt(Stmt *s) {
                         if (rc) { fprintf(g_em->out, "%s; ", rc); free(rc); }
                     }
                     if (s->conc_kind == CONC_K_PROCESS) {
-                        fprintf(g_em->out, "int __fds%d[2]; if (pipe(__fds%d) != 0) ro_conc_die(\"state\", \"could not create a pipe for the process\"); fflush(NULL); __ja%d->box->write_fd = __fds%d[1]; pid_t __pid%d = fork(); if (__pid%d < 0) ro_conc_die(\"state\", \"could not start the process\"); if (__pid%d == 0) { close(__fds%d[0]); signal(SIGPIPE, SIG_IGN); ro_job_entry%d(__ja%d); _exit(127); } close(__fds%d[1]); __ja%d->box->pid = __pid%d; __ja%d->box->read_fd = __fds%d[0]; ",
+                        fprintf(g_em->out, "int __fds%d[2]; if (pipe(__fds%d) != 0) ro_conc_die(\"state\", \"could not create a pipe for the process\"); fflush(NULL); __ja%d->box->write_fd = __fds%d[1]; pid_t __pid%d = ro_conc_fork(); if (__pid%d < 0) ro_conc_die(\"state\", \"could not start the process\"); if (__pid%d == 0) { close(__fds%d[0]); #ifndef _WIN32\n" "signal(SIGPIPE, SIG_IGN);\n" "#endif\n" "ro_job_entry%d(__ja%d); _exit(127); } close(__fds%d[1]); __ja%d->box->pid = __pid%d; __ja%d->box->read_fd = __fds%d[0]; ",
                                 lid, lid, lid, lid, lid, lid, lid, lid, entry, lid, lid, lid, lid, lid, lid);
                         if (em_is_owned_type(pt)) {
                             char abuf[96];
@@ -8848,7 +8848,9 @@ static const char *EM_PRELUDE_HEAD =
 "#include <errno.h>\n"
 "#include <sys/types.h>\n"
 "#include <sys/stat.h>\n"
+"#ifndef _WIN32\n"
 "#include <sys/wait.h>\n"
+"#endif\n"
 "#include <unistd.h>\n"
 "\n"
 "static void *xmalloc(size_t n) { void *p = malloc(n ? n : 1); if (!p) { fprintf(stderr, \"rolang: out of memory\\n\"); exit(1); } return p; }\n"
@@ -8877,6 +8879,9 @@ static const char *EM_PRELUDE_HEAD =
 "static void ro_release_str(char *s) { if (!s) return; RoStrHdr *b = (RoStrHdr *)((char *)s - sizeof(RoStrHdr)); if (b->refcount > 0 && --b->refcount == 0) free(b); }\n"
 "/* Linux execution (linux import): fork+execvp with inherited stdio. */\n"
 "static int64_t ro_ex_spawn2(char *const argv[], char *const fallback[]) {\n"
+"#ifdef _WIN32\n"
+"    (void)argv; (void)fallback; return 127;\n"
+"#else\n"
 "    pid_t pid = fork();\n"
 "    if (pid == 0) {\n"
 "        execvp(argv[0], argv);\n"
@@ -8891,6 +8896,7 @@ static const char *EM_PRELUDE_HEAD =
 "    if (WIFEXITED(st)) return WEXITSTATUS(st);\n"
 "    if (WIFSIGNALED(st)) return 128 + WTERMSIG(st);\n"
 "    return 127;\n"
+"#endif\n"
 "}\n"
 "static int64_t ro_ex_run_argv(char **argv, int64_t n) {\n"
 "    if (n <= 0) return 0;\n"
@@ -11783,7 +11789,19 @@ static const char EM_CONC_PRELUDE[] =
 "#include <pthread.h>\n"
 "#include <setjmp.h>\n"
 "#include <signal.h>\n"
+"#ifndef _WIN32\n"
 "#include <sys/mman.h>\n"
+"#endif\n"
+"#ifdef _WIN32\n"
+"#define PROT_READ 0x1\n"
+"#define PROT_WRITE 0x2\n"
+"#define MAP_SHARED 0x01\n"
+"#define MAP_ANONYMOUS 0x20\n"
+"#define MAP_FAILED ((void *)-1)\n"
+"static pid_t ro_conc_fork(void) { return -1; }\n"
+"#else\n"
+"static pid_t ro_conc_fork(void) { return fork(); }\n"
+"#endif\n"
 "#include <poll.h>\n"
 "/* Concurrency (thread/multiproc/asyncio import): jobs, shared\n"
 " * counters, locks/events/semaphores/conditions/barriers/queues.\n"

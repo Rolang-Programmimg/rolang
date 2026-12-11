@@ -44,16 +44,26 @@
 #include <math.h>
 #include <limits.h>
 #include <setjmp.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#define close closesocket
+#else
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#endif
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <sys/utsname.h>
+#endif
 #include <pwd.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#ifndef _WIN32
 #include <sys/wait.h>
+#endif
 #include <unistd.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -65,9 +75,43 @@
 #include <pthread.h>
 #include <sys/resource.h>
 #include <signal.h>
+#ifndef _WIN32
 #include <termios.h>
 #include <sys/mman.h>
+#endif
 #include <poll.h>
+
+#ifdef _WIN32
+/* Minimal Windows compatibility shims: fork/mmap/waitpid are
+ * unavailable, so process-spawning features degrade to clean
+ * failures (127 / state errors) and shared-memory allocation
+ * falls back to plain malloc (threads still share it). */
+static pid_t win32_fork(void) { return -1; }
+#define fork win32_fork
+static pid_t win32_waitpid(pid_t pid, int *status, int options) {
+    (void)pid; (void)status; (void)options;
+    errno = ECHILD;
+    return -1;
+}
+#define waitpid win32_waitpid
+#ifndef MAP_FAILED
+#define MAP_FAILED ((void *)-1)
+#define PROT_READ 0x1
+#define PROT_WRITE 0x2
+#define MAP_SHARED 0x01
+#define MAP_ANONYMOUS 0x20
+#endif
+static void *win32_mmap(void *addr, size_t len, int prot, int flags, int fd, long offset) {
+    (void)addr; (void)len; (void)prot; (void)flags; (void)fd; (void)offset;
+    return MAP_FAILED;
+}
+#define mmap win32_mmap
+static int win32_munmap(void *addr, size_t len) {
+    (void)addr; (void)len;
+    return 0;
+}
+#define munmap win32_munmap
+#endif
 
 #define ROLANG_VERSION "1.0.0"
 
@@ -16465,9 +16509,15 @@ static int exec_stmt(Stmt *s, Frame *fr) {
             return FLOW_NORMAL;
         }
         case ST_SYSPROC_OP: {
+#ifndef _WIN32
             struct utsname un;
+#else
+            struct { char sysname[65]; char nodename[65]; char release[65]; char version[65]; char machine[65]; } un;
+#endif
             memset(&un, 0, sizeof un);
+#ifndef _WIN32
             (void)uname(&un);
+#endif
             switch (s->sys_op) {
                 case SYS_EXIT: {
                     int64_t code = s->expr ? esp_eval_int(s->expr, fr) : 0;
@@ -23808,7 +23858,9 @@ static int do_repl(void) {
     int interactive = isatty(STDIN_FILENO);
     ReplHistory hist;
     memset(&hist, 0, sizeof hist);
+#ifndef _WIN32
     struct termios orig_termios, raw_termios;
+#endif
     int raw_ok = 0;
     if (interactive) {
         printf("RoLang %s REPL -- declarations and statements persist across chunks;\n"
@@ -23816,6 +23868,7 @@ static int do_repl(void) {
                ROLANG_VERSION);
         repl_hist_load(&hist);
         signal(SIGINT, repl_sigint_handler);
+#ifndef _WIN32
         if (tcgetattr(STDIN_FILENO, &orig_termios) == 0) {
             raw_termios = orig_termios;
             raw_termios.c_lflag &= ~(ICANON | ECHO | ISIG);
@@ -23824,6 +23877,7 @@ static int do_repl(void) {
             raw_termios.c_cc[VTIME] = 0;
             if (tcsetattr(STDIN_FILENO, TCSANOW, &raw_termios) == 0) raw_ok = 1;
         }
+#endif
     }
     StrBuf acc = {0};
     int depth = 0, in_block = 0;
@@ -24055,7 +24109,9 @@ static int do_repl(void) {
         g_diag_trap = NULL;
         free(chunk_src);
     }
+#ifndef _WIN32
     if (raw_ok) tcsetattr(STDIN_FILENO, TCSANOW, &orig_termios);
+#endif
     repl_hist_save(&hist);
     free(gline);
     if (acc.len > 0)
@@ -26309,6 +26365,9 @@ static int run_on_big_stack(Program *prog, const char *entry_name, int entry_lin
 }
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    { WSADATA wsa_data; WSAStartup(MAKEWORD(2, 2), &wsa_data); }
+#endif
     {
         struct rlimit rl;
         if (getrlimit(RLIMIT_STACK, &rl) == 0) {
