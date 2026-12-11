@@ -1,6 +1,6 @@
 # The RoLang Book
 
-### Learn RoLang by running it: core syntax, seventeen imports, four mods, and one very large program
+### Learn RoLang by running it: core syntax, seventeen imports, five mods, and one very large program
 
 *RoLang 1.0.0 — a tiny language built in C, mixing the best syntax of C, Rust and Go.*
 
@@ -19,7 +19,7 @@ is one `rolang run` away.
 1. Work through Chapters 1–3 for the core language.
 2. Skim Chapter 4's import map, then read the sections for the
    imports you need — each one ends with a tiny program to try.
-3. Chapter 5 covers the four mods (devices and foreign code).
+3. Chapter 5 covers the five mods (devices and foreign code).
 4. Chapter 6 walks the megaproject: one program using everything.
 5. Chapter 7 shows how RoLang stays fast and honest — the same
    checker guards both engines, and 430+ programs verify they agree.
@@ -759,10 +759,10 @@ again from your Bluetooth settings when you are done. As with `wifi`,
 macOS and Windows return `false` with an explanation instead of faking it.
 
 
-## Chapter 5 — The four mods
+## Chapter 5 — The five mods
 
 Mods are broader than imports: `rolang::mod::<name>`. Exactly
-four exist.
+five exist.
 
 ### 5.1 `esp32` — device blocks in English
 
@@ -900,11 +900,171 @@ build-> python_snippet() -> code {
 
 ---
 
+### 5.5 `flipper` — Flipper Zero and Flipper One
+
+`rolang::mod::<flipper>` adds two device blocks — `flipper { ... }`
+for Flipper Zero and `flipper one { ... }` for Flipper One. Like
+the other device mods, the hardware is simulated identically in
+both engines on the host: nothing is really transmitted or
+flashed, and every result below is deterministic.
+
+Flipper Zero covers the whole research toolkit in English:
+
+```ro
+rolang::mod::<flipper>
+    flipper {
+        listen for subghz signal as sig;            // Sub-GHz reading
+        analyze wireless signal as report;          // wireless analysis
+        record subghz signal as sig2;               // recording
+        replay subghz signal sig2;                  // replay
+        set subghz frequency to 433920000;
+        read subghz frequency as freq;
+        create garage test signal as gsig;          // garage research
+        test garage door signal gsig as ok;
+        create gate test signal as gatesig;         // gate research
+        test gate signal gatesig as gok;
+        read rfid card as uid;                      // RFID read/emulate/write
+        emulate rfid card uid;
+        write rfid "04:11:22:33" to blank card;
+        read nfc tag as data;                       // NFC read/emulate/write
+        emulate nfc tag data;
+        write nfc "tag-data" to blank tag;
+        analyze mifare card as mreport;             // MIFARE research
+        read infrared signal as irsig;              // infrared read/record
+        record infrared signal as ir2;
+        send universal remote "power" to tv;        // universal TV remote
+        control air conditioner at 22 degrees;      // AC remote
+        read ibutton as bid;                        // iButton read/emulate
+        emulate ibutton bid;
+        emulate usb keyboard typing "hello";        // USB keyboard
+        test badusb script "STRING hi" as brep;     // BadUSB testing
+        automate usb task "open editor" as urep;    // USB automation
+        scan for bluetooth devices as devices;      // BLE
+        connect bluetooth device "FLIPPER-TEST";
+        send bluetooth "hello" to device;
+        read bluetooth message as bmsg;
+        pin 3 as output;                            // GPIO (shared vocabulary)
+        led on pin 3;
+        measure voltage on pin 34 as volts;         // electronics testing
+        measure resistance on pin 3 as ohms;
+        read sensor "temperature" as temp;          // sensors
+        run hardware debug as drep;                 // debugging
+        make custom app "hello" as app;             // custom applications
+        run custom app app as aresult;
+        experiment with firmware "blink" as frep;   // firmware experiments
+        install custom firmware "custom.fuf";       // custom firmware
+        prototype circuit "led-matrix" as prep;     // prototyping
+        experiment with microcontroller "blink" as mrep;
+        create game "snake" as game;                // games
+        play game game as score;
+        save data "notes" to file "notes.txt";      // storage
+        read data from file "notes.txt" as saved;
+        list data files as files;
+        delete data file "notes.txt";
+        run automation "morning" as arep;           // automation
+        test access control with card uid as aok;   // access control
+        analyze access control as acrep;
+        transmission count as txs;
+      }
+    }
+```
+
+Flipper One is the Linux computer: terminal and SSH, writing
+and compiling Python/C/C++/Rust/Go programs, Wi-Fi 6E
+scan/connect/monitor/capture/inject, gigabit Ethernet,
+discovery, port/service scanning, traffic and PCAP
+capture/analysis, DNS, DHCP, firewall, NAT, routing,
+bridging, gateway, hotspots, connection sharing,
+WireGuard/OpenVPN/IKEv2, load balancing, failover,
+segmentation, intrusion and defensive monitoring, USB
+networking/serial/storage, Bluetooth, M.2/SDR/5G/satellite/
+NVMe/AI-accelerator expansion detection, embedded Linux
+images, drivers, desktop/monitor/keyboard/mouse, Kodi and
+Plex playback, and power measurement:
+
+```ro
+    flipper one {
+        open linux terminal;
+        run terminal command "echo hello-one" as out;
+        connect ssh to "labhost" as session;
+        run ssh command "uptime" as sout;
+        run linux app "editor" as aresult;
+        write python program "hello.py" with "print(41+1)";
+        write c program "main.c" with "int main(void){return 0;}";
+        write c++ program "app.cpp" with "int main(){return 0;}";
+        write rust program "main.rs" with "fn main(){}";
+        write go program "main.go" with "package main";
+        compile program "hello.py" as binary;
+        run program "hello.py" as output;
+        set wifi band to "6e";
+        read wifi band as band;
+        scan wifi networks as nets;
+        connect wifi to "HomeNet-5G" as ok;
+        monitor wifi traffic as wrep;
+        capture wifi packets as cap;
+        analyze wifi packets cap as prep;
+        inject wifi test packet as injected;
+        connect ethernet as link;
+        ethernet speed as speed;
+        discover network devices as devices;
+        scan network as nrep;
+        scan ports on "labhost" as ports;
+        detect services on "labhost" as services;
+        map network as mrep;
+        monitor network traffic as trep;
+        capture packets as pcap;
+        analyze packet capture pcap as arep;
+        analyze dns for "example.com" as answer;
+        configure dhcp on "lan0" as drep;
+        configure firewall rule "block 23" as frep;
+        enable nat on "wan0" as nrep2;
+        add route "10.0.0.0/8" via "192.168.1.1" as rrep;
+        enable bridging between "lan0" and "wlan0" as brep;
+        set gateway to "192.168.1.254";
+        create wifi hotspot "FlipperNet" as hs;
+        share internet connection as irep;
+        connect wireguard to "peer1" as wg;
+        connect openvpn to "peer2" as ovpn;
+        connect ikev2 to "peer3" as ike;
+        enable load balancing as lbrep;
+        enable network failover as foreport;
+        segment network "iot" as srep;
+        monitor for intrusion as idsrep;
+        run defensive scan as defrep;
+        enable usb networking as unrep;
+        open usb serial as port;
+        send usb serial "hello" as srep2;
+        emulate usb storage with file "boot.iso" as usrep;
+        detect m2 expansion as m2;
+        scan sdr spectrum as sdrep;
+        connect cellular as cell;
+        connect satellite as sat;
+        mount nvme storage as nvme;
+        run ai accelerator task "vision" as airep;
+        make embedded linux image as image;
+        load hardware driver "wifi" as driver;
+        open desktop as screen;
+        connect monitor as display;
+        connect keyboard as kb;
+        connect mouse as ms;
+        play media "movie.mp4" on kodi as krep;
+        play media "show.mp4" on plex as prep2;
+        measure power consumption as watts;
+      }
+    }
+```
+
+Zero-only operations in a `flipper one` block (and vice versa)
+are static type errors. Full tours: `examples/flipper_zero.ro`
+and `examples/flipper_one.ro`.
+
+---
+
 ## Chapter 6 — The megaproject: everything at once
 
 [`examples/megaproject/main.ro`](../examples/megaproject/main.ro)
-is a large systems program that uses **all seventeen imports, all
-four mods, and a local module** (`./report`) in one program:
+is a large systems program that uses **all fifteen imports, all
+five mods, and a local module** (`./report`) in one program:
 configuration from JSON, hashing, SQLite, a socket loopback
 between a worker thread and the main thread, threads/processes/
 tasks with a cross-process shared counter, device blocks,
@@ -1022,6 +1182,8 @@ Every program in [`../examples/`](../examples), with the one-line purpose from i
 | [`examples/features.ro`](../examples/features.ro) | A tour of the RoLang mix: C operators and semicolons, |
 | [`examples/fib.ro`](../examples/fib.ro) | Recursive Fibonacci: build-> functions, a Rust range loop, |
 | [`examples/filesys.ro`](../examples/filesys.ro) | filesys.ro -- create, write, read, list, copy and move files (filesys import) |
+| [`examples/flipper_one.ro`](../examples/flipper_one.ro) | flipper_one.ro -- Flipper One in English (flipper mod, Linux side) |
+| [`examples/flipper_zero.ro`](../examples/flipper_zero.ro) | flipper_zero.ro -- Flipper Zero in English (flipper mod) |
 | [`examples/formats.ro`](../examples/formats.ro) | formats.ro -- every prt_ placeholder kind |
 | [`examples/generics.ro`](../examples/generics.ro) | generics.ro -- generic classes/functions/methods/interfaces and bounds |
 | [`examples/gui.ro`](../examples/gui.ro) | gui.ro -- build a little window with English-like syntax (GUI import) |
@@ -2761,6 +2923,264 @@ stack->main() {
 ```
 </details>
 
+<details><summary><code>examples/flipper_one.ro</code> — flipper_one.ro -- Flipper One in English (flipper mod, Linux side)</summary>
+
+```ro
+// flipper_one.ro -- Flipper One in English (flipper mod, Linux side).
+// Simulated device model on the host (like the esp32 mod): every
+// service below runs against the identical simulated Flipper One
+// in both engines, so output matches byte for byte.
+// Run it with: rolang run examples/flipper_one.ro
+rolang::mod::<flipper>
+rolang::import::<quickprt>
+
+stack->main() {
+    flipper one {
+        open linux terminal;
+        run terminal command "echo hello-one" as term_out;
+        prt_("terminal={}", term_out);
+        run terminal command "whoami" as user;
+        prt_("user={}", user);
+        connect ssh to "labhost" as session;
+        run ssh command "uptime" as ssh_out;
+        prt_("ssh {} {}", session, ssh_out);
+        run linux app "editor" as app_result;
+        prt_("linux app={}", app_result);
+        write python program "hello.py" with "print(41+1)";
+        write c program "main.c" with "int main(void){return 0;}";
+        write c++ program "app.cpp" with "int main(){return 0;}";
+        write rust program "main.rs" with "fn main(){}";
+        write go program "main.go" with "package main";
+        compile program "hello.py" as py_bin;
+        compile program "main.c" as c_bin;
+        compile program "app.cpp" as cpp_bin;
+        compile program "main.rs" as rs_bin;
+        compile program "main.go" as go_bin;
+        run program "hello.py" as py_out;
+        run program "main.c" as c_out;
+        prt_("compiled python={} c={} cpp={} rust={} go={}", py_bin, c_bin, cpp_bin, rs_bin, go_bin);
+        prt_("ran {} {}", py_out, c_out);
+        scan wifi networks as wifi_nets;
+        prt_("wifi nets={}", wifi_nets);
+        set wifi band to "6e";
+        read wifi band as band;
+        prt_("band={}", band);
+        connect wifi to "HomeNet-5G" as wifi_ok;
+        prt_("wifi connected={}", wifi_ok);
+        monitor wifi traffic as wifi_traffic;
+        prt_("traffic={}", wifi_traffic);
+        capture wifi packets as wifi_capture;
+        analyze wifi packets wifi_capture as packet_report;
+        prt_("packets={} {}", wifi_capture, packet_report);
+        inject wifi test packet as injected;
+        prt_("injected={}", injected);
+        connect ethernet as eth_link;
+        ethernet speed as eth_speed;
+        prt_("ethernet {} {} Mbps", eth_link, eth_speed);
+        discover network devices as net_devices;
+        prt_("devices={}", net_devices);
+        scan network as net_report;
+        prt_("scan={}", net_report);
+        scan ports on "labhost" as open_ports;
+        detect services on "labhost" as services;
+        prt_("ports={} services={}", open_ports, services);
+        map network as net_map;
+        prt_("map={}", net_map);
+        monitor network traffic as net_traffic;
+        prt_("net traffic={}", net_traffic);
+        capture packets as pcap;
+        analyze packet capture pcap as pcap_report;
+        prt_("pcap={} {}", pcap, pcap_report);
+        analyze dns for "example.com" as dns_answer;
+        prt_("dns={}", dns_answer);
+        configure dhcp on "lan0" as dhcp_report;
+        prt_("dhcp={}", dhcp_report);
+        configure firewall rule "block 23" as fw_report;
+        prt_("firewall={}", fw_report);
+        enable nat on "wan0" as nat_report;
+        prt_("nat={}", nat_report);
+        add route "10.0.0.0/8" via "192.168.1.1" as route_report;
+        prt_("route={}", route_report);
+        enable bridging between "lan0" and "wlan0" as bridge_report;
+        prt_("bridge={}", bridge_report);
+        set gateway to "192.168.1.254";
+        create wifi hotspot "FlipperNet" as hotspot;
+        prt_("hotspot={}", hotspot);
+        share internet connection as ics_report;
+        prt_("sharing={}", ics_report);
+        connect wireguard to "peer1" as wg;
+        connect openvpn to "peer2" as ovpn;
+        connect ikev2 to "peer3" as ike;
+        prt_("vpn {} {} {}", wg, ovpn, ike);
+        enable load balancing as lb_report;
+        enable network failover as fo_report;
+        segment network "iot" as seg_report;
+        prt_("lb={} failover={} segment={}", lb_report, fo_report, seg_report);
+        monitor for intrusion as ids_report;
+        run defensive scan as def_report;
+        prt_("ids={} defensive={}", ids_report, def_report);
+        enable usb networking as usbnet_report;
+        open usb serial as usb_port;
+        send usb serial "hello usb" as usb_sent;
+        emulate usb storage with file "boot.iso" as usb_storage_report;
+        prt_("usbnet={} {} {} {}", usbnet_report, usb_port, usb_sent, usb_storage_report);
+        scan for bluetooth devices as ble_devices;
+        connect bluetooth device "FLIPPER-TEST";
+        prt_("ble={}", ble_devices);
+        detect m2 expansion as m2_device;
+        prt_("m2={}", m2_device);
+        scan sdr spectrum as sdr_report;
+        prt_("sdr={}", sdr_report);
+        connect cellular as cell_link;
+        connect satellite as sat_link;
+        prt_("wan {} {}", cell_link, sat_link);
+        mount nvme storage as nvme_storage;
+        prt_("nvme={}", nvme_storage);
+        run ai accelerator task "vision" as ai_result;
+        prt_("ai={}", ai_result);
+        pin 39 as output;
+        led on pin 39;
+        read pin 39 as gpio_level;
+        measure voltage on pin 34 as volts;
+        prt_("gpio={} volts={}", gpio_level, volts);
+        make embedded linux image as linux_image;
+        prt_("image={}", linux_image);
+        load hardware driver "wifi" as driver;
+        prt_("driver={}", driver);
+        open desktop as screen;
+        connect monitor as display;
+        connect keyboard as keyboard_dev;
+        connect mouse as mouse_dev;
+        prt_("desktop {} {} {} {}", screen, display, keyboard_dev, mouse_dev);
+        play media "movie.mp4" on kodi as kodi_result;
+        play media "show.mp4" on plex as plex_result;
+        prt_("media {} {}", kodi_result, plex_result);
+        measure power consumption as watts;
+        prt_("power={}W", watts);
+        save data "one-notes" to file "one.txt";
+        read data from file "one.txt" as saved_one;
+        list data files as one_files;
+        prt_("stored={} files={}", saved_one, one_files);
+      }
+    }
+    prt_("flipper one tour done");
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/flipper_zero.ro</code> — flipper_zero.ro -- Flipper Zero in English (flipper mod)</summary>
+
+```ro
+// flipper_zero.ro -- Flipper Zero in English (flipper mod).
+// Simulated device model on the host (like the esp32 mod): signals
+// are synthetic lab test signals, nothing is really transmitted.
+// Run it with: rolang run examples/flipper_zero.ro
+rolang::mod::<flipper>
+rolang::import::<quickprt>
+
+stack->main() {
+    flipper {
+        listen for subghz signal as heard;
+        prt_("heard={}", heard);
+        analyze wireless signal as report;
+        prt_("analysis={}", report);
+        record subghz signal as recorded;
+        prt_("recorded={}", recorded);
+        replay subghz signal recorded;
+        create garage test signal as garage_sig;
+        test garage door signal garage_sig as garage_ok;
+        prt_("garage test={}", garage_ok);
+        create gate test signal as gate_sig;
+        test gate signal gate_sig as gate_ok;
+        prt_("gate test={}", gate_ok);
+        set subghz frequency to 433920000;
+        read subghz frequency as freq;
+        prt_("freq={}", freq);
+        read rfid card as uid;
+        prt_("rfid={}", uid);
+        emulate rfid card uid;
+        write rfid "04:11:22:33" to blank card;
+        read rfid card as uid2;
+        prt_("rfid written={}", uid2);
+        read nfc tag as nfc_data;
+        prt_("nfc={}", nfc_data);
+        emulate nfc tag nfc_data;
+        write nfc "tag-data-1" to blank tag;
+        analyze mifare card as mifare_report;
+        prt_("mifare={}", mifare_report);
+        read infrared signal as ir_heard;
+        record infrared signal as ir_recorded;
+        prt_("ir {} {}", ir_heard, ir_recorded);
+        send universal remote "power" to tv;
+        control air conditioner at 22 degrees;
+        read ibutton as ibutton_id;
+        emulate ibutton ibutton_id;
+        prt_("ibutton={}", ibutton_id);
+        emulate usb keyboard typing "hello lab";
+        test badusb script "STRING hello\nENTER" as badusb_report;
+        prt_("badusb={}", badusb_report);
+        automate usb task "open editor" as usb_report;
+        prt_("usb={}", usb_report);
+        scan for bluetooth devices as ble_devices;
+        connect bluetooth device "FLIPPER-TEST";
+        send bluetooth "hello ble" to device;
+        read bluetooth message as ble_msg;
+        prt_("ble {} {}", ble_devices, ble_msg);
+        pin 3 as output;
+        led on pin 3;
+        read pin 3 as pin_level;
+        pwm pin 5 duty 128;
+        set analog pin 34 to 3000;
+        measure voltage on pin 34 as volts;
+        measure resistance on pin 3 as ohms;
+        read sensor "temperature" as temp;
+        prt_("gpio {} volts={} ohms={} temp={}", pin_level, volts, ohms, temp);
+        serial begin 115200;
+        serial print "uart hello";
+        i2c begin;
+        i2c send to 60 "ping";
+        i2c receive from 60 as i2c_data;
+        spi begin;
+        spi send "loopback";
+        spi receive as spi_data;
+        prt_("i2c={} spi={}", i2c_data, spi_data);
+        run hardware debug as debug_report;
+        prt_("debug={}", debug_report);
+        make custom app "hello" as app;
+        run custom app app as app_result;
+        prt_("app={}", app_result);
+        experiment with firmware "blink" as fw_report;
+        prt_("firmware experiment={}", fw_report);
+        install custom firmware "custom.fuf";
+        prototype circuit "led-matrix" as proto_report;
+        prt_("prototype={}", proto_report);
+        experiment with microcontroller "blink" as micro_report;
+        prt_("micro={}", micro_report);
+        create game "snake" as game;
+        play game game as score;
+        prt_("game score={}", score);
+        save data "lab notes" to file "notes.txt";
+        read data from file "notes.txt" as saved;
+        list data files as files;
+        prt_("saved={} files={}", saved, files);
+        delete data file "notes.txt";
+        run automation "morning" as auto_report;
+        prt_("automation={}", auto_report);
+        test access control with card uid as access_ok;
+        analyze access control as access_report;
+        prt_("access {} {}", access_ok, access_report);
+        transmission count as txs;
+        prt_("transmissions={}", txs);
+        wait 1 milliseconds;
+      }
+    }
+    prt_("flipper zero tour done");
+  }
+}
+```
+</details>
+
 <details><summary><code>examples/formats.ro</code> — formats.ro -- every prt_ placeholder kind</summary>
 
 ```ro
@@ -3100,7 +3520,7 @@ stack->main() {
 // RoLang import and mod: quickprt, errors, io, linux, CLI, GUI,
 // socket, filesys, ai, sql, systemproc, hashit, json,
 // thread/multiproc/asyncio, time, and the esp32, arduino,
-// raspberrypi and code mods, plus the ./report module.
+// raspberrypi, code and flipper mods, plus the ./report module.
 //
 // Run it (headless GUI + simulated AI, as in CI):
 //   ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 rolang run examples/megaproject/main.ro status
@@ -3125,6 +3545,7 @@ rolang::import::<./report>
 rolang::mod::<esp32>
 rolang::mod::<arduino>
 rolang::mod::<raspberrypi>
+rolang::mod::<flipper>
 rolang::mod::<code>
 
 shared mega_total = 0;
@@ -3348,6 +3769,28 @@ stack->main() {
     start_coding("c") {
         #include <stdio.h>
         int main(void) { printf("hello from c %d\n", 41 + 1); return 0; }
+    }
+
+    prt_("{}", section_title("flipper"));
+    flipper {
+        listen for subghz signal as heard;
+        create garage test signal as gsig;
+        test garage door signal gsig as garage_ok;
+        replay subghz signal gsig;
+        read rfid card as uid;
+        prt_("heard={} garage={} rfid={}", heard, garage_ok, uid);
+        send universal remote "power" to tv;
+        transmission count as txs;
+        prt_("tx={}", txs);
+      }
+    }
+    flipper one {
+        open linux terminal;
+        run terminal command "echo mega" as term_out;
+        connect wifi to "HomeNet-5G" as wifi_ok;
+        measure power consumption as watts;
+        prt_("term={} wifi={} watts={}", term_out, wifi_ok, watts);
+      }
     }
 
     prt_("{}", section_title("gui"));
