@@ -1,4 +1,9 @@
--- RoLang helpers for Neovim: :RoRun, :RoCompile, :RoCheck (0.9+ JSON diagnostics)
+-- RoLang helpers for Neovim: :RoRun, :RoCompile, :RoCheck (JSON diagnostics), :RoFmt, :RoDebug
+-- Enable the bundled LSP config (lsp/rolang.lua) explicitly: some
+-- distributions (LazyVim) do not auto-enable non-lspconfig servers.
+if vim.lsp and vim.lsp.enable then
+  pcall(vim.lsp.enable, "rolang")
+end
 -- Install: copy this file to ~/.config/nvim/plugin/rolang.lua
 -- (it is already installed there on this machine).
 
@@ -62,3 +67,27 @@ vim.api.nvim_create_user_command("RoCheck", function(opts)
     vim.notify(out, vim.log.levels.ERROR)
   end
 end, { nargs = "?", desc = "Check the current RoLang (.ro) file with `rolang check --json` (jumps to errors)" })
+
+vim.api.nvim_create_user_command("RoFmt", function(opts)
+  local file = ro_file(opts)
+  if not file then
+    return
+  end
+  vim.cmd.write()
+  local out = vim.fn.system({ "rolang", "fmt", file })
+  if vim.v.shell_error ~= 0 then
+    vim.notify("RoLang fmt failed: " .. out, vim.log.levels.ERROR)
+    return
+  end
+  -- Reload the formatted buffer from disk.
+  vim.cmd("edit!")
+  vim.notify("RoLang fmt: " .. file, vim.log.levels.INFO)
+end, { nargs = "?", desc = "Format the current RoLang file with `rolang fmt` (reloads buffer)" })
+
+vim.api.nvim_create_user_command("RoDebug", function(opts)
+  local file = ro_file(opts)
+  if not file then
+    return
+  end
+  vim.cmd("botright split | resize 20 | terminal rolang debug " .. vim.fn.shellescape(file))
+end, { nargs = "?", desc = "Debug the current RoLang file (`rolang debug`, RoStudio debugger protocol)" })

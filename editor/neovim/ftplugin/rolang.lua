@@ -1,3 +1,11 @@
+-- Tree-sitter highlighting when the rolang parser is installed
+-- (~/.local/share/nvim/site/parser/rolang.so, built from
+-- editor/tree-sitter in the RoLang repo); the syntax file above is
+-- the fallback when it is not.
+if pcall(vim.treesitter.language.add, "rolang") then
+  pcall(vim.treesitter.start, 0, "rolang")
+end
+
 -- RoLang blocks are closed by *two* braces: { ... } }  (or }} on one line).
 -- Vim's '%' counts every '}' as a separate close, so it jumps into the middle
 -- of a block. Pair the two closing braces as one unit instead.

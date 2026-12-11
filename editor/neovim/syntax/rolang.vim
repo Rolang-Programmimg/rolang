@@ -43,7 +43,7 @@ syn match roErrorPrint "\<eprt_[a-z][a-z0-9_]*\ze\s*("
 syn match roErrorPrint "\<eprt_[a-z][a-z0-9_]*\ze?"
 syn match roErrorMark "?"
 " io builtins and Result constructors
-syn match roIoBuiltin "\<\(readln\|read_file\|write_file\|file_exists\|parse_i64\|parse_f64\|name_and_start_wifi\|name_and_start_blues\|hostname\)\ze\s*("
+syn match roIoBuiltin "\<\(readln\|read_file\|write_file\|file_exists\|parse_i64\|parse_f64\|name_and_start_wifi\|name_and_start_blues\|start_wifi_hotspot\|stop_wifi_hotspot\|wifi_hotspot_active\|set_bluetooth_discoverable\|bluetooth_name\|hostname\)\ze\s*("
 syn match roIoBuiltin "\<ok\ze\s*("
 syn match roResultCtor "\<err_[a-z][a-z0-9_]*\ze\s*("
 " method calls: obj.method(...), xs.push(...), xs.len(), r.unwrap()
