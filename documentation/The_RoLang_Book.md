@@ -1114,7 +1114,7 @@ emitter (`src/emit.c`) for `rolang compile`. The checker runs
 before *both* engines, and the test suite treats
 stdout/stderr/exit-code equality between them as a hard rule:
 
-- **254 suite tests** (`make test`) — language, every
+- **255 suite tests** (`make test`) — language, every
   import/mod, error cases, and compile-parity for every example.
 - **Seeded parity fuzzing** (`tests/fuzz_parity.py`) — hundreds
   of generated programs across integer widths, floats, strings,

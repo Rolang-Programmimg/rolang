@@ -744,6 +744,9 @@ static TokenVec lex(const char *src) {
     int line = 1, col = 1;
     const unsigned char *s = (const unsigned char *)src;
     size_t i = 0;
+    /* Skip a UTF-8 BOM: Windows editors (Notepad, VS Code) often
+     * save with one, and a BOM'd file should just work. */
+    if (s[0] == 0xEF && s[1] == 0xBB && s[2] == 0xBF) i = 3;
 
     /* Columns count codepoints (UTF-8 lead/continuation aware). */
     #define ADV() do { if (s[i] == '\n') { line++; col = 1; } else if ((s[i] & 0xC0) != 0x80) col++; i++; } while (0)

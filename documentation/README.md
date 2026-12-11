@@ -26,7 +26,7 @@ rolang run examples/hello.ro                # first program
 rolang run examples/concurrency.ro          # threads/processes/tasks
 ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 \
   rolang run examples/megaproject/main.ro status   # everything at once
-make test                                   # 254-test parity suite
+make test                                   # 255-test parity suite
 python3 tests/run_ten_each.py               # 227 programs (22 areas), interp == native
 python3 documentation/tools/build_appendix.py  # regenerate the book's example appendix
 python3 benchmarks/run_benchmarks.py --rounds 3 --every 120 --reps 11

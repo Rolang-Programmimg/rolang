@@ -53,6 +53,11 @@ padded = 00042
 EOF
 expect_run "hello.ro output" "$ROOT/examples/hello.ro" "$TMP/hello.expected"
 
+# UTF-8 BOM + CRLF (Windows editors) and non-ASCII strings
+printf '\357\273\277rolang::import::<quickprt>\r\nstack->main() {\r\n    prt_("bom ok");\r\n  }\r\n}\r\n' > "$TMP/bom.ro"
+printf 'bom ok\n' > "$TMP/bom.expected"
+expect_run "UTF-8 BOM and CRLF input accepted" "$TMP/bom.ro" "$TMP/bom.expected"
+
 # --- fib.ro ---------------------------------------------------------
 cat > "$TMP/fib.expected" <<'EOF'
 fib(0) = 0
