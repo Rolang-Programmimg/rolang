@@ -1,6 +1,6 @@
 # The RoLang Book
 
-### Learn RoLang by running it: core syntax, fifteen imports, four mods, and one very large program
+### Learn RoLang by running it: core syntax, seventeen imports, four mods, and one very large program
 
 *RoLang 1.0.0 — a tiny language built in C, mixing the best syntax of C, Rust and Go.*
 
@@ -334,7 +334,7 @@ megaproject uses a `./report` module exactly like this.
 
 ---
 
-## Chapter 4 — The fifteen imports
+## Chapter 4 — The seventeen imports
 
 ![Core, imports and mods](images/language-map.svg)
 
@@ -713,6 +713,52 @@ enables it). `examples/time.ro`.
 
 ---
 
+
+### 4.16 `wifi` — name and start this machine's Wi-Fi hotspot
+
+One function creates your own network: give it a name and it starts.
+
+```ro
+rolang::import::<wifi>
+rolang::import::<quickprt>
+
+stack->main() {
+    prt_("hotspot started={}", name_and_start_wifi("Home Net"));
+}}
+```
+
+`name_and_start_wifi(name: str) -> bool` validates the name (1-32 bytes,
+no control characters), then on Linux drives NetworkManager: it removes
+any previous `rolang-hotspot` connection, adds an access-point connection
+with your SSID, and brings it up. It returns `true` only when the hotspot
+actually started, and prints why not otherwise (no NetworkManager, no
+AP-capable adapter, or no permission). The hotspot is open — no password —
+so keep it to trusted places. Stop it with
+`nmcli connection down rolang-hotspot`. On macOS and Windows there is no
+supported command-line way to create a hotspot, so the function reports
+that and returns `false`.
+
+### 4.17 `blues` — name and start this machine's Bluetooth
+
+The twin of `wifi`, for Bluetooth: name it and it starts.
+
+```ro
+rolang::import::<blues>
+rolang::import::<quickprt>
+
+stack->main() {
+    prt_("bluetooth started={}", name_and_start_blues("My Blues"));
+}}
+```
+
+`name_and_start_blues(name: str) -> bool` validates the name (1-248 bytes),
+then on Linux uses BlueZ (`bluetoothctl`) to power the adapter on, set its
+system alias to your name, and turn on discoverable and pairable modes.
+It returns `true` only when all of that succeeded. Turn discoverable off
+again from your Bluetooth settings when you are done. As with `wifi`,
+macOS and Windows return `false` with an explanation instead of faking it.
+
+
 ## Chapter 5 — The four mods
 
 Mods are broader than imports: `rolang::mod::<name>`. Exactly
@@ -857,7 +903,7 @@ build-> python_snippet() -> code {
 ## Chapter 6 — The megaproject: everything at once
 
 [`examples/megaproject/main.ro`](../examples/megaproject/main.ro)
-is a large systems program that uses **all fifteen imports, all
+is a large systems program that uses **all seventeen imports, all
 four mods, and a local module** (`./report`) in one program:
 configuration from JSON, hashing, SQLite, a socket loopback
 between a worker thread and the main thread, threads/processes/

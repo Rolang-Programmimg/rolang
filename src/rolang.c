@@ -857,7 +857,7 @@ typedef enum {
     ST_SOCKET, ST_CONNECT, ST_ACCEPT, ST_SEND, ST_RECEIVE, ST_SOCK_CLOSE, ST_TIMEOUT,
     ST_ESP32, ST_ESP_OP, ST_EVERY, ST_SETUP, ST_LOOPDEV, ST_FILESYS_OP, ST_AI_OP,
     ST_SQL_RAW, ST_SQL_INSERT, ST_SQL_SELECT, ST_SYSPROC_OP, ST_CODE_BLOCK, ST_END_CODE,
-    ST_HASH_OP, ST_JSON_OP, ST_CONC_OP, ST_TIME_OP
+    ST_HASH_OP, ST_JSON_OP, ST_CONC_OP, ST_TIME_OP, ST_FLIPPER_OP
 } StmtKind;
 
 /* Concurrency import operations (see SPEC 10.19); carried by ST_CONC_OP. */
@@ -940,6 +940,42 @@ enum EspOp {
     ESP_CAMERA_CAPTURE, ESP_CAMERA_LAST, ESP_DISPLAY_TEXT
 };
 
+/* Flipper mod operations (see SPEC 10.21); carried by ST_FLIPPER_OP.
+ * Order matters: zero-only ops come first, then both-device ops
+ * (FLIP_BOTH_START), then Flipper One-only ops (FLIP_ONE_START). */
+enum FlipOp {
+    FLIP_SUBGHZ_LISTEN, FLIP_ANALYZE_WIRELESS, FLIP_RECORD_SUBGHZ,
+    FLIP_REPLAY_SUBGHZ, FLIP_SET_FREQ, FLIP_READ_FREQ, FLIP_GARAGE_SIGNAL,
+    FLIP_TEST_GARAGE, FLIP_GATE_SIGNAL, FLIP_TEST_GATE, FLIP_READ_RFID,
+    FLIP_EMULATE_RFID, FLIP_WRITE_RFID, FLIP_READ_NFC, FLIP_EMULATE_NFC,
+    FLIP_WRITE_NFC, FLIP_ANALYZE_MIFARE, FLIP_READ_IR, FLIP_RECORD_IR,
+    FLIP_IR_TV, FLIP_IR_AC, FLIP_READ_IBUTTON, FLIP_EMULATE_IBUTTON,
+    FLIP_USB_KEYBOARD, FLIP_BADUSB_TEST, FLIP_USB_AUTOMATION,
+    FLIP_BOTH_START,
+    FLIP_BLE_SCAN, FLIP_BLE_CONNECT, FLIP_BLE_SEND, FLIP_BLE_READ,
+    FLIP_MEASURE_VOLTAGE, FLIP_MEASURE_RESISTANCE, FLIP_SENSOR_READ,
+    FLIP_DEBUG, FLIP_BUILD_APP, FLIP_RUN_APP, FLIP_FIRMWARE_EXP,
+    FLIP_INSTALL_FIRMWARE, FLIP_PROTOTYPE, FLIP_MICRO_EXP, FLIP_CREATE_GAME,
+    FLIP_PLAY_GAME, FLIP_STORAGE_SAVE, FLIP_STORAGE_READ, FLIP_STORAGE_DELETE,
+    FLIP_STORAGE_LIST, FLIP_AUTOMATION, FLIP_ACCESS_TEST, FLIP_ACCESS_ANALYZE,
+    FLIP_TX_COUNT,
+    FLIP_ONE_START,
+    FLIP_TERM_OPEN, FLIP_TERM_RUN, FLIP_SSH_CONNECT, FLIP_SSH_RUN,
+    FLIP_LINUX_RUN, FLIP_WRITE_PROGRAM, FLIP_COMPILE_PROGRAM, FLIP_RUN_PROGRAM,
+    FLIP_WIFI_SCAN, FLIP_WIFI_CONNECT, FLIP_WIFI_BAND_SET, FLIP_WIFI_BAND_READ,
+    FLIP_WIFI_MONITOR, FLIP_WIFI_CAPTURE, FLIP_PACKET_ANALYZE, FLIP_PACKET_INJECT,
+    FLIP_ETH_CONNECT, FLIP_ETH_SPEED, FLIP_NET_DISCOVER, FLIP_NET_SCAN,
+    FLIP_PORT_SCAN, FLIP_SERVICE_DETECT, FLIP_NET_MAP, FLIP_NET_TRAFFIC,
+    FLIP_PCAP_CAPTURE, FLIP_PCAP_ANALYZE, FLIP_DNS, FLIP_DHCP, FLIP_FIREWALL,
+    FLIP_NAT, FLIP_ROUTE, FLIP_BRIDGE, FLIP_GATEWAY_SET, FLIP_HOTSPOT,
+    FLIP_ICS, FLIP_VPN_CONNECT, FLIP_LOADBALANCE, FLIP_FAILOVER, FLIP_SEGMENT,
+    FLIP_INTRUSION, FLIP_DEFENSIVE, FLIP_USB_NETWORK, FLIP_USB_SERIAL_OPEN,
+    FLIP_USB_SERIAL_SEND, FLIP_USB_STORAGE, FLIP_M2, FLIP_SDR, FLIP_CELLULAR,
+    FLIP_SATELLITE, FLIP_NVME, FLIP_AI_ACCEL, FLIP_BUILD_LINUX, FLIP_DRIVER,
+    FLIP_DESKTOP, FLIP_MONITOR, FLIP_KEYBOARD, FLIP_MOUSE, FLIP_KODI,
+    FLIP_PLEX, FLIP_POWER
+};
+
 /* CLI import declarations (see SPEC 10.6). */
 typedef struct {
     char *name;
@@ -1012,6 +1048,7 @@ typedef struct Stmt {
      * expr2 = second value (duty data, i2c data, wifi password);
      * name = variable for read ops; esp_arg = mode/level/unit/on-off. */
     int esp_op;
+    int flip_op;
     int fs_op;
     int ai_op;
     int sys_op;
@@ -1032,7 +1069,7 @@ typedef struct Stmt {
     char *sql_tail;             /* ST_SQL_RAW/ST_SQL_SELECT: full SQL text */
     char *code_text;            /* ST_CODE_BLOCK: dedented foreign source */
     int esp_arg;
-    int dev_kind;               /* ST_ESP32: 1 esp32, 2 arduino, 3 raspberrypi */
+    int dev_kind;               /* ST_ESP32: 1 esp32, 2 arduino, 3 raspberrypi, 4 flipper zero, 5 flipper one */
     struct Expr *expr2;
     struct Expr *expr3;         /* HASH_DERIVE_KEY rounds / extra value */
     /* ST_GUI */
@@ -1168,6 +1205,9 @@ struct Program {
     int imported_json;
     int imported_concurrency;
     int imported_time;
+    int imported_wifi;
+    int imported_blues;
+    int imported_flipper;
     /* Module support: `rolang::import::<./path>` requests, kept in
      * encounter order for the loader (which resolves them recursively).
      * Provenance lives on each item (FuncDef.file / ClassDef.file /
@@ -1252,7 +1292,7 @@ typedef struct {
     int in_gui;                 /* >0 while parsing GUI button bodies (`close;`) */
     int close_ctx;              /* 0 none, 1 GUI button, 2 socket body, 3 esp32 (innermost) */
     int in_esp;                 /* >0 while parsing esp32 block bodies */
-    int dev_kind;               /* innermost device block: 1 esp32, 2 arduino, 3 raspberrypi */
+    int dev_kind;               /* innermost device block: 1 esp32, 2 arduino, 3 raspberrypi, 4 flipper, 5 flipper one */
     char **cur_type_params;     /* enclosing generic decl's <T,...> (B10) */
     int cur_type_param_count;
     /* generic class name -> its type params (for roply blocks that
@@ -3477,6 +3517,1084 @@ static Stmt *parse_esp_op(Parser *p, Token *t) {
     return NULL;
 }
 
+/* Flipper mod DSL (SPEC 10.21): Flipper Zero / Flipper One blocks.
+ * Shared GPIO/UART/SPI/I2C/wifi/bluetooth vocabulary reuses the
+ * esp32-family statements (pin/led/serial/i2c/spi/wifi/bluetooth/
+ * wait/deep sleep); flipper-specific statements are ST_FLIPPER_OP. */
+static Stmt *flip_new_op(Parser *p, Token *t, int op) {
+    (void)p;
+    Stmt *s = new_stmt(ST_FLIPPER_OP, t);
+    s->flip_op = op;
+    return s;
+}
+
+static int flip_first_word(Token *t, Token *n1) {
+    const char *w = t->text, *n = n1->text;
+    struct { const char *w, *n; } tab[] = {
+        {"listen", "for"}, {"compile", "program"}, {"ethernet", "speed"},
+        {"share", "internet"}, {"record", "subghz"}, {"record", "infrared"},
+        {"replay", "subghz"}, {"control", "air"}, {"automate", "usb"},
+        {"inject", "wifi"}, {"discover", "network"}, {"map", "network"},
+        {"segment", "network"}, {"experiment", "with"}, {"prototype", "circuit"},
+        {"list", "data"}, {"save", "data"}, {"delete", "data"},
+        {"mount", "nvme"}, {"load", "hardware"}, {"transmission", "count"},
+        {"analyze", "wireless"}, {"analyze", "mifare"}, {"analyze", "dns"},
+        {"analyze", "access"}, {"create", "garage"}, {"create", "gate"},
+        {"create", "game"}, {"create", "wifi"}, {"test", "garage"},
+        {"test", "gate"}, {"test", "access"}, {"test", "badusb"},
+        {"emulate", "rfid"}, {"emulate", "nfc"}, {"emulate", "ibutton"},
+        {"emulate", "usb"}, {"write", "rfid"}, {"write", "nfc"},
+        {"write", "python"}, {"write", "c"}, {"write", "rust"}, {"write", "go"},
+        {"send", "universal"}, {"send", "bluetooth"}, {"send", "usb"},
+        {"run", "custom"}, {"run", "hardware"}, {"run", "linux"},
+        {"run", "terminal"}, {"run", "ssh"}, {"run", "program"},
+        {"run", "automation"}, {"run", "defensive"}, {"run", "ai"},
+        {"scan", "for"}, {"scan", "wifi"}, {"scan", "network"},
+        {"scan", "ports"}, {"scan", "sdr"}, {"connect", "bluetooth"},
+        {"connect", "wifi"}, {"connect", "ethernet"}, {"connect", "cellular"},
+        {"connect", "satellite"}, {"connect", "monitor"}, {"connect", "keyboard"},
+        {"connect", "mouse"}, {"connect", "ssh"}, {"connect", "wireguard"},
+        {"connect", "openvpn"}, {"connect", "ikev2"}, {"capture", "wifi"},
+        {"capture", "packets"}, {"detect", "m2"}, {"detect", "services"},
+        {"monitor", "wifi"}, {"monitor", "network"}, {"monitor", "for"},
+        {"configure", "dhcp"}, {"configure", "firewall"}, {"enable", "nat"},
+        {"enable", "bridging"}, {"enable", "load"}, {"enable", "network"},
+        {"enable", "usb"}, {"add", "route"}, {"set", "subghz"},
+        {"set", "wifi"}, {"set", "gateway"}, {"read", "rfid"},
+        {"read", "nfc"}, {"read", "infrared"}, {"read", "ibutton"},
+        {"read", "bluetooth"}, {"read", "sensor"}, {"read", "subghz"}, {"read", "data"},
+        {"read", "wifi"}, {"measure", "voltage"}, {"measure", "resistance"},
+        {"measure", "power"}, {"make", "custom"}, {"make", "embedded"},
+        {"analyze", "wifi"}, {"analyze", "packet"},
+        {"install", "custom"}, {"play", "game"}, {"play", "media"},
+        {"open", "linux"}, {"open", "usb"}, {"open", "desktop"},
+        {NULL, NULL}
+    };
+    for (int i = 0; tab[i].w; i++)
+        if (strcmp(w, tab[i].w) == 0 && strcmp(n, tab[i].n) == 0) return 1;
+    return 0;
+}
+
+static Stmt *parse_flipper_op(Parser *p, Token *t) {
+    const char *w = t->text;
+    /* listen for subghz signal as sig; */
+    if (strcmp(w, "ethernet") == 0) {
+        advance(p);
+        esp_expect_word(p, "speed", "after 'ethernet' (ethernet speed as speed)");
+        Stmt *s = flip_new_op(p, t, FLIP_ETH_SPEED);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after ethernet speed");
+        return s;
+    }
+    if (strcmp(w, "share") == 0) {
+        advance(p);
+        esp_expect_word(p, "internet", "after 'share'");
+        esp_expect_word(p, "connection", "after 'share internet'");
+        Stmt *s = flip_new_op(p, t, FLIP_ICS);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after share internet connection");
+        return s;
+    }
+    if (strcmp(w, "compile") == 0) {
+        advance(p);
+        esp_expect_word(p, "program", "after 'compile' (compile program \"main.c\" as binary)");
+        Stmt *s = flip_new_op(p, t, FLIP_COMPILE_PROGRAM);
+        s->expr = parse_expr(p);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after compile program");
+        return s;
+    }
+    if (strcmp(w, "listen") == 0) {
+        advance(p);
+        if (!check(p, KW_FOR)) fail_at(peek(p)->line, "expected 'for' after 'listen' (listen for subghz signal as sig)");
+        advance(p);
+        esp_expect_word(p, "subghz", "after 'listen for'");
+        esp_expect_word(p, "signal", "after 'listen for subghz'");
+        Stmt *s = flip_new_op(p, t, FLIP_SUBGHZ_LISTEN);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after listen for subghz");
+        return s;
+    }
+    if (strcmp(w, "analyze") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "wireless")) {
+            advance(p);
+            esp_expect_word(p, "signal", "after 'analyze wireless'");
+            Stmt *s = flip_new_op(p, t, FLIP_ANALYZE_WIRELESS);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after analyze wireless");
+            return s;
+        }
+        if (cli_peek_word(p, "mifare")) {
+            advance(p);
+            esp_expect_word(p, "card", "after 'analyze mifare'");
+            Stmt *s = flip_new_op(p, t, FLIP_ANALYZE_MIFARE);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after analyze mifare");
+            return s;
+        }
+        if (cli_peek_word(p, "dns")) {
+            advance(p);
+            if (!check(p, KW_FOR)) fail_at(peek(p)->line, "expected 'for' after 'analyze dns'");
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_DNS);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after analyze dns");
+            return s;
+        }
+        if (cli_peek_word(p, "wifi")) {
+            advance(p);
+            esp_expect_word(p, "packets", "after 'analyze wifi'");
+            Stmt *s = flip_new_op(p, t, FLIP_PACKET_ANALYZE);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after analyze wifi packets");
+            return s;
+        }
+        if (cli_peek_word(p, "packet")) {
+            advance(p);
+            esp_expect_word(p, "capture", "after 'analyze packet'");
+            Stmt *s = flip_new_op(p, t, FLIP_PCAP_ANALYZE);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after analyze packet capture");
+            return s;
+        }
+        esp_expect_word(p, "access", "after 'analyze' (analyze access control as report)");
+        esp_expect_word(p, "control", "after 'analyze access'");
+        Stmt *s = flip_new_op(p, t, FLIP_ACCESS_ANALYZE);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after analyze access control");
+        return s;
+    }
+    if (strcmp(w, "record") == 0) {
+        advance(p);
+        int is_ir = cli_peek_word(p, "infrared");
+        if (is_ir) advance(p);
+        else esp_expect_word(p, "subghz", "after 'record' (record subghz signal as sig)");
+        esp_expect_word(p, "signal", "after 'record subghz/infrared'");
+        Stmt *s = flip_new_op(p, t, is_ir ? FLIP_RECORD_IR : FLIP_RECORD_SUBGHZ);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after record signal");
+        return s;
+    }
+    if (strcmp(w, "replay") == 0) {
+        advance(p);
+        esp_expect_word(p, "subghz", "after 'replay'");
+        esp_expect_word(p, "signal", "after 'replay subghz'");
+        Stmt *s = flip_new_op(p, t, FLIP_REPLAY_SUBGHZ);
+        s->expr = parse_expr(p);
+        esp_expect_semi(p, t, "';' after replay subghz signal");
+        return s;
+    }
+    if (strcmp(w, "create") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "garage") || cli_peek_word(p, "gate")) {
+            int is_gate = cli_peek_word(p, "gate");
+            advance(p);
+            if (!is_gate) esp_expect_word(p, "test", "after 'create garage'");
+            else esp_expect_word(p, "test", "after 'create gate'");
+            esp_expect_word(p, "signal", "after the test kind (create garage test signal as sig)");
+            Stmt *s = flip_new_op(p, t, is_gate ? FLIP_GATE_SIGNAL : FLIP_GARAGE_SIGNAL);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after create test signal");
+            return s;
+        }
+        if (cli_peek_word(p, "game")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_CREATE_GAME);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after create game");
+            return s;
+        }
+        esp_expect_word(p, "wifi", "after 'create' (create wifi hotspot \"name\" as hs)");
+        esp_expect_word(p, "hotspot", "after 'create wifi'");
+        Stmt *s = flip_new_op(p, t, FLIP_HOTSPOT);
+        s->expr = parse_expr(p);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after create wifi hotspot");
+        return s;
+    }
+    if (strcmp(w, "test") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "garage")) {
+            advance(p);
+            esp_expect_word(p, "door", "after 'test garage'");
+            esp_expect_word(p, "signal", "after 'test garage door'");
+            Stmt *s = flip_new_op(p, t, FLIP_TEST_GARAGE);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after test garage door signal");
+            return s;
+        }
+        if (cli_peek_word(p, "gate")) {
+            advance(p);
+            esp_expect_word(p, "signal", "after 'test gate'");
+            Stmt *s = flip_new_op(p, t, FLIP_TEST_GATE);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after test gate signal");
+            return s;
+        }
+        if (cli_peek_word(p, "access")) {
+            advance(p);
+            esp_expect_word(p, "control", "after 'test access'");
+            esp_expect_word(p, "with", "after 'test access control'");
+            esp_expect_word(p, "card", "after 'with'");
+            Stmt *s = flip_new_op(p, t, FLIP_ACCESS_TEST);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after test access control");
+            return s;
+        }
+        esp_expect_word(p, "badusb", "after 'test' (test badusb script \"...\" as report)");
+        esp_expect_word(p, "script", "after 'test badusb'");
+        Stmt *s = flip_new_op(p, t, FLIP_BADUSB_TEST);
+        s->expr = parse_expr(p);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after test badusb script");
+        return s;
+    }
+    if (strcmp(w, "emulate") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "rfid")) {
+            advance(p);
+            esp_expect_word(p, "card", "after 'emulate rfid'");
+            Stmt *s = flip_new_op(p, t, FLIP_EMULATE_RFID);
+            s->expr = parse_expr(p);
+            esp_expect_semi(p, t, "';' after emulate rfid card");
+            return s;
+        }
+        if (cli_peek_word(p, "nfc")) {
+            advance(p);
+            esp_expect_word(p, "tag", "after 'emulate nfc'");
+            Stmt *s = flip_new_op(p, t, FLIP_EMULATE_NFC);
+            s->expr = parse_expr(p);
+            esp_expect_semi(p, t, "';' after emulate nfc tag");
+            return s;
+        }
+        if (cli_peek_word(p, "ibutton")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_EMULATE_IBUTTON);
+            s->expr = parse_expr(p);
+            esp_expect_semi(p, t, "';' after emulate ibutton");
+            return s;
+        }
+        esp_expect_word(p, "usb", "after 'emulate' (emulate usb keyboard typing \"...\")");
+        if (cli_peek_word(p, "storage")) {
+            advance(p);
+            esp_expect_word(p, "with", "after 'emulate usb storage'");
+            esp_expect_word(p, "file", "after 'with'");
+            Stmt *s = flip_new_op(p, t, FLIP_USB_STORAGE);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after emulate usb storage");
+            return s;
+        }
+        esp_expect_word(p, "keyboard", "after 'emulate usb'");
+        esp_expect_word(p, "typing", "after 'emulate usb keyboard'");
+        Stmt *s = flip_new_op(p, t, FLIP_USB_KEYBOARD);
+        s->expr = parse_expr(p);
+        esp_expect_semi(p, t, "';' after emulate usb keyboard");
+        return s;
+    }
+    if (strcmp(w, "write") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "rfid")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_WRITE_RFID);
+            s->expr = parse_expr(p);
+            esp_expect_word(p, "to", "after the rfid value (write rfid uid to blank card)");
+            esp_expect_word(p, "blank", "after 'to'");
+            esp_expect_word(p, "card", "after 'blank'");
+            esp_expect_semi(p, t, "';' after write rfid");
+            return s;
+        }
+        if (cli_peek_word(p, "nfc")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_WRITE_NFC);
+            s->expr = parse_expr(p);
+            esp_expect_word(p, "to", "after the nfc value (write nfc data to blank tag)");
+            esp_expect_word(p, "blank", "after 'to'");
+            esp_expect_word(p, "tag", "after 'blank'");
+            esp_expect_semi(p, t, "';' after write nfc");
+            return s;
+        }
+        /* write python|c|c++|rust|go program "name" with "source"; */
+        {
+            int lang = -1;
+            if (cli_peek_word(p, "python")) lang = 0;
+            else if (cli_peek_word(p, "c")) lang = 1;
+            else if (cli_peek_word(p, "rust")) lang = 3;
+            else if (cli_peek_word(p, "go")) lang = 4;
+            else fail_at(peek(p)->line, "expected 'rfid', 'nfc', 'python', 'c', 'c++', 'rust' or 'go' after 'write'");
+            advance(p);
+            if (lang == 1 && check(p, T_PLUSPLUS)) {
+                advance(p);
+                lang = 2;
+            } else if (lang == 1 && check(p, T_PLUS)) {
+                advance(p);
+                expect(p, T_PLUS, "second '+' in 'c++'");
+                lang = 2;
+            }
+            esp_expect_word(p, "program", "after the language (write python program \"x.py\" with \"...\")");
+            Stmt *s = flip_new_op(p, t, FLIP_WRITE_PROGRAM);
+            s->esp_arg = lang;
+            s->expr = parse_expr(p);
+            esp_expect_word(p, "with", "after the program name (with \"source\")");
+            s->expr2 = parse_expr(p);
+            esp_expect_semi(p, t, "';' after write program");
+            return s;
+        }
+    }
+    if (strcmp(w, "send") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "universal")) {
+            advance(p);
+            esp_expect_word(p, "remote", "after 'send universal'");
+            Stmt *s = flip_new_op(p, t, FLIP_IR_TV);
+            s->expr = parse_expr(p);
+            esp_expect_word(p, "to", "after the command (to tv)");
+            esp_expect_word(p, "tv", "after 'to'");
+            esp_expect_semi(p, t, "';' after send universal remote");
+            return s;
+        }
+        if (cli_peek_word(p, "bluetooth")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_BLE_SEND);
+            s->expr = parse_expr(p);
+            esp_expect_word(p, "to", "after the message (to device)");
+            esp_expect_word(p, "device", "after 'to'");
+            esp_expect_semi(p, t, "';' after send bluetooth");
+            return s;
+        }
+        esp_expect_word(p, "usb", "after 'send' (send usb serial \"...\" as report)");
+        esp_expect_word(p, "serial", "after 'send usb'");
+        Stmt *s = flip_new_op(p, t, FLIP_USB_SERIAL_SEND);
+        s->expr = parse_expr(p);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after send usb serial");
+        return s;
+    }
+    if (strcmp(w, "control") == 0) {
+        advance(p);
+        esp_expect_word(p, "air", "after 'control' (control air conditioner at 22 degrees)");
+        esp_expect_word(p, "conditioner", "after 'control air'");
+        esp_expect_word(p, "at", "after 'control air conditioner'");
+        Stmt *s = flip_new_op(p, t, FLIP_IR_AC);
+        s->expr = parse_expr(p);
+        esp_expect_word(p, "degrees", "after the temperature");
+        esp_expect_semi(p, t, "';' after control air conditioner");
+        return s;
+    }
+    if (strcmp(w, "run") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "custom")) {
+            advance(p);
+            esp_expect_word(p, "app", "after 'run custom'");
+            Stmt *s = flip_new_op(p, t, FLIP_RUN_APP);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after run custom app");
+            return s;
+        }
+        if (cli_peek_word(p, "hardware")) {
+            advance(p);
+            esp_expect_word(p, "debug", "after 'run hardware'");
+            Stmt *s = flip_new_op(p, t, FLIP_DEBUG);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after run hardware debug");
+            return s;
+        }
+        if (cli_peek_word(p, "linux")) {
+            advance(p);
+            esp_expect_word(p, "app", "after 'run linux'");
+            Stmt *s = flip_new_op(p, t, FLIP_LINUX_RUN);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after run linux app");
+            return s;
+        }
+        if (cli_peek_word(p, "terminal")) {
+            advance(p);
+            esp_expect_word(p, "command", "after 'run terminal'");
+            Stmt *s = flip_new_op(p, t, FLIP_TERM_RUN);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after run terminal command");
+            return s;
+        }
+        if (cli_peek_word(p, "ssh")) {
+            advance(p);
+            esp_expect_word(p, "command", "after 'run ssh'");
+            Stmt *s = flip_new_op(p, t, FLIP_SSH_RUN);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after run ssh command");
+            return s;
+        }
+        if (cli_peek_word(p, "program")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_RUN_PROGRAM);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after run program");
+            return s;
+        }
+        if (cli_peek_word(p, "automation")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_AUTOMATION);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after run automation");
+            return s;
+        }
+        if (cli_peek_word(p, "defensive")) {
+            advance(p);
+            esp_expect_word(p, "scan", "after 'run defensive'");
+            Stmt *s = flip_new_op(p, t, FLIP_DEFENSIVE);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after run defensive scan");
+            return s;
+        }
+        esp_expect_word(p, "ai", "after 'run' (run ai accelerator task \"name\" as result)");
+        esp_expect_word(p, "accelerator", "after 'run ai'");
+        esp_expect_word(p, "task", "after 'run ai accelerator'");
+        Stmt *s = flip_new_op(p, t, FLIP_AI_ACCEL);
+        s->expr = parse_expr(p);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after run ai accelerator task");
+        return s;
+    }
+    if (strcmp(w, "automate") == 0) {
+        advance(p);
+        esp_expect_word(p, "usb", "after 'automate'");
+        esp_expect_word(p, "task", "after 'automate usb'");
+        Stmt *s = flip_new_op(p, t, FLIP_USB_AUTOMATION);
+        s->expr = parse_expr(p);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after automate usb task");
+        return s;
+    }
+    if (strcmp(w, "scan") == 0) {
+        advance(p);
+        if (check(p, KW_FOR)) {
+            advance(p);
+            esp_expect_word(p, "bluetooth", "after 'scan for'");
+            esp_expect_word(p, "devices", "after 'scan for bluetooth'");
+            Stmt *s = flip_new_op(p, t, FLIP_BLE_SCAN);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after scan for bluetooth devices");
+            return s;
+        }
+        if (cli_peek_word(p, "wifi")) {
+            advance(p);
+            esp_expect_word(p, "networks", "after 'scan wifi'");
+            Stmt *s = flip_new_op(p, t, FLIP_WIFI_SCAN);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after scan wifi networks");
+            return s;
+        }
+        if (cli_peek_word(p, "network")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_NET_SCAN);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after scan network");
+            return s;
+        }
+        if (cli_peek_word(p, "ports")) {
+            advance(p);
+            esp_expect_word(p, "on", "after 'scan ports'");
+            Stmt *s = flip_new_op(p, t, FLIP_PORT_SCAN);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after scan ports on");
+            return s;
+        }
+        esp_expect_word(p, "sdr", "after 'scan' (scan sdr spectrum as report)");
+        esp_expect_word(p, "spectrum", "after 'scan sdr'");
+        Stmt *s = flip_new_op(p, t, FLIP_SDR);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after scan sdr spectrum");
+        return s;
+    }
+    if (strcmp(w, "connect") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "bluetooth")) {
+            advance(p);
+            esp_expect_word(p, "device", "after 'connect bluetooth'");
+            Stmt *s = flip_new_op(p, t, FLIP_BLE_CONNECT);
+            s->expr = parse_expr(p);
+            esp_expect_semi(p, t, "';' after connect bluetooth device");
+            return s;
+        }
+        if (cli_peek_word(p, "wifi")) {
+            advance(p);
+            esp_expect_word(p, "to", "after 'connect wifi'");
+            Stmt *s = flip_new_op(p, t, FLIP_WIFI_CONNECT);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after connect wifi to");
+            return s;
+        }
+        if (cli_peek_word(p, "ethernet")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_ETH_CONNECT);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after connect ethernet");
+            return s;
+        }
+        if (cli_peek_word(p, "cellular")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_CELLULAR);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after connect cellular");
+            return s;
+        }
+        if (cli_peek_word(p, "satellite")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_SATELLITE);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after connect satellite");
+            return s;
+        }
+        if (cli_peek_word(p, "monitor")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_MONITOR);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after connect monitor");
+            return s;
+        }
+        if (cli_peek_word(p, "keyboard")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_KEYBOARD);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after connect keyboard");
+            return s;
+        }
+        if (cli_peek_word(p, "mouse")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_MOUSE);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after connect mouse");
+            return s;
+        }
+        if (cli_peek_word(p, "ssh")) {
+            advance(p);
+            esp_expect_word(p, "to", "after 'connect ssh'");
+            Stmt *s = flip_new_op(p, t, FLIP_SSH_CONNECT);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after connect ssh to");
+            return s;
+        }
+        /* connect wireguard|openvpn|ikev2 to "peer" as tunnel; */
+        {
+            int kind = -1;
+            if (cli_peek_word(p, "wireguard")) kind = 0;
+            else if (cli_peek_word(p, "openvpn")) kind = 1;
+            else if (cli_peek_word(p, "ikev2")) kind = 2;
+            else fail_at(peek(p)->line, "expected 'bluetooth', 'wifi', 'ethernet', 'cellular', 'satellite', 'monitor', 'keyboard', 'mouse', 'ssh', 'wireguard', 'openvpn' or 'ikev2' after 'connect'");
+            advance(p);
+            esp_expect_word(p, "to", "after the vpn kind");
+            Stmt *s = flip_new_op(p, t, FLIP_VPN_CONNECT);
+            s->esp_arg = kind;
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after connect vpn");
+            return s;
+        }
+    }
+    if (strcmp(w, "capture") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "wifi")) {
+            advance(p);
+            esp_expect_word(p, "packets", "after 'capture wifi'");
+            Stmt *s = flip_new_op(p, t, FLIP_WIFI_CAPTURE);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after capture wifi packets");
+            return s;
+        }
+        esp_expect_word(p, "packets", "after 'capture' (capture packets as capture)");
+        Stmt *s = flip_new_op(p, t, FLIP_PCAP_CAPTURE);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after capture packets");
+        return s;
+    }
+    if (strcmp(w, "inject") == 0) {
+        advance(p);
+        esp_expect_word(p, "wifi", "after 'inject'");
+        esp_expect_word(p, "test", "after 'inject wifi'");
+        esp_expect_word(p, "packet", "after 'inject wifi test'");
+        Stmt *s = flip_new_op(p, t, FLIP_PACKET_INJECT);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after inject wifi test packet");
+        return s;
+    }
+    if (strcmp(w, "discover") == 0) {
+        advance(p);
+        esp_expect_word(p, "network", "after 'discover'");
+        esp_expect_word(p, "devices", "after 'discover network'");
+        Stmt *s = flip_new_op(p, t, FLIP_NET_DISCOVER);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after discover network devices");
+        return s;
+    }
+    if (strcmp(w, "detect") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "m2")) {
+            advance(p);
+            esp_expect_word(p, "expansion", "after 'detect m2'");
+            Stmt *s = flip_new_op(p, t, FLIP_M2);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after detect m2 expansion");
+            return s;
+        }
+        esp_expect_word(p, "services", "after 'detect' (detect services on \"host\" as services)");
+        esp_expect_word(p, "on", "after 'detect services'");
+        Stmt *s = flip_new_op(p, t, FLIP_SERVICE_DETECT);
+        s->expr = parse_expr(p);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after detect services on");
+        return s;
+    }
+    if (strcmp(w, "map") == 0) {
+        advance(p);
+        esp_expect_word(p, "network", "after 'map'");
+        Stmt *s = flip_new_op(p, t, FLIP_NET_MAP);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after map network");
+        return s;
+    }
+    if (strcmp(w, "monitor") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "wifi")) {
+            advance(p);
+            esp_expect_word(p, "traffic", "after 'monitor wifi'");
+            Stmt *s = flip_new_op(p, t, FLIP_WIFI_MONITOR);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after monitor wifi traffic");
+            return s;
+        }
+        if (cli_peek_word(p, "network")) {
+            advance(p);
+            esp_expect_word(p, "traffic", "after 'monitor network'");
+            Stmt *s = flip_new_op(p, t, FLIP_NET_TRAFFIC);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after monitor network traffic");
+            return s;
+        }
+        if (!check(p, KW_FOR)) fail_at(peek(p)->line, "expected 'for' after 'monitor' (monitor for intrusion as report)");
+        advance(p);
+        esp_expect_word(p, "intrusion", "after 'monitor for'");
+        Stmt *s = flip_new_op(p, t, FLIP_INTRUSION);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after monitor for intrusion");
+        return s;
+    }
+    if (strcmp(w, "configure") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "dhcp")) {
+            advance(p);
+            esp_expect_word(p, "on", "after 'configure dhcp'");
+            Stmt *s = flip_new_op(p, t, FLIP_DHCP);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after configure dhcp on");
+            return s;
+        }
+        esp_expect_word(p, "firewall", "after 'configure'");
+        esp_expect_word(p, "rule", "after 'configure firewall'");
+        Stmt *s = flip_new_op(p, t, FLIP_FIREWALL);
+        s->expr = parse_expr(p);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after configure firewall rule");
+        return s;
+    }
+    if (strcmp(w, "enable") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "nat")) {
+            advance(p);
+            esp_expect_word(p, "on", "after 'enable nat'");
+            Stmt *s = flip_new_op(p, t, FLIP_NAT);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after enable nat on");
+            return s;
+        }
+        if (cli_peek_word(p, "bridging")) {
+            advance(p);
+            esp_expect_word(p, "between", "after 'enable bridging'");
+            Stmt *s = flip_new_op(p, t, FLIP_BRIDGE);
+            s->expr = parse_expr(p);
+            esp_expect_word(p, "and", "between the two interfaces");
+            s->expr2 = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after enable bridging");
+            return s;
+        }
+        if (cli_peek_word(p, "load")) {
+            advance(p);
+            esp_expect_word(p, "balancing", "after 'enable load'");
+            Stmt *s = flip_new_op(p, t, FLIP_LOADBALANCE);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after enable load balancing");
+            return s;
+        }
+        if (cli_peek_word(p, "network")) {
+            advance(p);
+            esp_expect_word(p, "failover", "after 'enable network'");
+            Stmt *s = flip_new_op(p, t, FLIP_FAILOVER);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after enable network failover");
+            return s;
+        }
+        esp_expect_word(p, "usb", "after 'enable' (enable usb networking as report)");
+        esp_expect_word(p, "networking", "after 'enable usb'");
+        Stmt *s = flip_new_op(p, t, FLIP_USB_NETWORK);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after enable usb networking");
+        return s;
+    }
+    if (strcmp(w, "add") == 0) {
+        advance(p);
+        esp_expect_word(p, "route", "after 'add'");
+        Stmt *s = flip_new_op(p, t, FLIP_ROUTE);
+        s->expr = parse_expr(p);
+        esp_expect_word(p, "via", "after the route (via \"gateway\")");
+        s->expr2 = parse_expr(p);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after add route");
+        return s;
+    }
+    if (strcmp(w, "segment") == 0) {
+        advance(p);
+        esp_expect_word(p, "network", "after 'segment'");
+        Stmt *s = flip_new_op(p, t, FLIP_SEGMENT);
+        s->expr = parse_expr(p);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after segment network");
+        return s;
+    }
+    if (strcmp(w, "set") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "subghz")) {
+            advance(p);
+            esp_expect_word(p, "frequency", "after 'set subghz'");
+            esp_expect_word(p, "to", "after 'set subghz frequency'");
+            Stmt *s = flip_new_op(p, t, FLIP_SET_FREQ);
+            s->expr = parse_expr(p);
+            esp_expect_semi(p, t, "';' after set subghz frequency");
+            return s;
+        }
+        if (cli_peek_word(p, "wifi")) {
+            advance(p);
+            esp_expect_word(p, "band", "after 'set wifi'");
+            esp_expect_word(p, "to", "after 'set wifi band'");
+            Stmt *s = flip_new_op(p, t, FLIP_WIFI_BAND_SET);
+            s->expr = parse_expr(p);
+            esp_expect_semi(p, t, "';' after set wifi band");
+            return s;
+        }
+        esp_expect_word(p, "gateway", "after 'set' (set gateway to \"192.168.1.1\")");
+        esp_expect_word(p, "to", "after 'set gateway'");
+        Stmt *s = flip_new_op(p, t, FLIP_GATEWAY_SET);
+        s->expr = parse_expr(p);
+        esp_expect_semi(p, t, "';' after set gateway");
+        return s;
+    }
+    if (strcmp(w, "read") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "rfid")) {
+            advance(p);
+            esp_expect_word(p, "card", "after 'read rfid'");
+            Stmt *s = flip_new_op(p, t, FLIP_READ_RFID);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after read rfid card");
+            return s;
+        }
+        if (cli_peek_word(p, "nfc")) {
+            advance(p);
+            esp_expect_word(p, "tag", "after 'read nfc'");
+            Stmt *s = flip_new_op(p, t, FLIP_READ_NFC);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after read nfc tag");
+            return s;
+        }
+        if (cli_peek_word(p, "infrared")) {
+            advance(p);
+            esp_expect_word(p, "signal", "after 'read infrared'");
+            Stmt *s = flip_new_op(p, t, FLIP_READ_IR);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after read infrared signal");
+            return s;
+        }
+        if (cli_peek_word(p, "ibutton")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_READ_IBUTTON);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after read ibutton");
+            return s;
+        }
+        if (cli_peek_word(p, "bluetooth")) {
+            advance(p);
+            esp_expect_word(p, "message", "after 'read bluetooth'");
+            Stmt *s = flip_new_op(p, t, FLIP_BLE_READ);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after read bluetooth message");
+            return s;
+        }
+        if (cli_peek_word(p, "data")) {
+            advance(p);
+            esp_expect_word(p, "from", "after 'read data'");
+            esp_expect_word(p, "file", "after 'read data from'");
+            Stmt *s = flip_new_op(p, t, FLIP_STORAGE_READ);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after read data from file");
+            return s;
+        }
+        if (cli_peek_word(p, "sensor")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_SENSOR_READ);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after read sensor");
+            return s;
+        }
+        if (cli_peek_word(p, "subghz")) {
+            advance(p);
+            esp_expect_word(p, "frequency", "after 'read subghz'");
+            Stmt *s = flip_new_op(p, t, FLIP_READ_FREQ);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after read subghz frequency");
+            return s;
+        }
+        esp_expect_word(p, "wifi", "after 'read' (read wifi band as band)");
+        esp_expect_word(p, "band", "after 'read wifi'");
+        Stmt *s = flip_new_op(p, t, FLIP_WIFI_BAND_READ);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after read wifi band");
+        return s;
+    }
+    if (strcmp(w, "measure") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "voltage")) {
+            advance(p);
+            esp_expect_word(p, "on", "after 'measure voltage'");
+            esp_expect_word(p, "pin", "after 'on'");
+            Stmt *s = flip_new_op(p, t, FLIP_MEASURE_VOLTAGE);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after measure voltage");
+            return s;
+        }
+        if (cli_peek_word(p, "resistance")) {
+            advance(p);
+            esp_expect_word(p, "on", "after 'measure resistance'");
+            esp_expect_word(p, "pin", "after 'on'");
+            Stmt *s = flip_new_op(p, t, FLIP_MEASURE_RESISTANCE);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after measure resistance");
+            return s;
+        }
+        esp_expect_word(p, "power", "after 'measure'");
+        esp_expect_word(p, "consumption", "after 'measure power'");
+        Stmt *s = flip_new_op(p, t, FLIP_POWER);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after measure power consumption");
+        return s;
+    }
+    if (strcmp(w, "make") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "custom")) {
+            advance(p);
+            esp_expect_word(p, "app", "after 'build custom'");
+            Stmt *s = flip_new_op(p, t, FLIP_BUILD_APP);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after build custom app");
+            return s;
+        }
+        esp_expect_word(p, "embedded", "after 'make' (make embedded linux image as image)");
+        esp_expect_word(p, "linux", "after 'build embedded'");
+        esp_expect_word(p, "image", "after 'build embedded linux'");
+        Stmt *s = flip_new_op(p, t, FLIP_BUILD_LINUX);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after build embedded linux image");
+        return s;
+    }
+    if (strcmp(w, "install") == 0) {
+        advance(p);
+        esp_expect_word(p, "custom", "after 'install'");
+        esp_expect_word(p, "firmware", "after 'install custom'");
+        Stmt *s = flip_new_op(p, t, FLIP_INSTALL_FIRMWARE);
+        s->expr = parse_expr(p);
+        esp_expect_semi(p, t, "';' after install custom firmware");
+        return s;
+    }
+    if (strcmp(w, "experiment") == 0) {
+        advance(p);
+        esp_expect_word(p, "with", "after 'experiment'");
+        if (cli_peek_word(p, "firmware")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_FIRMWARE_EXP);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after experiment with firmware");
+            return s;
+        }
+        esp_expect_word(p, "microcontroller", "after 'experiment with' (experiment with microcontroller \"name\" as report)");
+        Stmt *s = flip_new_op(p, t, FLIP_MICRO_EXP);
+        s->expr = parse_expr(p);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after experiment with microcontroller");
+        return s;
+    }
+    if (strcmp(w, "prototype") == 0) {
+        advance(p);
+        esp_expect_word(p, "circuit", "after 'prototype'");
+        Stmt *s = flip_new_op(p, t, FLIP_PROTOTYPE);
+        s->expr = parse_expr(p);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after prototype circuit");
+        return s;
+    }
+    if (strcmp(w, "list") == 0) {
+        advance(p);
+        esp_expect_word(p, "data", "after 'list'");
+        esp_expect_word(p, "files", "after 'list data'");
+        Stmt *s = flip_new_op(p, t, FLIP_STORAGE_LIST);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after list data files");
+        return s;
+    }
+    if (strcmp(w, "save") == 0) {
+        advance(p);
+        esp_expect_word(p, "data", "after 'save'");
+        Stmt *s = flip_new_op(p, t, FLIP_STORAGE_SAVE);
+        s->expr = parse_expr(p);
+        esp_expect_word(p, "to", "after the data (to file \"name\")");
+        esp_expect_word(p, "file", "after 'to'");
+        s->expr2 = parse_expr(p);
+        esp_expect_semi(p, t, "';' after save data");
+        return s;
+    }
+    if (strcmp(w, "delete") == 0) {
+        advance(p);
+        esp_expect_word(p, "data", "after 'delete'");
+        esp_expect_word(p, "file", "after 'delete data'");
+        Stmt *s = flip_new_op(p, t, FLIP_STORAGE_DELETE);
+        s->expr = parse_expr(p);
+        esp_expect_semi(p, t, "';' after delete data file");
+        return s;
+    }
+    if (strcmp(w, "play") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "game")) {
+            advance(p);
+            Stmt *s = flip_new_op(p, t, FLIP_PLAY_GAME);
+            s->expr = parse_expr(p);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after play game");
+            return s;
+        }
+        esp_expect_word(p, "media", "after 'play'");
+        Stmt *s = flip_new_op(p, t, FLIP_KODI);
+        s->expr = parse_expr(p);
+        esp_expect_word(p, "on", "after the media file (play media \"f\" on kodi as result)");
+        if (cli_peek_word(p, "kodi")) { advance(p); s->flip_op = FLIP_KODI; }
+        else if (cli_peek_word(p, "plex")) { advance(p); s->flip_op = FLIP_PLEX; }
+        else fail_at(peek(p)->line, "expected 'kodi' or 'plex' after 'on'");
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after play media");
+        return s;
+    }
+    if (strcmp(w, "open") == 0) {
+        advance(p);
+        if (cli_peek_word(p, "linux")) {
+            advance(p);
+            esp_expect_word(p, "terminal", "after 'open linux'");
+            Stmt *s = flip_new_op(p, t, FLIP_TERM_OPEN);
+            esp_expect_semi(p, t, "';' after open linux terminal");
+            return s;
+        }
+        if (cli_peek_word(p, "usb")) {
+            advance(p);
+            esp_expect_word(p, "serial", "after 'open usb'");
+            Stmt *s = flip_new_op(p, t, FLIP_USB_SERIAL_OPEN);
+            s->name = esp_parse_as_name(p);
+            esp_expect_semi(p, t, "';' after open usb serial");
+            return s;
+        }
+        esp_expect_word(p, "desktop", "after 'open' (open desktop as screen)");
+        Stmt *s = flip_new_op(p, t, FLIP_DESKTOP);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after open desktop");
+        return s;
+    }
+    if (strcmp(w, "mount") == 0) {
+        advance(p);
+        esp_expect_word(p, "nvme", "after 'mount'");
+        esp_expect_word(p, "storage", "after 'mount nvme'");
+        Stmt *s = flip_new_op(p, t, FLIP_NVME);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after mount nvme storage");
+        return s;
+    }
+    if (strcmp(w, "load") == 0) {
+        advance(p);
+        esp_expect_word(p, "hardware", "after 'load'");
+        esp_expect_word(p, "driver", "after 'load hardware'");
+        Stmt *s = flip_new_op(p, t, FLIP_DRIVER);
+        s->expr = parse_expr(p);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after load hardware driver");
+        return s;
+    }
+    if (strcmp(w, "transmission") == 0) {
+        advance(p);
+        esp_expect_word(p, "count", "after 'transmission'");
+        Stmt *s = flip_new_op(p, t, FLIP_TX_COUNT);
+        s->name = esp_parse_as_name(p);
+        esp_expect_semi(p, t, "';' after transmission count");
+        return s;
+    }
+    fail_at(t->line, "unknown flipper statement '%s'", w);
+    return NULL;
+}
+
+static Stmt *parse_flipper_stmt(Parser *p, Token *kw) {
+    advance(p); /* flipper */
+    Stmt *s = new_stmt(ST_ESP32, kw);
+    s->dev_kind = 4;
+    if (cli_peek_word(p, "one")) {
+        advance(p);
+        s->dev_kind = 5;
+    }
+    expect(p, T_LBRACE, "'{' after 'flipper' (flipper { ... } or flipper one { ... })");
+    Stmt *body = new_stmt(ST_BLOCK, kw);
+    s->body = body;
+    int save_ctx = p->close_ctx;
+    int save_dev = p->dev_kind;
+    p->in_esp++;
+    p->close_ctx = 3;
+    p->dev_kind = s->dev_kind;
+    while (!check(p, T_RBRACE)) {
+        if (check(p, T_EOF)) fail_at(kw->line, "unterminated flipper block (missing '}}}')");
+        stmt_add(body, parse_stmt(p));
+    }
+    p->in_esp--;
+    p->close_ctx = save_ctx;
+    p->dev_kind = save_dev;
+    expect_block_close(p);
+    return s;
+}
+
+
 static Stmt *parse_esp_stmt(Parser *p, Token *kw) {
     advance(p); /* esp32 / arduino / raspberrypi */
     Stmt *s = new_stmt(ST_ESP32, kw);
@@ -4818,6 +5936,11 @@ static Stmt *parse_stmt(Parser *p) {
                 ((strcmp(t->text, "commit") == 0 || strcmp(t->text, "rollback") == 0) &&
                  n1->type == T_SEMI))
                 return parse_sql_stmt(p, t);
+            if (strcmp(t->text, "flipper") == 0 &&
+                (n1->type == T_LBRACE ||
+                 (n1->type == T_IDENT && strcmp(n1->text, "one") == 0 &&
+                  peek_at(p, 2)->type == T_LBRACE)))
+                return parse_flipper_stmt(p, t);
             if ((strcmp(t->text, "esp32") == 0 || strcmp(t->text, "arduino") == 0 ||
                  strcmp(t->text, "raspberrypi") == 0) && n1->type == T_LBRACE)
                 return parse_esp_stmt(p, t);
@@ -4855,6 +5978,9 @@ static Stmt *parse_stmt(Parser *p) {
                 expect_block_close(p);
                 return s;
             }
+            if (p->in_esp > 0 && (p->dev_kind == 4 || p->dev_kind == 5) &&
+                flip_first_word(t, n1))
+                return parse_flipper_op(p, t);
             if (p->in_esp > 0 &&
                 (strcmp(t->text, "pin") == 0 || strcmp(t->text, "led") == 0 ||
                  strcmp(t->text, "set") == 0 || strcmp(t->text, "read") == 0 ||
@@ -5131,14 +6257,17 @@ static void parse_import(Parser *p, Program *prog) {
                      strcmp(mwhat->text, "raspberry_pi") == 0 ||
                      strcmp(mwhat->text, "RASPBERRYPI") == 0;
         int is_code = strcmp(mwhat->text, "code") == 0 || strcmp(mwhat->text, "CODE") == 0;
-        if (!is_esp && !is_ard && !is_rpi && !is_code)
-            fail_at(mwhat->line, "unknown mod '%s': RoLang has four mods, esp32, arduino, raspberrypi and code "
+        int is_flip = strcmp(mwhat->text, "flipper") == 0 || strcmp(mwhat->text, "Flipper") == 0 ||
+                      strcmp(mwhat->text, "FLIPPER") == 0;
+        if (!is_esp && !is_ard && !is_rpi && !is_code && !is_flip)
+            fail_at(mwhat->line, "unknown mod '%s': RoLang has five mods, esp32, arduino, raspberrypi, code and flipper "
                                 "(write: rolang::mod::<esp32>, rolang::mod::<arduino>, "
-                                "rolang::mod::<raspberrypi> and/or rolang::mod::<code>)", mwhat->text);
+                                "rolang::mod::<raspberrypi>, rolang::mod::<code> and/or rolang::mod::<flipper>)", mwhat->text);
         expect(p, T_GT, "'>' after the mod name");
         if (is_ard) prog->imported_arduino = 1;
         else if (is_rpi) prog->imported_raspberrypi = 1;
         else if (is_code) prog->imported_code = 1;
+        else if (is_flip) prog->imported_flipper = 1;
         else prog->imported_esp32 = 1;
         match(p, T_SEMI);
         return;
@@ -5184,16 +6313,18 @@ static void parse_import(Parser *p, Program *prog) {
         strcmp(what->text, "sql") != 0 && strcmp(what->text, "SQL") != 0 &&
         strcmp(what->text, "systemproc") != 0 && strcmp(what->text, "hashit") != 0 &&
         strcmp(what->text, "json") != 0 && strcmp(what->text, "time") != 0 &&
+        strcmp(what->text, "wifi") != 0 && strcmp(what->text, "blues") != 0 &&
         !(strcmp(what->text, "thread") == 0 && peek(p)->type == T_SLASH))
-        fail_at(what->line, "unknown import '%s': RoLang has fifteen imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio and time "
+        fail_at(what->line, "unknown import '%s': RoLang has seventeen imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi and blues "
                             "(write: rolang::import::<quickprt>, rolang::import::<errors>, "
                             "rolang::import::<io>, rolang::import::<linux>, "
                             "rolang::import::<CLI>, rolang::import::<GUI>, "
                             "rolang::import::<socket>, rolang::import::<filesys>, "
                             "rolang::import::<ai>, rolang::import::<sql>, "
                             "rolang::import::<systemproc>, rolang::import::<hashit>, "
-                            "rolang::import::<json>, rolang::import::<thread/multiproc/asyncio> and/or "
-                            "rolang::import::<time>)", what->text);
+                            "rolang::import::<json>, rolang::import::<thread/multiproc/asyncio>, "
+                            "rolang::import::<time>, rolang::import::<wifi> and/or "
+                            "rolang::import::<blues>)", what->text);
     expect(p, T_GT, "'>' after the import name");
     (void)start;
     if (strcmp(what->text, "quickprt") == 0) prog->imported_quickprt = 1;
@@ -5213,6 +6344,8 @@ static void parse_import(Parser *p, Program *prog) {
     else if (strcmp(what->text, "hashit") == 0) prog->imported_hashit = 1;
     else if (strcmp(what->text, "json") == 0) prog->imported_json = 1;
     else if (strcmp(what->text, "time") == 0) prog->imported_time = 1;
+    else if (strcmp(what->text, "wifi") == 0) prog->imported_wifi = 1;
+    else if (strcmp(what->text, "blues") == 0) prog->imported_blues = 1;
     else prog->imported_io = 1;
     match(p, T_SEMI); /* semicolon optional here */
 }
@@ -9104,6 +10237,7 @@ static void esp_pin_check_dev(EspRt *r, int64_t pin) {
     const char *what = "ESP32 has pins 0-39";
     if (r->device == 2) { hi = 19; what = "Arduino pins are 0-19"; }
     else if (r->device == 3) { hi = 27; what = "Raspberry Pi GPIO pins are 0-27"; }
+    else if (r->device >= 4) { what = "Flipper pins are 0-39"; }
     if (pin < 0 || pin > hi) {
         char buf[160];
         snprintf(buf, sizeof buf, "pin %lld is out of range (%s)",
@@ -11029,6 +12163,562 @@ static JsonVal *value_to_json(const Value *v, int line) {
 }
 
 
+/* ---- Flipper mod (flipper mod; mirrors the generated-C runtime
+ * in emit.c: simulated Flipper Zero / Flipper One hardware on the
+ * host, identical defaults, formats and errors) ------------------- */
+typedef struct {
+    int device;                 /* 4 flipper zero, 5 flipper one */
+    int64_t subghz_freq;
+    int subghz_counter;
+    int ir_cmd;
+    int tx_count;
+    int terminal_open;
+    double power_w;
+    char *last_subghz, *last_ir, *last_rfid, *last_nfc, *last_ibutton;
+    char *last_ble, *bt_device, *wifi_ssid, *wifi_band, *last_capture;
+    char *gateway, *ssh_host, *firmware, *hotspot;
+    char *store_names[64];
+    char *store_data[64];
+    int store_n;
+} FlipperRt;
+
+static _Thread_local FlipperRt *g_cur_flipper;
+
+enum FlipResultKind { FRK_VOID, FRK_STRING, FRK_I64, FRK_F64, FRK_BOOL, FRK_LIST };
+enum FlipOperandKind { FOK_NONE, FOK_STR1, FOK_STR2, FOK_INT1 };
+
+static int flip_result_kind(int op) {
+    switch (op) {
+        case FLIP_REPLAY_SUBGHZ: case FLIP_SET_FREQ: case FLIP_EMULATE_RFID:
+        case FLIP_EMULATE_NFC: case FLIP_EMULATE_IBUTTON: case FLIP_WRITE_RFID:
+        case FLIP_WRITE_NFC: case FLIP_IR_TV: case FLIP_IR_AC:
+        case FLIP_USB_KEYBOARD: case FLIP_BLE_CONNECT: case FLIP_BLE_SEND:
+        case FLIP_STORAGE_SAVE: case FLIP_STORAGE_DELETE: case FLIP_TERM_OPEN:
+        case FLIP_WRITE_PROGRAM: case FLIP_WIFI_BAND_SET: case FLIP_GATEWAY_SET:
+        case FLIP_INSTALL_FIRMWARE:
+            return FRK_VOID;
+        case FLIP_READ_FREQ: case FLIP_MEASURE_RESISTANCE: case FLIP_PLAY_GAME:
+        case FLIP_TX_COUNT: case FLIP_ETH_SPEED:
+            return FRK_I64;
+        case FLIP_MEASURE_VOLTAGE: case FLIP_SENSOR_READ: case FLIP_POWER:
+            return FRK_F64;
+        case FLIP_TEST_GARAGE: case FLIP_TEST_GATE: case FLIP_ACCESS_TEST:
+        case FLIP_WIFI_CONNECT: case FLIP_PACKET_INJECT:
+            return FRK_BOOL;
+        case FLIP_BLE_SCAN: case FLIP_STORAGE_LIST: case FLIP_WIFI_SCAN:
+        case FLIP_NET_DISCOVER: case FLIP_PORT_SCAN: case FLIP_SERVICE_DETECT:
+            return FRK_LIST;
+        default:
+            return FRK_STRING;
+    }
+}
+
+static int flip_operand_kind(int op) {
+    switch (op) {
+        case FLIP_STORAGE_SAVE: case FLIP_ROUTE: case FLIP_BRIDGE:
+        case FLIP_WRITE_PROGRAM:
+            return FOK_STR2;
+        case FLIP_SET_FREQ: case FLIP_IR_AC: case FLIP_MEASURE_VOLTAGE:
+        case FLIP_MEASURE_RESISTANCE:
+            return FOK_INT1;
+        case FLIP_REPLAY_SUBGHZ: case FLIP_TEST_GARAGE: case FLIP_TEST_GATE:
+        case FLIP_EMULATE_RFID: case FLIP_EMULATE_NFC: case FLIP_EMULATE_IBUTTON:
+        case FLIP_WRITE_RFID: case FLIP_WRITE_NFC: case FLIP_IR_TV:
+        case FLIP_USB_KEYBOARD: case FLIP_BADUSB_TEST: case FLIP_USB_AUTOMATION:
+        case FLIP_BLE_CONNECT: case FLIP_BLE_SEND: case FLIP_RUN_APP:
+        case FLIP_LINUX_RUN: case FLIP_TERM_RUN: case FLIP_SSH_CONNECT:
+        case FLIP_SSH_RUN: case FLIP_COMPILE_PROGRAM: case FLIP_RUN_PROGRAM:
+        case FLIP_WIFI_CONNECT: case FLIP_WIFI_BAND_SET: case FLIP_PACKET_ANALYZE:
+        case FLIP_PCAP_ANALYZE: case FLIP_PORT_SCAN: case FLIP_SERVICE_DETECT:
+        case FLIP_DNS: case FLIP_DHCP: case FLIP_FIREWALL: case FLIP_NAT:
+        case FLIP_GATEWAY_SET: case FLIP_HOTSPOT: case FLIP_VPN_CONNECT:
+        case FLIP_SEGMENT: case FLIP_USB_SERIAL_SEND: case FLIP_USB_STORAGE:
+        case FLIP_DRIVER: case FLIP_KODI: case FLIP_PLEX: case FLIP_BUILD_APP:
+        case FLIP_FIRMWARE_EXP: case FLIP_MICRO_EXP: case FLIP_PROTOTYPE:
+        case FLIP_CREATE_GAME: case FLIP_PLAY_GAME: case FLIP_AUTOMATION:
+        case FLIP_AI_ACCEL: case FLIP_SENSOR_READ: case FLIP_STORAGE_READ:
+        case FLIP_STORAGE_DELETE: case FLIP_ACCESS_TEST:
+            return FOK_STR1;
+        default:
+            return FOK_NONE;
+    }
+}
+
+static _Noreturn void flip_die(const char *kind, const char *msg) {
+    int code = strcmp(kind, "range") == 0 ? 5 : 10;
+    fprintf(stderr, "error[%s]: %s\n", kind, msg);
+    exit(code);
+}
+
+static char *flip_fmt(const char *fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    return xstrdup(buf);
+}
+
+static uint64_t flip_hash(const char *s) {
+    uint64_t h = 5381;
+    for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++)
+        h = h * 33 + *p;
+    return h;
+}
+
+static void flip_free_fields(FlipperRt *r) {
+    free(r->last_subghz); free(r->last_ir); free(r->last_rfid);
+    free(r->last_nfc); free(r->last_ibutton); free(r->last_ble);
+    free(r->bt_device); free(r->wifi_ssid); free(r->wifi_band);
+    free(r->last_capture); free(r->gateway); free(r->ssh_host);
+    free(r->firmware); free(r->hotspot);
+    for (int i = 0; i < r->store_n; i++) {
+        free(r->store_names[i]);
+        free(r->store_data[i]);
+    }
+}
+
+static void flip_reset(FlipperRt *r, int device) {
+    flip_free_fields(r);
+    memset(r, 0, sizeof *r);
+    r->device = device;
+    r->subghz_freq = 433920000;
+    r->subghz_counter = 7;
+    r->ir_cmd = 0x10;
+    r->power_w = 7.5;
+    r->last_subghz = xstrdup("CAME 12-bit key=0x2A41 counter=7");
+    r->last_ir = xstrdup("NEC addr=0x20 cmd=0x10");
+    r->last_rfid = xstrdup("04:A3:5C:9E");
+    r->last_nfc = xstrdup("04:8B:22:C1");
+    r->last_ibutton = xstrdup("0123456789AB");
+    r->last_ble = xstrdup("hello");
+    r->wifi_band = xstrdup("2.4GHz");
+    r->gateway = xstrdup("192.168.1.1");
+    r->ssh_host = xstrdup("flipper.local");
+}
+
+static const char *flip_store_get(FlipperRt *r, const char *name) {
+    for (int i = 0; i < r->store_n; i++)
+        if (strcmp(r->store_names[i], name) == 0) return r->store_data[i];
+    return NULL;
+}
+
+static void flip_store_set(FlipperRt *r, const char *name, const char *data) {
+    for (int i = 0; i < r->store_n; i++) {
+        if (strcmp(r->store_names[i], name) == 0) {
+            free(r->store_data[i]);
+            r->store_data[i] = xstrdup(data ? data : "");
+            return;
+        }
+    }
+    if (r->store_n >= 64) flip_die("state", "flipper storage is full");
+    r->store_names[r->store_n] = xstrdup(name ? name : "");
+    r->store_data[r->store_n] = xstrdup(data ? data : "");
+    r->store_n++;
+}
+
+static void flip_store_delete(FlipperRt *r, const char *name) {
+    for (int i = 0; i < r->store_n; i++) {
+        if (strcmp(r->store_names[i], name) == 0) {
+            free(r->store_names[i]);
+            free(r->store_data[i]);
+            for (int k = i + 1; k < r->store_n; k++) {
+                r->store_names[k - 1] = r->store_names[k];
+                r->store_data[k - 1] = r->store_data[k];
+            }
+            r->store_n--;
+            return;
+        }
+    }
+    char buf[512];
+    snprintf(buf, sizeof buf, "no such stored file \"%s\"", name ? name : "");
+    flip_die("range", buf);
+}
+
+static int flip_has_prefix(const char *s, const char *prefix) {
+    return s && strncmp(s, prefix, strlen(prefix)) == 0;
+}
+
+static int flip_signal_known(const char *s, int gate) {
+    if (s && (flip_has_prefix(s, "CAME") || flip_has_prefix(s, "Keeloq"))) return 1;
+    if (s && flip_has_prefix(s, "Princeton")) return gate ? 1 : 0;
+    return 0;
+}
+
+static void flip_set_field(char **field, const char *value) {
+    free(*field);
+    *field = xstrdup(value ? value : "");
+}
+
+static char *flip_report(FlipperRt *r, EspRt *ert, int op, int aux,
+                         const char *s1, const char *s2, int64_t i1) {
+    (void)ert;
+    (void)aux;
+    (void)s2;
+    (void)i1;
+    switch (op) {
+        case FLIP_SUBGHZ_LISTEN: return xstrdup(r->last_subghz);
+        case FLIP_ANALYZE_WIRELESS: {
+            long long rssi = 50 + (long long)(flip_hash(r->last_subghz) % 30);
+            return flip_fmt("protocol=CAME freq=%lld rssi=-%lld dBm",
+                            (long long)r->subghz_freq, rssi);
+        }
+        case FLIP_RECORD_SUBGHZ: {
+            r->subghz_counter++;
+            flip_set_field(&r->last_subghz,
+                flip_fmt("CAME 12-bit key=0x%04X counter=%d",
+                         0x2A41 + r->subghz_counter, r->subghz_counter));
+            return xstrdup(r->last_subghz);
+        }
+        case FLIP_GARAGE_SIGNAL: {
+            r->subghz_counter++;
+            return flip_fmt("CAME 12-bit key=0x%04X counter=%d",
+                            0x2A41 + r->subghz_counter, r->subghz_counter);
+        }
+        case FLIP_GATE_SIGNAL: {
+            r->subghz_counter++;
+            return flip_fmt("Princeton key=0x%05X counter=%d",
+                            0x1A2B3 + r->subghz_counter, r->subghz_counter);
+        }
+        case FLIP_READ_RFID: return xstrdup(r->last_rfid);
+        case FLIP_READ_NFC: return xstrdup(r->last_nfc);
+        case FLIP_ANALYZE_MIFARE:
+            return flip_fmt("MIFARE Classic 1K uid=%s sectors=16", r->last_nfc);
+        case FLIP_READ_IR: return xstrdup(r->last_ir);
+        case FLIP_RECORD_IR: {
+            r->ir_cmd = (r->ir_cmd + 1) & 0xFF;
+            flip_set_field(&r->last_ir,
+                           flip_fmt("NEC addr=0x20 cmd=0x%02X", r->ir_cmd));
+            return xstrdup(r->last_ir);
+        }
+        case FLIP_READ_IBUTTON: return xstrdup(r->last_ibutton);
+        case FLIP_BADUSB_TEST: {
+            int lines = 1;
+            for (const char *p = s1 ? s1 : ""; *p; p++) if (*p == '\n') lines++;
+            return flip_fmt("simulated %d line(s), 0 keys sent", lines);
+        }
+        case FLIP_USB_AUTOMATION:
+            return flip_fmt("usb task \"%s\" simulated", s1 ? s1 : "");
+        case FLIP_BLE_READ: return xstrdup(r->last_ble);
+        case FLIP_DEBUG:
+            return flip_fmt("hardware debug report: storage=%d files, tx=%d",
+                            r->store_n, r->tx_count);
+        case FLIP_BUILD_APP: {
+            char *data = flip_fmt("binary:%s", s1 ? s1 : "");
+            flip_store_set(r, s1 ? s1 : "", data);
+            free(data);
+            return flip_fmt("built %s", s1 ? s1 : "");
+        }
+        case FLIP_RUN_APP: return flip_fmt("ran %s", s1 ? s1 : "");
+        case FLIP_FIRMWARE_EXP:
+            return flip_fmt("firmware experiment %s loaded", s1 ? s1 : "");
+        case FLIP_PROTOTYPE:
+            return flip_fmt("prototype %s ready", s1 ? s1 : "");
+        case FLIP_MICRO_EXP:
+            return flip_fmt("microcontroller experiment %s running", s1 ? s1 : "");
+        case FLIP_CREATE_GAME: {
+            char *key = flip_fmt("game:%s", s1 ? s1 : "");
+            flip_store_set(r, key, s1 ? s1 : "");
+            free(key);
+            return xstrdup(s1 ? s1 : "");
+        }
+        case FLIP_STORAGE_READ: {
+            const char *d = flip_store_get(r, s1 ? s1 : "");
+            if (!d) {
+                char buf[512];
+                snprintf(buf, sizeof buf, "no such stored file \"%s\"", s1 ? s1 : "");
+                flip_die("range", buf);
+            }
+            return xstrdup(d);
+        }
+        case FLIP_AUTOMATION:
+            return flip_fmt("automation %s done", s1 ? s1 : "");
+        case FLIP_ACCESS_ANALYZE:
+            return flip_fmt("access control: rfid=%s nfc=%s ibutton=%s",
+                            r->last_rfid, r->last_nfc, r->last_ibutton);
+        case FLIP_TERM_RUN: {
+            const char *cmd = s1 ? s1 : "";
+            if (strncmp(cmd, "echo ", 5) == 0) return xstrdup(cmd + 5);
+            if (strcmp(cmd, "whoami") == 0) return xstrdup("flipper");
+            if (strcmp(cmd, "uname") == 0) return xstrdup("Linux");
+            if (strcmp(cmd, "pwd") == 0) return xstrdup("/home/flipper");
+            if (strcmp(cmd, "ls") == 0) {
+                StrBuf sb = {0};
+                for (int i = 0; i < r->store_n; i++) {
+                    if (i) sb_putc(&sb, ',');
+                    sb_puts(&sb, r->store_names[i]);
+                }
+                return sb.buf ? sb.buf : xstrdup("");
+            }
+            return flip_fmt("ran: %s", cmd);
+        }
+        case FLIP_SSH_CONNECT: {
+            flip_set_field(&r->ssh_host, s1 ? s1 : "");
+            return flip_fmt("ssh:%s", r->ssh_host);
+        }
+        case FLIP_SSH_RUN:
+            return flip_fmt("%s ran: %s", r->ssh_host ? r->ssh_host : "flipper.local",
+                            s1 ? s1 : "");
+        case FLIP_LINUX_RUN:
+            return flip_fmt("ran linux app %s", s1 ? s1 : "");
+        case FLIP_COMPILE_PROGRAM: {
+            const char *name = s1 ? s1 : "";
+            size_t n = strlen(name);
+            int ok = (n > 3 && strcmp(name + n - 3, ".py") == 0) ||
+                     (n > 2 && strcmp(name + n - 2, ".c") == 0) ||
+                     (n > 4 && strcmp(name + n - 4, ".cpp") == 0) ||
+                     (n > 3 && strcmp(name + n - 3, ".rs") == 0) ||
+                     (n > 3 && strcmp(name + n - 3, ".go") == 0);
+            if (!ok) {
+                char buf[512];
+                snprintf(buf, sizeof buf, "cannot compile \"%s\"", name);
+                flip_die("range", buf);
+            }
+            return flip_fmt("compiled %s", name);
+        }
+        case FLIP_RUN_PROGRAM:
+            return flip_fmt("ran %s", s1 ? s1 : "");
+        case FLIP_WIFI_BAND_READ: return xstrdup(r->wifi_band);
+        case FLIP_WIFI_MONITOR: {
+            long long clients = 2 + (long long)(flip_hash(r->wifi_ssid ? r->wifi_ssid : "") % 3);
+            return flip_fmt("wifi traffic: %lld clients", clients);
+        }
+        case FLIP_WIFI_CAPTURE: {
+            flip_set_field(&r->last_capture,
+                flip_fmt("wifi capture: %lld packets",
+                         100 + (long long)(flip_hash("wifi") % 900)));
+            return xstrdup(r->last_capture);
+        }
+        case FLIP_PACKET_ANALYZE:
+            return flip_fmt("packets analyzed: %s", s1 ? s1 : "");
+        case FLIP_ETH_CONNECT: return xstrdup("eth0 1000Mbps");
+        case FLIP_NET_SCAN: return xstrdup("network scan: 3 devices");
+        case FLIP_NET_MAP: return xstrdup("network map: gateway + 3 devices");
+        case FLIP_NET_TRAFFIC: return xstrdup("traffic: down 1200 kbps up 300 kbps");
+        case FLIP_PCAP_CAPTURE: {
+            flip_set_field(&r->last_capture,
+                flip_fmt("pcap: %lld packets", 250 + (long long)(flip_hash("pcap") % 750)));
+            return xstrdup(r->last_capture);
+        }
+        case FLIP_PCAP_ANALYZE:
+            return flip_fmt("pcap analyzed: %s", s1 ? s1 : "");
+        case FLIP_DNS:
+            return flip_fmt("%s -> 93.184.216.34", s1 ? s1 : "");
+        case FLIP_DHCP:
+            return flip_fmt("dhcp on %s: pool 192.168.1.100-200", s1 ? s1 : "");
+        case FLIP_FIREWALL:
+            return flip_fmt("firewall: %s", s1 ? s1 : "");
+        case FLIP_NAT:
+            return flip_fmt("nat on %s enabled", s1 ? s1 : "");
+        case FLIP_ROUTE:
+            return flip_fmt("route %s via %s", s1 ? s1 : "", s2 ? s2 : "");
+        case FLIP_BRIDGE:
+            return flip_fmt("bridge %s + %s", s1 ? s1 : "", s2 ? s2 : "");
+        case FLIP_HOTSPOT: {
+            flip_set_field(&r->wifi_ssid, s1 ? s1 : "");
+            flip_set_field(&r->hotspot, s1 ? s1 : "");
+            return flip_fmt("hotspot %s", s1 ? s1 : "");
+        }
+        case FLIP_ICS: return xstrdup("internet sharing on");
+        case FLIP_VPN_CONNECT: {
+            const char *kind = aux == 1 ? "openvpn" : aux == 2 ? "ikev2" : "wireguard";
+            return flip_fmt("%s tunnel to %s", kind, s1 ? s1 : "");
+        }
+        case FLIP_LOADBALANCE: return xstrdup("load balancing on");
+        case FLIP_FAILOVER: return xstrdup("network failover armed");
+        case FLIP_SEGMENT:
+            return flip_fmt("segment %s isolated", s1 ? s1 : "");
+        case FLIP_INTRUSION: return xstrdup("intrusion monitor: quiet");
+        case FLIP_DEFENSIVE: return xstrdup("defensive scan: clean");
+        case FLIP_USB_NETWORK: return xstrdup("usb networking on");
+        case FLIP_USB_SERIAL_OPEN: return xstrdup("usbserial0");
+        case FLIP_USB_SERIAL_SEND:
+            return flip_fmt("sent %d chars", (int)strlen(s1 ? s1 : ""));
+        case FLIP_USB_STORAGE:
+            return flip_fmt("usb storage emulated: %s", s1 ? s1 : "");
+        case FLIP_M2: return xstrdup("m2: nvme slot present");
+        case FLIP_SDR: return xstrdup("sdr spectrum: quiet");
+        case FLIP_CELLULAR: return xstrdup("5g connected");
+        case FLIP_SATELLITE: return xstrdup("satellite link up");
+        case FLIP_NVME: return xstrdup("nvme mounted");
+        case FLIP_AI_ACCEL:
+            return flip_fmt("ai task %s done", s1 ? s1 : "");
+        case FLIP_BUILD_LINUX: return xstrdup("embedded linux image built");
+        case FLIP_DRIVER:
+            return flip_fmt("driver %s loaded", s1 ? s1 : "");
+        case FLIP_DESKTOP: return xstrdup("desktop open");
+        case FLIP_MONITOR: return xstrdup("monitor connected");
+        case FLIP_KEYBOARD: return xstrdup("keyboard connected");
+        case FLIP_MOUSE: return xstrdup("mouse connected");
+        case FLIP_KODI:
+            return flip_fmt("playing %s on kodi", s1 ? s1 : "");
+        case FLIP_PLEX:
+            return flip_fmt("playing %s on plex", s1 ? s1 : "");
+        default:
+            return xstrdup("");
+    }
+}
+
+static int64_t flip_int_value(FlipperRt *r, EspRt *ert, int op, int aux,
+                              const char *s1, const char *s2, int64_t i1) {
+    (void)ert; (void)aux; (void)s2;
+    switch (op) {
+        case FLIP_READ_FREQ: return r->subghz_freq;
+        case FLIP_MEASURE_RESISTANCE: return 220 + (i1 * 37) % 500;
+        case FLIP_PLAY_GAME: return (int64_t)(flip_hash(s1 ? s1 : "") % 100);
+        case FLIP_TX_COUNT: return r->tx_count;
+        case FLIP_ETH_SPEED: return 1000;
+        default: return 0;
+    }
+}
+
+static double flip_float_value(FlipperRt *r, EspRt *ert, int op, int aux,
+                               const char *s1, const char *s2, int64_t i1) {
+    (void)aux; (void)s2;
+    switch (op) {
+        case FLIP_MEASURE_VOLTAGE: {
+            if (!ert) flip_die("state", "no GPIO state for voltage measurement");
+            esp_pin_check_dev(ert, i1);
+            return ert->analog[i1] / 1000.0;
+        }
+        case FLIP_SENSOR_READ: {
+            const char *name = s1 ? s1 : "";
+            if (strcmp(name, "temperature") == 0) return 23.5;
+            if (strcmp(name, "humidity") == 0) return 41.0;
+            if (strcmp(name, "pressure") == 0) return 1013.25;
+            if (strcmp(name, "co2") == 0) return 618.0;
+            if (strcmp(name, "light") == 0) return 300.0;
+            return 20.0 + (double)(flip_hash(name) % 100) / 10.0;
+        }
+        case FLIP_POWER: return r->power_w;
+        default: return 0.0;
+    }
+}
+
+static int flip_bool_value(FlipperRt *r, EspRt *ert, int op, int aux,
+                           const char *s1, const char *s2, int64_t i1) {
+    (void)ert; (void)aux; (void)s2; (void)i1;
+    switch (op) {
+        case FLIP_TEST_GARAGE: return flip_signal_known(s1, 0);
+        case FLIP_TEST_GATE: return flip_signal_known(s1, 1);
+        case FLIP_ACCESS_TEST:
+            return s1 && (strcmp(s1, r->last_rfid) == 0 ||
+                          strcmp(s1, r->last_nfc) == 0 ||
+                          strcmp(s1, r->last_ibutton) == 0);
+        case FLIP_WIFI_CONNECT:
+            if (s1 && s1[0]) {
+                flip_set_field(&r->wifi_ssid, s1);
+                return 1;
+            }
+            return 0;
+        case FLIP_PACKET_INJECT:
+            r->tx_count++;
+            return 1;
+        default: return 0;
+    }
+}
+
+static ArrObj *flip_make_list(const char **items, int n) {
+    ArrObj *a = xmalloc(sizeof(ArrObj));
+    a->count = n;
+    a->cap = n;
+    a->refcount = 1;
+    g_live_arrays++;
+    a->elems = xmalloc(sizeof(Value) * (size_t)(n ? n : 1));
+    for (int i = 0; i < n; i++) a->elems[i] = val_string_take(xstrdup(items[i]));
+    return a;
+}
+
+static ArrObj *flip_list_values(FlipperRt *r, int op) {
+    switch (op) {
+        case FLIP_BLE_SCAN: {
+            const char *items[] = {"FLIPPER-TEST", "Desk Speaker", "Smart Watch"};
+            return flip_make_list(items, 3);
+        }
+        case FLIP_WIFI_SCAN: {
+            const char *items[] = {"HomeNet-5G", "CafeWiFi", "FlipperLab"};
+            return flip_make_list(items, 3);
+        }
+        case FLIP_NET_DISCOVER: {
+            const char *items[] = {"gateway", "printer", "laptop"};
+            return flip_make_list(items, 3);
+        }
+        case FLIP_PORT_SCAN: {
+            const char *items[] = {"22", "80", "443"};
+            return flip_make_list(items, 3);
+        }
+        case FLIP_SERVICE_DETECT: {
+            const char *items[] = {"ssh", "http", "https"};
+            return flip_make_list(items, 3);
+        }
+        case FLIP_STORAGE_LIST: {
+            ArrObj *a = xmalloc(sizeof(ArrObj));
+            a->count = r->store_n;
+            a->cap = r->store_n;
+            a->refcount = 1;
+            g_live_arrays++;
+            a->elems = xmalloc(sizeof(Value) * (size_t)(r->store_n ? r->store_n : 1));
+            for (int i = 0; i < r->store_n; i++)
+                a->elems[i] = val_string_take(xstrdup(r->store_names[i]));
+            return a;
+        }
+        default: return flip_make_list(NULL, 0);
+    }
+}
+
+static void flip_act(FlipperRt *r, EspRt *ert, int op, int aux,
+                     const char *s1, const char *s2, int64_t i1) {
+    (void)ert; (void)aux; (void)s2;
+    switch (op) {
+        case FLIP_REPLAY_SUBGHZ:
+            if (!flip_signal_known(s1, 1) && !flip_signal_known(s1, 0)) {
+                char buf[512];
+                snprintf(buf, sizeof buf, "unknown subghz signal \"%s\"", s1 ? s1 : "");
+                flip_die("state", buf);
+            }
+            if (!flip_signal_known(s1, 0))
+                flip_die("state", "subghz replay needs a CAME or Keeloq signal");
+            r->tx_count++;
+            break;
+        case FLIP_SET_FREQ:
+            if (i1 < 300000000 || i1 > 928000000) {
+                char buf[256];
+                snprintf(buf, sizeof buf, "subghz frequency %lld is out of range (300000000-928000000)",
+                         (long long)i1);
+                flip_die("range", buf);
+            }
+            r->subghz_freq = i1;
+            break;
+        case FLIP_EMULATE_RFID: flip_set_field(&r->last_rfid, s1 ? s1 : ""); r->tx_count++; break;
+        case FLIP_EMULATE_NFC: flip_set_field(&r->last_nfc, s1 ? s1 : ""); r->tx_count++; break;
+        case FLIP_EMULATE_IBUTTON: flip_set_field(&r->last_ibutton, s1 ? s1 : ""); r->tx_count++; break;
+        case FLIP_WRITE_RFID: flip_set_field(&r->last_rfid, s1 ? s1 : ""); break;
+        case FLIP_WRITE_NFC: flip_set_field(&r->last_nfc, s1 ? s1 : ""); break;
+        case FLIP_IR_TV: r->tx_count++; break;
+        case FLIP_IR_AC:
+            if (i1 < 16 || i1 > 30) {
+                char buf[256];
+                snprintf(buf, sizeof buf, "air conditioner temperature %lld is out of range (16-30)",
+                         (long long)i1);
+                flip_die("range", buf);
+            }
+            r->tx_count++;
+            break;
+        case FLIP_USB_KEYBOARD: r->tx_count++; break;
+        case FLIP_BLE_CONNECT: flip_set_field(&r->bt_device, s1 ? s1 : ""); break;
+        case FLIP_BLE_SEND: flip_set_field(&r->last_ble, s1 ? s1 : ""); r->tx_count++; break;
+        case FLIP_STORAGE_SAVE: flip_store_set(r, s2 ? s2 : "", s1 ? s1 : ""); break;
+        case FLIP_STORAGE_DELETE: flip_store_delete(r, s1 ? s1 : ""); break;
+        case FLIP_TERM_OPEN: r->terminal_open = 1; break;
+        case FLIP_WRITE_PROGRAM: flip_store_set(r, s1 ? s1 : "", s2 ? s2 : ""); break;
+        case FLIP_WIFI_BAND_SET: flip_set_field(&r->wifi_band, s1 ? s1 : ""); break;
+        case FLIP_GATEWAY_SET: flip_set_field(&r->gateway, s1 ? s1 : ""); break;
+        case FLIP_INSTALL_FIRMWARE: flip_set_field(&r->firmware, s1 ? s1 : ""); break;
+        default: break;
+    }
+}
+
+
 /* ---- Concurrency (thread/multiproc/asyncio import; mirrors the
  * generated-C runtime in emit.c: identical messages/codes) ------- */
 static _Thread_local JobBox *g_conc_cur_job;
@@ -11896,6 +13586,89 @@ static double time_eval_number(Expr *e, Frame *fr) {
     return d;
 }
 
+
+/* ---- wifi/blues imports: name and start this machine's own Wi-Fi AP
+ * or Bluetooth adapter. Linux drives NetworkManager (nmcli) / BlueZ
+ * (bluetoothctl) through fork+execvp, so a name containing spaces is a
+ * single argv entry and never reaches a shell. Other platforms report
+ * unsupported and return false. */
+static int wireless_run(char *const argv[]) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    if (pid < 0) return 127;
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0)
+        if (errno != EINTR) return 127;
+    if (WIFEXITED(st)) return WEXITSTATUS(st);
+    if (WIFSIGNALED(st)) return 128 + WTERMSIG(st);
+    return 127;
+}
+
+static int wireless_name_ok(const char *name, size_t max_bytes) {
+    size_t len = strlen(name);
+    if (len == 0 || len > max_bytes) return 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)name[i];
+        if (c < 0x20 || c == 0x7f) return 0;
+    }
+    return 1;
+}
+
+static Value eval_wireless_call(Expr *e, Frame *fr) {
+    const char *name = e->name;
+    const int is_wifi = strcmp(name, "name_and_start_wifi") == 0;
+    const int line = e->line;
+    if (e->argc != 1)
+        fail_at(line, "function '%s' takes 1 argument(s) but %d were given", name, e->argc);
+    Value a = eval_expr(e->args[0], fr);
+    if (a.type != VT_STRING || !a.s)
+        fail_at_code(4, line, "error[type]: %s expects a string name, got %s",
+                     name, val_type_name(a.type));
+    char *text = xstrdup(a.s);
+    val_free(&a);
+    const size_t max_bytes = is_wifi ? 32 : 248;
+    int ok = 0;
+    if (!wireless_name_ok(text, max_bytes)) {
+        fprintf(stderr, "%s: invalid name '%s' (1-%zu bytes, no control characters)\n",
+                name, text, max_bytes);
+        free(text);
+        return val_bool(0);
+    }
+#if defined(__linux__)
+    if (is_wifi) {
+        char *del[] = {"nmcli", "connection", "delete", "id", "rolang-hotspot", NULL};
+        char *add[] = {"nmcli", "connection", "add", "type", "wifi",
+                       "con-name", "rolang-hotspot", "ssid", text, "mode", "ap",
+                       "ipv4.method", "shared", "ipv6.method", "disabled", NULL};
+        char *up[] = {"nmcli", "connection", "up", "rolang-hotspot", NULL};
+        (void)wireless_run(del); /* ignore: our previous hotspot may not exist */
+        ok = wireless_run(add) == 0 && wireless_run(up) == 0;
+        if (!ok)
+            fprintf(stderr, "name_and_start_wifi: could not start hotspot '%s' "
+                            "(NetworkManager, a Wi-Fi adapter with AP mode, and permission "
+                            "to manage connections are required)\n", text);
+    } else {
+        char *power[] = {"bluetoothctl", "power", "on", NULL};
+        char *alias[] = {"bluetoothctl", "system-alias", text, NULL};
+        char *disc[] = {"bluetoothctl", "discoverable", "on", NULL};
+        char *pair[] = {"bluetoothctl", "pairable", "on", NULL};
+        ok = wireless_run(power) == 0 && wireless_run(alias) == 0
+             && wireless_run(disc) == 0 && wireless_run(pair) == 0;
+        if (!ok)
+            fprintf(stderr, "name_and_start_blues: could not start Bluetooth as '%s' "
+                            "(BlueZ and a Bluetooth adapter are required)\n", text);
+    }
+#else
+    fprintf(stderr, "%s: starting %s is only supported on Linux for now\n",
+            name, is_wifi ? "a Wi-Fi hotspot" : "Bluetooth");
+    ok = 0;
+#endif
+    free(text);
+    return val_bool(ok);
+}
 
 static Value eval_ex_call(Expr *e, Frame *fr) {
     if (!g_prog->imported_linux)
@@ -12909,6 +14682,9 @@ static Value eval_expr(Expr *e, Frame *fr) {
                 a.s = NULL;   /* ownership transferred to the Result box */
                 return make_err_result(kind, msg);
             }
+            if (strcmp(e->name, "name_and_start_wifi") == 0 ||
+                strcmp(e->name, "name_and_start_blues") == 0)
+                return eval_wireless_call(e, fr);
             if (strcmp(e->name, "hostname") == 0) {
                 char hbuf[256];
                 hbuf[0] = 0;
@@ -13589,6 +15365,8 @@ static void debug_send_variables_event(Frame *fr) {
     fflush(stderr);
 }
 
+static Expr *repl_try_parse_expr(const char *src);
+
 static void debug_pause(const char *reason, Stmt *s, Frame *fr) {
     const char *file = (fr && fr->debug_file) ? fr->debug_file : g_entry_path;
     fputs("@@RODEBUG {\"event\":\"stopped\",\"reason\":", stderr);
@@ -13633,6 +15411,44 @@ static void debug_pause(const char *reason, Stmt *s, Frame *fr) {
         }
         if (strcmp(command, "vars") == 0) {
             debug_send_variables_event(fr);
+            continue;
+        }
+        if (strncmp(command, "eval ", 5) == 0) {
+            Expr *e = repl_try_parse_expr(command + 5);
+            if (!e) {
+                fputs("@@RODEBUG {\"event\":\"eval\",\"ok\":false,\"error\":\"parse error\"}\n", stderr);
+            } else {
+                jmp_buf jb;
+                jmp_buf *save_trap = g_diag_trap;
+                g_diag_trap = &jb;
+                if (setjmp(jb) != 0) {
+                    g_diag_trap = save_trap;
+                    fputs("@@RODEBUG {\"event\":\"eval\",\"ok\":false,\"error\":", stderr);
+                    json_escape(stderr, g_diag_trap_msg[0] ? g_diag_trap_msg : "error");
+                    fputs("}\n", stderr);
+                } else {
+                    Frame ef;
+                    if (fr) {
+                        ef = *fr;
+                    } else {
+                        memset(&ef, 0, sizeof ef);
+                        ef.scope = g_global_scope;
+                        ef.ret_val = val_void();
+                    }
+                    Value v = eval_expr(e, &ef);
+                    g_diag_trap = save_trap;
+                    char *type = value_type_string(&v);
+                    char *value = format_default(&v, 0);
+                    fputs("@@RODEBUG {\"event\":\"eval\",\"ok\":true,\"type\":", stderr);
+                    json_escape(stderr, type ? type : "");
+                    fputs(",\"value\":", stderr);
+                    json_escape(stderr, value ? value : "");
+                    fputs("}\n", stderr);
+                    free(type);
+                    free(value);
+                }
+            }
+            fflush(stderr);
             continue;
         }
         if (strncmp(command, "break ", 6) == 0 || strncmp(command, "clear ", 6) == 0) {
@@ -13784,6 +15600,13 @@ static int exec_stmt(Stmt *s, Frame *fr) {
             rt.temp = s->dev_kind == 3 ? 45.0 : 25.0;
             EspRt *saved_esp = g_cur_esp;
             g_cur_esp = &rt;
+            FlipperRt frt;
+            memset(&frt, 0, sizeof frt);
+            FlipperRt *saved_flip = g_cur_flipper;
+            if (s->dev_kind >= 4) {
+                flip_reset(&frt, s->dev_kind);
+                g_cur_flipper = &frt;
+            }
             int flow = FLOW_NORMAL;
             for (;;) {
                 Frame fr2;
@@ -13801,12 +15624,15 @@ static int exec_stmt(Stmt *s, Frame *fr) {
                 scope_free(fr2.scope);
                 if (flow == FLOW_RESTART) {
                     esp_reset(&rt);
+                    if (s->dev_kind >= 4) flip_reset(&frt, s->dev_kind);
                     continue;
                 }
                 if (flow == FLOW_CLOSE) flow = FLOW_NORMAL;   /* deep sleep */
                 break;
             }
             g_cur_esp = saved_esp;
+            g_cur_flipper = saved_flip;
+            if (s->dev_kind >= 4) flip_free_fields(&frt);
             esp_reset(&rt);
             return flow;
         }
@@ -13820,6 +15646,69 @@ static int exec_stmt(Stmt *s, Frame *fr) {
                 if (flow != FLOW_NORMAL) break;
             }
             return flow;
+        }
+        case ST_FLIPPER_OP: {
+            FlipperRt *frt = g_cur_flipper;
+            if (!frt) return FLOW_NORMAL;
+            EspRt *ert = g_cur_esp;
+            char *s1 = NULL, *s2 = NULL;
+            int64_t i1 = 0;
+            switch (flip_operand_kind(s->flip_op)) {
+                case FOK_STR1:
+                    s1 = esp_eval_string(s->expr, fr, s->line);
+                    break;
+                case FOK_STR2:
+                    s1 = esp_eval_string(s->expr, fr, s->line);
+                    s2 = esp_eval_string(s->expr2, fr, s->line);
+                    break;
+                case FOK_INT1:
+                    i1 = esp_eval_int(s->expr, fr);
+                    break;
+                default:
+                    break;
+            }
+            switch (flip_result_kind(s->flip_op)) {
+                case FRK_STRING: {
+                    char *text = flip_report(frt, ert, s->flip_op, s->esp_arg, s1, s2, i1);
+                    Value v = val_string_take(text);
+                    esp_declare(fr, s->name, &v, "string");
+                    val_free(&v);
+                    break;
+                }
+                case FRK_I64: {
+                    Value v = val_int(flip_int_value(frt, ert, s->flip_op, s->esp_arg, s1, s2, i1));
+                    esp_declare(fr, s->name, &v, "i64");
+                    val_free(&v);
+                    break;
+                }
+                case FRK_F64: {
+                    Value v = val_float(flip_float_value(frt, ert, s->flip_op, s->esp_arg, s1, s2, i1));
+                    esp_declare(fr, s->name, &v, "f64");
+                    val_free(&v);
+                    break;
+                }
+                case FRK_BOOL: {
+                    Value v = val_bool(flip_bool_value(frt, ert, s->flip_op, s->esp_arg, s1, s2, i1));
+                    esp_declare(fr, s->name, &v, "bool");
+                    val_free(&v);
+                    break;
+                }
+                case FRK_LIST: {
+                    ArrObj *arr = flip_list_values(frt, s->flip_op);
+                    Value v = val_void();
+                    v.type = VT_ARRAY;
+                    v.arr = arr;
+                    esp_declare(fr, s->name, &v, "[string]");
+                    val_free(&v);
+                    break;
+                }
+                default:
+                    flip_act(frt, ert, s->flip_op, s->esp_arg, s1, s2, i1);
+                    break;
+            }
+            free(s1);
+            free(s2);
+            return FLOW_NORMAL;
         }
         case ST_ESP_OP: {
             EspRt *rt = g_cur_esp;
@@ -16098,6 +17987,12 @@ static void validate_expr(Expr *e) {
     if (e->kind == EX_CALL && is_io_builtin(e->name) && !g_prog->imported_io)
         fail_at(e->line, "'%s' needs the io import; add this line at the top of the file:\n"
                          "    rolang::import::<io>", e->name);
+    if (e->kind == EX_CALL && strcmp(e->name, "name_and_start_wifi") == 0 && !g_prog->imported_wifi)
+        fail_at(e->line, "'name_and_start_wifi' needs the wifi import; add this line at the top of the file:\n"
+                         "    rolang::import::<wifi>");
+    if (e->kind == EX_CALL && strcmp(e->name, "name_and_start_blues") == 0 && !g_prog->imported_blues)
+        fail_at(e->line, "'name_and_start_blues' needs the blues import; add this line at the top of the file:\n"
+                         "    rolang::import::<blues>");
     if (e->kind == EX_CALL && strcmp(e->name, "hostname") == 0 && !g_prog->imported_socket)
         fail_at(e->line, "'hostname' needs the socket import; add this line at the top of the file:\n"
                          "    rolang::import::<socket>");
@@ -17481,6 +19376,20 @@ static char *ct_check_expr(Expr *e) {
                 sprintf(out, "Result[unknown,%s]", kind);
                 return out;
             }
+            if (strcmp(e->name, "name_and_start_wifi") == 0 || strcmp(e->name, "name_and_start_blues") == 0) {
+                const int is_wifi = strcmp(e->name, "name_and_start_wifi") == 0;
+                if (is_wifi && !g_prog->imported_wifi)
+                    fail_at(e->line, "'name_and_start_wifi' needs the wifi import; add this line at the top of the file:\n"
+                                     "    rolang::import::<wifi>");
+                if (!is_wifi && !g_prog->imported_blues)
+                    fail_at(e->line, "'name_and_start_blues' needs the blues import; add this line at the top of the file:\n"
+                                     "    rolang::import::<blues>");
+                if (e->argc != 1)
+                    fail_at(e->line, "function '%s' takes 1 argument(s) but %d were given", e->name, e->argc);
+                char **at = ct_check_args(e);
+                ct_check_assignable_c(at[0], "string", e->line, e->col, "argument");
+                return xstrdup("bool");
+            }
             if (strcmp(e->name, "hostname") == 0) {
                 if (!g_prog->imported_socket)
                     fail_at(e->line, "'hostname' needs the socket import; add this line at the top of the file:\n"
@@ -18739,6 +20648,9 @@ static void ct_check_stmt(Stmt *s) {
             if (s->dev_kind == 3 && !g_prog->imported_raspberrypi)
                 fail_at(s->line, "raspberrypi blocks need the raspberrypi mod; add this line at the top of the file:\n"
                                  "    rolang::mod::<raspberrypi>");
+            if (s->dev_kind >= 4 && !g_prog->imported_flipper)
+                fail_at(s->line, "flipper blocks need the flipper mod; add this line at the top of the file:\n"
+                                 "    rolang::mod::<flipper>");
             if (s->dev_kind == 1 && !g_prog->imported_esp32)
                 fail_at(s->line, "esp32 blocks need the esp32 mod; add this line at the top of the file:\n"
                                  "    rolang::mod::<esp32>");
@@ -18791,6 +20703,57 @@ static void ct_check_stmt(Stmt *s) {
             ct_check_stmt(s->body);
             return;
         }
+        case ST_FLIPPER_OP: {
+            if (!g_prog->imported_flipper)
+                fail_at(s->line, "flipper operations need the flipper mod; add this line at the top of the file:\n"
+                                 "    rolang::mod::<flipper>");
+            if (g_device_kind != 4 && g_device_kind != 5)
+                fail_at(s->line, "flipper operations can only be used inside a flipper/flipper one block");
+            if (s->flip_op < FLIP_BOTH_START && g_device_kind == 5)
+                fail_atc_code(4, s->line, s->col,
+                    "error[type]: this operation exists only on Flipper Zero (use a flipper { ... } block)");
+            if (s->flip_op >= FLIP_ONE_START && g_device_kind == 4)
+                fail_atc_code(4, s->line, s->col,
+                    "error[type]: this operation exists only on Flipper One (use a flipper one { ... } block)");
+            switch (flip_operand_kind(s->flip_op)) {
+                case FOK_STR1: {
+                    char *tt = ct_check_expr(s->expr);
+                    ct_check_assignable_c(tt, "string", s->line, s->col, "flipper argument");
+                    free(tt);
+                    break;
+                }
+                case FOK_STR2: {
+                    char *tt = ct_check_expr(s->expr);
+                    ct_check_assignable_c(tt, "string", s->line, s->col, "flipper argument");
+                    free(tt);
+                    tt = ct_check_expr(s->expr2);
+                    ct_check_assignable_c(tt, "string", s->line, s->col, "flipper argument");
+                    free(tt);
+                    break;
+                }
+                case FOK_INT1: {
+                    char *tt = ct_check_expr(s->expr);
+                    if (!ct_is_unknown(tt) && !ct_is_int_type(tt) && strcmp(tt, "char") != 0)
+                        fail_atc_code(4, s->line, s->col,
+                            "error[type]: flipper argument expects an integer, got %s", tt);
+                    free(tt);
+                    break;
+                }
+                default:
+                    break;
+            }
+            const char *read_type = NULL;
+            switch (flip_result_kind(s->flip_op)) {
+                case FRK_STRING: read_type = "string"; break;
+                case FRK_I64: read_type = "i64"; break;
+                case FRK_F64: read_type = "f64"; break;
+                case FRK_BOOL: read_type = "bool"; break;
+                case FRK_LIST: read_type = "[string]"; break;
+                default: break;
+            }
+            if (read_type && s->name) cdeclare(s->name, read_type, 1);
+            return;
+        }
         case ST_ESP_OP: {
             if (!g_in_esp32)
                 fail_at(s->line, "esp32 operations can only be used inside an esp32 block");
@@ -18840,6 +20803,8 @@ static void ct_check_stmt(Stmt *s) {
                 fail_at(s->line, "bluetooth is not built into arduino in RoLang's mods (use esp32 or raspberrypi)");
             if ((s->esp_op == ESP_CAMERA_CAPTURE || s->esp_op == ESP_CAMERA_LAST) && g_device_kind == 2)
                 fail_at(s->line, "camera capture is not available on arduino in RoLang's mods (use esp32 or raspberrypi)");
+            if ((s->esp_op == ESP_CAMERA_CAPTURE || s->esp_op == ESP_CAMERA_LAST) && g_device_kind >= 4)
+                fail_at(s->line, "flipper has no camera in RoLang's mods");
             if (s->esp_op == ESP_DISPLAY_TEXT && g_device_kind != 3)
                 fail_at(s->line, "'display text' is a raspberrypi operation in RoLang's mods");
             if (need_str) {
@@ -19817,6 +21782,9 @@ static Program load_recursive(const char *path, const char *provenance, LoadSet 
         prog.imported_json |= sub.imported_json;
         prog.imported_concurrency |= sub.imported_concurrency;
         prog.imported_time |= sub.imported_time;
+        prog.imported_wifi |= sub.imported_wifi;
+        prog.imported_blues |= sub.imported_blues;
+        prog.imported_flipper |= sub.imported_flipper;
         free(candidate);
     }
 
@@ -20833,7 +22801,7 @@ static int do_fmt(const char *path, int check_only, int to_stdout) {
 
 typedef struct {
     int funcs, classes, enums, ifaces, tops;
-    int qk, er, io, lx, ci, gu, so, esp, ard, rpi, fs, ai, sq, sy, co, ha, js, cc, tm;
+    int qk, er, io, lx, ci, gu, so, esp, ard, rpi, fs, ai, sq, sy, co, ha, js, cc, tm, wf, bl, fl;
 } ReplSnap;
 
 static ReplSnap g_repl_snap;
@@ -20863,6 +22831,9 @@ static void repl_snapshot(Program *p) {
     g_repl_snap.js = p->imported_json;
     g_repl_snap.cc = p->imported_concurrency;
     g_repl_snap.tm = p->imported_time;
+    g_repl_snap.wf = p->imported_wifi;
+    g_repl_snap.bl = p->imported_blues;
+    g_repl_snap.fl = p->imported_flipper;
 }
 
 static void repl_rollback(Program *p) {
@@ -20890,6 +22861,9 @@ static void repl_rollback(Program *p) {
     p->imported_json = g_repl_snap.js;
     p->imported_concurrency = g_repl_snap.cc;
     p->imported_time = g_repl_snap.tm;
+    p->imported_wifi = g_repl_snap.wf;
+    p->imported_blues = g_repl_snap.bl;
+    p->imported_flipper = g_repl_snap.fl;
 }
 
 /* Build a Parser for a REPL chunk, pre-populated with names declared
@@ -22263,6 +24237,8 @@ static void lsp_emit_completions(StrBuf *sb, const char *txt) {
         {"linux", {"ex_cmd", "ex_cmd_", "ex_lang", NULL}},
         {"filesys", {"create_file", "write_file_newline", "delete_file", "copy_file", "file_exists", "file_size", NULL}},
         {"socket", {"set_client", "set_server", "hostname", NULL}},
+        {"wifi", {"name_and_start_wifi", NULL}},
+        {"blues", {"name_and_start_blues", NULL}},
     };
     for (size_t b = 0; b < sizeof(builtins) / sizeof(builtins[0]); b++) {
         if (txt && !lsp_doc_imports(txt, builtins[b].import)) continue;
@@ -22448,6 +24424,8 @@ static void lsp_emit_signature_help(StrBuf *sb, const char *txt, size_t cursor) 
         {"prt", "prt_(format: str, ...)", {"format: str", "...", NULL}},
         {"eprt_", "eprt_(format: str, ...)", {"format: str", "...", NULL}},
         {"readln", "readln() -> str", {NULL}},
+        {"name_and_start_wifi", "name_and_start_wifi(name: str) -> bool", {"name: str", NULL}},
+        {"name_and_start_blues", "name_and_start_blues(name: str) -> bool", {"name: str", NULL}},
         {"ex_cmd", "ex_cmd?(cmd: str)", {"cmd: str", NULL}},
     };
     for (size_t k = 0; k < sizeof(known) / sizeof(known[0]); k++) {
@@ -23673,7 +25651,9 @@ static void print_usage(FILE *out) {
         "    rolang::import::<hashit>     enables hash/start hash/add to/hex of/digest of statements\n",
         "    rolang::import::<json>       enables to json/from json/read json file/write json file statements\n",
         "    rolang::import::<thread/multiproc/asyncio> enables start thread/process/task, locks, queues\n",
-        "    rolang::import::<time>       enables now/monotonic/performance counter/format time statements\n",
+        "    rolang::import::<time>       enables now/monotonic/performance counter/format time statements\n"
+        "    rolang::import::<wifi>       enables name_and_start_wifi(name) hotspot creation (Linux)\n"
+        "    rolang::import::<blues>      enables name_and_start_blues(name) Bluetooth naming (Linux)\n",
         ROLANG_VERSION);
 }
 

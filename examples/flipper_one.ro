@@ -1,0 +1,140 @@
+// flipper_one.ro -- Flipper One in English (flipper mod, Linux side).
+// Simulated device model on the host (like the esp32 mod): every
+// service below runs against the identical simulated Flipper One
+// in both engines, so output matches byte for byte.
+// Run it with: rolang run examples/flipper_one.ro
+rolang::mod::<flipper>
+rolang::import::<quickprt>
+
+stack->main() {
+    flipper one {
+        open linux terminal;
+        run terminal command "echo hello-one" as term_out;
+        prt_("terminal={}", term_out);
+        run terminal command "whoami" as user;
+        prt_("user={}", user);
+        connect ssh to "labhost" as session;
+        run ssh command "uptime" as ssh_out;
+        prt_("ssh {} {}", session, ssh_out);
+        run linux app "editor" as app_result;
+        prt_("linux app={}", app_result);
+        write python program "hello.py" with "print(41+1)";
+        write c program "main.c" with "int main(void){return 0;}";
+        write c++ program "app.cpp" with "int main(){return 0;}";
+        write rust program "main.rs" with "fn main(){}";
+        write go program "main.go" with "package main";
+        compile program "hello.py" as py_bin;
+        compile program "main.c" as c_bin;
+        compile program "app.cpp" as cpp_bin;
+        compile program "main.rs" as rs_bin;
+        compile program "main.go" as go_bin;
+        run program "hello.py" as py_out;
+        run program "main.c" as c_out;
+        prt_("compiled python={} c={} cpp={} rust={} go={}", py_bin, c_bin, cpp_bin, rs_bin, go_bin);
+        prt_("ran {} {}", py_out, c_out);
+        scan wifi networks as wifi_nets;
+        prt_("wifi nets={}", wifi_nets);
+        set wifi band to "6e";
+        read wifi band as band;
+        prt_("band={}", band);
+        connect wifi to "HomeNet-5G" as wifi_ok;
+        prt_("wifi connected={}", wifi_ok);
+        monitor wifi traffic as wifi_traffic;
+        prt_("traffic={}", wifi_traffic);
+        capture wifi packets as wifi_capture;
+        analyze wifi packets wifi_capture as packet_report;
+        prt_("packets={} {}", wifi_capture, packet_report);
+        inject wifi test packet as injected;
+        prt_("injected={}", injected);
+        connect ethernet as eth_link;
+        ethernet speed as eth_speed;
+        prt_("ethernet {} {} Mbps", eth_link, eth_speed);
+        discover network devices as net_devices;
+        prt_("devices={}", net_devices);
+        scan network as net_report;
+        prt_("scan={}", net_report);
+        scan ports on "labhost" as open_ports;
+        detect services on "labhost" as services;
+        prt_("ports={} services={}", open_ports, services);
+        map network as net_map;
+        prt_("map={}", net_map);
+        monitor network traffic as net_traffic;
+        prt_("net traffic={}", net_traffic);
+        capture packets as pcap;
+        analyze packet capture pcap as pcap_report;
+        prt_("pcap={} {}", pcap, pcap_report);
+        analyze dns for "example.com" as dns_answer;
+        prt_("dns={}", dns_answer);
+        configure dhcp on "lan0" as dhcp_report;
+        prt_("dhcp={}", dhcp_report);
+        configure firewall rule "block 23" as fw_report;
+        prt_("firewall={}", fw_report);
+        enable nat on "wan0" as nat_report;
+        prt_("nat={}", nat_report);
+        add route "10.0.0.0/8" via "192.168.1.1" as route_report;
+        prt_("route={}", route_report);
+        enable bridging between "lan0" and "wlan0" as bridge_report;
+        prt_("bridge={}", bridge_report);
+        set gateway to "192.168.1.254";
+        create wifi hotspot "FlipperNet" as hotspot;
+        prt_("hotspot={}", hotspot);
+        share internet connection as ics_report;
+        prt_("sharing={}", ics_report);
+        connect wireguard to "peer1" as wg;
+        connect openvpn to "peer2" as ovpn;
+        connect ikev2 to "peer3" as ike;
+        prt_("vpn {} {} {}", wg, ovpn, ike);
+        enable load balancing as lb_report;
+        enable network failover as fo_report;
+        segment network "iot" as seg_report;
+        prt_("lb={} failover={} segment={}", lb_report, fo_report, seg_report);
+        monitor for intrusion as ids_report;
+        run defensive scan as def_report;
+        prt_("ids={} defensive={}", ids_report, def_report);
+        enable usb networking as usbnet_report;
+        open usb serial as usb_port;
+        send usb serial "hello usb" as usb_sent;
+        emulate usb storage with file "boot.iso" as usb_storage_report;
+        prt_("usbnet={} {} {} {}", usbnet_report, usb_port, usb_sent, usb_storage_report);
+        scan for bluetooth devices as ble_devices;
+        connect bluetooth device "FLIPPER-TEST";
+        prt_("ble={}", ble_devices);
+        detect m2 expansion as m2_device;
+        prt_("m2={}", m2_device);
+        scan sdr spectrum as sdr_report;
+        prt_("sdr={}", sdr_report);
+        connect cellular as cell_link;
+        connect satellite as sat_link;
+        prt_("wan {} {}", cell_link, sat_link);
+        mount nvme storage as nvme_storage;
+        prt_("nvme={}", nvme_storage);
+        run ai accelerator task "vision" as ai_result;
+        prt_("ai={}", ai_result);
+        pin 39 as output;
+        led on pin 39;
+        read pin 39 as gpio_level;
+        measure voltage on pin 34 as volts;
+        prt_("gpio={} volts={}", gpio_level, volts);
+        make embedded linux image as linux_image;
+        prt_("image={}", linux_image);
+        load hardware driver "wifi" as driver;
+        prt_("driver={}", driver);
+        open desktop as screen;
+        connect monitor as display;
+        connect keyboard as keyboard_dev;
+        connect mouse as mouse_dev;
+        prt_("desktop {} {} {} {}", screen, display, keyboard_dev, mouse_dev);
+        play media "movie.mp4" on kodi as kodi_result;
+        play media "show.mp4" on plex as plex_result;
+        prt_("media {} {}", kodi_result, plex_result);
+        measure power consumption as watts;
+        prt_("power={}W", watts);
+        save data "one-notes" to file "one.txt";
+        read data from file "one.txt" as saved_one;
+        list data files as one_files;
+        prt_("stored={} files={}", saved_one, one_files);
+      }
+    }
+    prt_("flipper one tour done");
+  }
+}

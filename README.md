@@ -1,7 +1,7 @@
 # ![RoLang icon](assets/rolang.svg) RoLang
 
 A tiny programming language **built in C**, mixing the best syntax of
-**C, Rust and Go** — with just **fifteen imports** in the whole language:
+**C, Rust and Go** — with just **seventeen imports** in the whole language:
 
 ```ro
 rolang::import::<quickprt>  // enables prt_ printing
@@ -19,6 +19,8 @@ rolang::import::<hashit>     // enables hash/start hash/add to/hex of/digest of 
 rolang::import::<json>       // enables to json/from json/read json file/write json file statements
 rolang::import::<thread/multiproc/asyncio> // enables start thread/process/task, locks, queues, shared counters
 rolang::import::<time>       // enables now/monotonic/performance counter/format time statements
+rolang::import::<wifi>       // enables name_and_start_wifi(name) — this machine's own Wi-Fi hotspot
+rolang::import::<blues>      // enables name_and_start_blues(name) — this machine's own Bluetooth
 ```
 
 `quickprt` enables formatted printing with the `prt_` builtins, and
@@ -390,11 +392,60 @@ device blocks for programming those boards in English — pins, PWM,
 analog/touch/temperature sensors, serial, I2C/SPI, WiFi, Bluetooth,
 timers, deep sleep — and `rolang::mod::<code>` lets you embed real
 Python, C, C++, C#, Go or Rust code inside a RoLang function with
-`start_coding("python") { … }` / `end_code();` (exactly four mods
+`start_coding("python") { … }` / `end_code();` (exactly five mods
 exist for now) — see
 [`examples/esp32.ro`](examples/esp32.ro),
 [`examples/arduino.ro`](examples/arduino.ro) and
 [`examples/raspberrypi.ro`](examples/raspberrypi.ro).
+
+And with `rolang::mod::<flipper>` you program Flipper Zero and
+Flipper One in the same English style — `flipper { listen for
+subghz signal as sig; ... }` for radio/RFID/NFC/infrared/iButton/
+USB/BLE research, and `flipper one { ... }` for its Linux
+terminal, networking and expansion hardware (simulated on the
+host, identical in both engines) — see
+[`examples/flipper_zero.ro`](examples/flipper_zero.ro) and
+[`examples/flipper_one.ro`](examples/flipper_one.ro).
+
+## Wi-Fi and Bluetooth — naming this machine's own radios
+
+The `wifi` and `blues` imports each add one function that names and starts
+this machine's own radio. You only supply the name:
+
+```ro
+rolang::import::<wifi>
+rolang::import::<blues>
+rolang::import::<quickprt>
+
+stack->main() {
+    prt_("wifi={} blues={}",
+         name_and_start_wifi("Home Net"),
+         name_and_start_blues("My Blues"));
+}}
+```
+
+Both functions take a `str` name and return `bool`: `true` when the radio
+was started under that name, `false` when it could not be (the reason is
+printed to stderr). Names with invalid lengths or control characters are
+rejected without touching the hardware: a Wi-Fi name (SSID) is 1–32 bytes,
+a Bluetooth name is 1–248 bytes.
+
+- **`name_and_start_wifi(name)`** (Linux): deletes any previous
+  `rolang-hotspot` connection, creates a NetworkManager Wi-Fi access point
+  with your SSID (`mode ap`, shared IPv4), and brings it up. Needs
+  NetworkManager, a Wi-Fi adapter with AP mode, and permission to manage
+  connections. The hotspot is **open** (no password) — anyone in range can
+  join, so only use it on networks you trust. To stop it:
+  `nmcli connection down rolang-hotspot`.
+- **`name_and_start_blues(name)`** (Linux): powers the adapter on, sets its
+  system alias to your name, and turns on discoverable + pairable modes via
+  BlueZ (`bluetoothctl`). Needs BlueZ and a Bluetooth adapter. To undo it:
+  turn discoverable off in your Bluetooth settings/menu.
+
+On macOS and Windows there is no supported command-line way to create a
+hotspot or rename/start Bluetooth, so both functions print why and return
+`false` there. RoLang's embedded `wifi`/`bluetooth` statements for
+ESP32-class targets are separate (see SPEC 10).
 
 ## Modules & projects
 
@@ -522,7 +573,7 @@ $ cat bad.ro
 rolang::import::<fmt>
 stack->main() {}
 $ rolang run bad.ro
-bad.ro:1: error: unknown import 'fmt': RoLang has fifteen imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio and time (write: rolang::import::<quickprt>, rolang::import::<errors>, rolang::import::<io>, rolang::import::<linux>, rolang::import::<CLI>, rolang::import::<GUI>, rolang::import::<socket>, rolang::import::<filesys>, rolang::import::<ai>, rolang::import::<sql>, rolang::import::<systemproc>, rolang::import::<hashit>, rolang::import::<json>, rolang::import::<thread/multiproc/asyncio> and/or rolang::import::<time>)
+bad.ro:1: error: unknown import 'fmt': RoLang has seventeen imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi and blues (write: rolang::import::<quickprt>, rolang::import::<errors>, rolang::import::<io>, rolang::import::<linux>, rolang::import::<CLI>, rolang::import::<GUI>, rolang::import::<socket>, rolang::import::<filesys>, rolang::import::<ai>, rolang::import::<sql>, rolang::import::<systemproc>, rolang::import::<hashit>, rolang::import::<json>, rolang::import::<thread/multiproc/asyncio>, rolang::import::<time>, rolang::import::<wifi> and/or rolang::import::<blues>)
 ```
 
 ## Neovim support

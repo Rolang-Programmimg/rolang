@@ -916,6 +916,91 @@ add("code", "python-return-src", codep("python",
     tool="python3")
 
 
+# ---------------------------------------------------------------- flipper mod
+def flip_zero(body):
+    return ('rolang::mod::<flipper>\nrolang::import::<quickprt>\n'
+            'stack->main() {\n    flipper {\n' + body +
+            '      }\n    }\n  }\n}\n')
+
+
+def flip_one(body):
+    return ('rolang::mod::<flipper>\nrolang::import::<quickprt>\n'
+            'stack->main() {\n    flipper one {\n' + body +
+            '      }\n    }\n  }\n}\n')
+
+
+add("flipper", "subghz-listen", flip_zero(
+    '        listen for subghz signal as sig;\n'
+    '        prt_("sig={}", sig);\n'))
+add("flipper", "garage-replay", flip_zero(
+    '        create garage test signal as sig;\n'
+    '        test garage door signal sig as ok;\n'
+    '        replay subghz signal sig;\n'
+    '        transmission count as tx;\n'
+    '        prt_("ok={} tx={}", ok, tx);\n'))
+add("flipper", "gate-and-freq", flip_zero(
+    '        create gate test signal as sig;\n'
+    '        test gate signal sig as ok;\n'
+    '        set subghz frequency to 868350000;\n'
+    '        read subghz frequency as f;\n'
+    '        prt_("gate={} freq={}", ok, f);\n'))
+add("flipper", "rfid-nfc", flip_zero(
+    '        read rfid card as uid;\n'
+    '        write rfid "05:66:77:88" to blank card;\n'
+    '        read rfid card as uid2;\n'
+    '        read nfc tag as data;\n'
+    '        analyze mifare card as report;\n'
+    '        prt_("{} {} {}", uid, uid2, report);\n'))
+add("flipper", "infrared-ir", flip_zero(
+    '        record infrared signal as sig;\n'
+    '        send universal remote "volume-up" to tv;\n'
+    '        control air conditioner at 24 degrees;\n'
+    '        prt_("ir={}", sig);\n'))
+add("flipper", "ibutton-access", flip_zero(
+    '        read ibutton as bid;\n'
+    '        emulate ibutton bid;\n'
+    '        test access control with card bid as ok;\n'
+    '        prt_("{} ok={}", bid, ok);\n'))
+add("flipper", "usb-ble", flip_zero(
+    '        emulate usb keyboard typing "lab";\n'
+    '        test badusb script "STRING hi" as report;\n'
+    '        scan for bluetooth devices as devices;\n'
+    '        prt_("{} {}", report, devices);\n'))
+add("flipper", "gpio-sensors", flip_zero(
+    '        pin 3 as output;\n'
+    '        led on pin 3;\n'
+    '        set analog pin 34 to 1500;\n'
+    '        measure voltage on pin 34 as v;\n'
+    '        measure resistance on pin 3 as r;\n'
+    '        read sensor "humidity" as h;\n'
+    '        prt_("v={} r={} h={}", v, r, h);\n'))
+add("flipper", "storage-apps", flip_zero(
+    '        save data "payload" to file "a.txt";\n'
+    '        read data from file "a.txt" as d;\n'
+    '        make custom app "hello" as app;\n'
+    '        run custom app app as result;\n'
+    '        create game "snake" as game;\n'
+    '        play game game as score;\n'
+    '        prt_("{} {} score={}", d, result, score);\n'))
+add("flipper", "one-linux-net", flip_one(
+    '        open linux terminal;\n'
+    '        run terminal command "echo tour" as out;\n'
+    '        connect wifi to "HomeNet-5G" as ok;\n'
+    '        connect wireguard to "peer1" as tunnel;\n'
+    '        measure power consumption as watts;\n'
+    '        prt_("{} {} {} {}", out, ok, tunnel, watts);\n'))
+add("flipper", "one-compile-run", flip_one(
+    '        write python program "hello.py" with "print(1)";\n'
+    '        compile program "hello.py" as binary;\n'
+    '        run program "hello.py" as output;\n'
+    '        prt_("{} {}", binary, output);\n'))
+add("flipper", "one-network-services", flip_one(
+    '        discover network devices as devices;\n'
+    '        scan ports on "labhost" as ports;\n'
+    '        analyze dns for "example.com" as answer;\n'
+    '        prt_("{} {} {}", devices, ports, answer);\n'))
+
+
 def free_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))

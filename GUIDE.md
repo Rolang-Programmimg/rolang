@@ -28,7 +28,7 @@ RoLang mixes three languages you may know:
 | Rust | immutable `let`, `let mut`, `fn`-style typed signatures with `->`, ranges `0..10`, `{}` placeholders |
 | Go | `:=` short declarations, `defer`, `for init; cond; post`, the `string` type |
 | C | semicolons, `++`/`--`, `+=`, operator precedence, `main`'s return value as exit code |
-| RoLang itself | `build-> name(...)` for functions, `stack->main()` as the entry point, `class` + `roply` (Rust `impl`, renamed), exactly fifteen imports |
+| RoLang itself | `build-> name(...)` for functions, `stack->main()` as the entry point, `class` + `roply` (Rust `impl`, renamed), exactly seventeen imports |
 
 ### Your first program
 
@@ -1400,6 +1400,64 @@ Broken-down fields: `year/month/day/hour/minute/second/
 weekday/yearday/daylight of t as x;` (prefix `utc` for UTC).
 Also `readable time from t as s;`, `timezone offset as s;`.
 See [`examples/time.ro`](examples/time.ro).
+
+---
+
+### Flipper Zero and Flipper One (the `flipper` mod)
+
+`rolang::mod::<flipper>` brings two device blocks. Like the
+other device mods they run against an identical simulated
+device on the host — same output in both engines, nothing real
+transmitted:
+
+```ro
+rolang::mod::<flipper>
+rolang::import::<quickprt>
+
+stack->main() {
+    flipper {
+        listen for subghz signal as sig;
+        create garage test signal as gsig;
+        test garage door signal gsig as ok;
+        replay subghz signal gsig;
+        read rfid card as uid;
+        read infrared signal as irsig;
+        send universal remote "power" to tv;
+        prt_("{} {} {} {}", sig, ok, uid, irsig);
+      }
+    }
+    flipper one {
+        open linux terminal;
+        run terminal command "echo hello-one" as out;
+        scan wifi networks as nets;
+        connect wireguard to "peer1" as tunnel;
+        prt_("{} {} {}", out, nets, tunnel);
+      }
+    }
+  }
+}
+```
+
+Flipper Zero covers Sub-GHz listen/record/replay/analyze and
+frequency, garage/gate test signals, RFID and NFC
+read/emulate/write, MIFARE analysis, infrared read/record,
+universal TV and air-conditioner remotes, iButton
+read/emulate, USB keyboard/BadUSB/automation (simulated),
+BLE, GPIO/UART/SPI/I2C (shared esp32 vocabulary), sensors,
+custom apps/firmware, games, storage, automation and
+access-control tests. Flipper One covers the Linux terminal,
+SSH, compiling and running Python/C/C++/Rust/Go programs,
+Wi-Fi 6E scan/connect/monitor/capture/inject, gigabit
+Ethernet, discovery, port/service scanning, traffic and
+PCAP capture/analysis, DNS, DHCP, firewall, NAT, routing,
+bridging, gateway, hotspots, sharing, WireGuard/OpenVPN/
+IKEv2, load balancing, failover, segmentation, intrusion
+and defensive monitoring, USB networking/serial/storage,
+Bluetooth, M.2/SDR/5G/satellite/NVMe/AI-accelerator
+expansion detection, embedded Linux images, drivers,
+desktop/monitor/keyboard/mouse, Kodi/Plex playback and
+power measurement. See [`examples/flipper_zero.ro`](examples/flipper_zero.ro)
+and [`examples/flipper_one.ro`](examples/flipper_one.ro).
 
 ---
 

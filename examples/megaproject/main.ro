@@ -2,7 +2,7 @@
 // RoLang import and mod: quickprt, errors, io, linux, CLI, GUI,
 // socket, filesys, ai, sql, systemproc, hashit, json,
 // thread/multiproc/asyncio, time, and the esp32, arduino,
-// raspberrypi and code mods, plus the ./report module.
+// raspberrypi, code and flipper mods, plus the ./report module.
 //
 // Run it (headless GUI + simulated AI, as in CI):
 //   ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 rolang run examples/megaproject/main.ro status
@@ -27,6 +27,7 @@ rolang::import::<./report>
 rolang::mod::<esp32>
 rolang::mod::<arduino>
 rolang::mod::<raspberrypi>
+rolang::mod::<flipper>
 rolang::mod::<code>
 
 shared mega_total = 0;
@@ -250,6 +251,28 @@ stack->main() {
     start_coding("c") {
         #include <stdio.h>
         int main(void) { printf("hello from c %d\n", 41 + 1); return 0; }
+    }
+
+    prt_("{}", section_title("flipper"));
+    flipper {
+        listen for subghz signal as heard;
+        create garage test signal as gsig;
+        test garage door signal gsig as garage_ok;
+        replay subghz signal gsig;
+        read rfid card as uid;
+        prt_("heard={} garage={} rfid={}", heard, garage_ok, uid);
+        send universal remote "power" to tv;
+        transmission count as txs;
+        prt_("tx={}", txs);
+      }
+    }
+    flipper one {
+        open linux terminal;
+        run terminal command "echo mega" as term_out;
+        connect wifi to "HomeNet-5G" as wifi_ok;
+        measure power consumption as watts;
+        prt_("term={} wifi={} watts={}", term_out, wifi_ok, watts);
+      }
     }
 
     prt_("{}", section_title("gui"));

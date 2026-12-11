@@ -670,6 +670,52 @@
     }
   },
   {
+    "type": "flipper_op",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "char_literal",
+          "named": true
+        },
+        {
+          "type": "float_literal",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "number_literal",
+          "named": true
+        },
+        {
+          "type": "string_literal",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "flipper_statement",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "statement",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "for_statement",
     "named": true,
     "fields": {
@@ -1918,6 +1964,14 @@
           "named": true
         },
         {
+          "type": "flipper_op",
+          "named": true
+        },
+        {
+          "type": "flipper_statement",
+          "named": true
+        },
+        {
           "type": "for_statement",
           "named": true
         },
@@ -2371,6 +2425,10 @@
     "named": false
   },
   {
+    "type": "analyze",
+    "named": false
+  },
+  {
     "type": "arduino",
     "named": false
   },
@@ -2388,6 +2446,10 @@
   },
   {
     "type": "ask",
+    "named": false
+  },
+  {
+    "type": "automate",
     "named": false
   },
   {
@@ -2424,6 +2486,10 @@
   },
   {
     "type": "cancel",
+    "named": false
+  },
+  {
+    "type": "capture",
     "named": false
   },
   {
@@ -2480,11 +2546,27 @@
     "named": false
   },
   {
+    "type": "compile",
+    "named": false
+  },
+  {
+    "type": "configure",
+    "named": false
+  },
+  {
+    "type": "connect",
+    "named": false
+  },
+  {
     "type": "consultate::",
     "named": false
   },
   {
     "type": "continue",
+    "named": false
+  },
+  {
+    "type": "control",
     "named": false
   },
   {
@@ -2556,7 +2638,15 @@
     "named": false
   },
   {
+    "type": "detect",
+    "named": false
+  },
+  {
     "type": "digest",
+    "named": false
+  },
+  {
+    "type": "discover",
     "named": false
   },
   {
@@ -2573,6 +2663,14 @@
   },
   {
     "type": "embed",
+    "named": false
+  },
+  {
+    "type": "emulate",
+    "named": false
+  },
+  {
+    "type": "enable",
     "named": false
   },
   {
@@ -2600,6 +2698,10 @@
     "named": false
   },
   {
+    "type": "ethernet",
+    "named": false
+  },
+  {
     "type": "every",
     "named": false
   },
@@ -2613,6 +2715,10 @@
   },
   {
     "type": "exit",
+    "named": false
+  },
+  {
+    "type": "experiment",
     "named": false
   },
   {
@@ -2633,6 +2739,10 @@
   },
   {
     "type": "flag",
+    "named": false
+  },
+  {
+    "type": "flipper",
     "named": false
   },
   {
@@ -2704,7 +2814,15 @@
     "named": false
   },
   {
+    "type": "inject",
+    "named": false
+  },
+  {
     "type": "insert",
+    "named": false
+  },
+  {
+    "type": "install",
     "named": false
   },
   {
@@ -2748,7 +2866,19 @@
     "named": false
   },
   {
+    "type": "list",
+    "named": false
+  },
+  {
     "type": "list_files",
+    "named": false
+  },
+  {
+    "type": "listen",
+    "named": false
+  },
+  {
+    "type": "load",
     "named": false
   },
   {
@@ -2772,6 +2902,14 @@
     "named": false
   },
   {
+    "type": "map",
+    "named": false
+  },
+  {
+    "type": "measure",
+    "named": false
+  },
+  {
     "type": "milliseconds",
     "named": false
   },
@@ -2784,11 +2922,19 @@
     "named": false
   },
   {
+    "type": "monitor",
+    "named": false
+  },
+  {
     "type": "monotonic",
     "named": false
   },
   {
     "type": "month",
+    "named": false
+  },
+  {
+    "type": "mount",
     "named": false
   },
   {
@@ -2813,6 +2959,14 @@
   },
   {
     "type": "observes",
+    "named": false
+  },
+  {
+    "type": "one",
+    "named": false
+  },
+  {
+    "type": "open",
     "named": false
   },
   {
@@ -2848,6 +3002,10 @@
     "named": false
   },
   {
+    "type": "play",
+    "named": false
+  },
+  {
     "type": "preprocessor_line",
     "named": true,
     "extra": true
@@ -2862,6 +3020,10 @@
   },
   {
     "type": "program",
+    "named": false
+  },
+  {
+    "type": "prototype",
     "named": false
   },
   {
@@ -2901,6 +3063,10 @@
     "named": false
   },
   {
+    "type": "record",
+    "named": false
+  },
+  {
     "type": "release",
     "named": false
   },
@@ -2910,6 +3076,10 @@
   },
   {
     "type": "rename_file",
+    "named": false
+  },
+  {
+    "type": "replay",
     "named": false
   },
   {
@@ -2949,11 +3119,23 @@
     "named": false
   },
   {
+    "type": "save",
+    "named": false
+  },
+  {
+    "type": "scan",
+    "named": false
+  },
+  {
     "type": "second",
     "named": false
   },
   {
     "type": "seconds",
+    "named": false
+  },
+  {
+    "type": "segment",
     "named": false
   },
   {
@@ -2986,6 +3168,10 @@
   },
   {
     "type": "setup",
+    "named": false
+  },
+  {
+    "type": "share",
     "named": false
   },
   {
@@ -3061,6 +3247,10 @@
     "named": false
   },
   {
+    "type": "test",
+    "named": false
+  },
+  {
     "type": "thread",
     "named": false
   },
@@ -3086,6 +3276,10 @@
   },
   {
     "type": "transaction",
+    "named": false
+  },
+  {
+    "type": "transmission",
     "named": false
   },
   {

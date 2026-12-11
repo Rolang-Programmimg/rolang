@@ -1,0 +1,106 @@
+// flipper_zero.ro -- Flipper Zero in English (flipper mod).
+// Simulated device model on the host (like the esp32 mod): signals
+// are synthetic lab test signals, nothing is really transmitted.
+// Run it with: rolang run examples/flipper_zero.ro
+rolang::mod::<flipper>
+rolang::import::<quickprt>
+
+stack->main() {
+    flipper {
+        listen for subghz signal as heard;
+        prt_("heard={}", heard);
+        analyze wireless signal as report;
+        prt_("analysis={}", report);
+        record subghz signal as recorded;
+        prt_("recorded={}", recorded);
+        replay subghz signal recorded;
+        create garage test signal as garage_sig;
+        test garage door signal garage_sig as garage_ok;
+        prt_("garage test={}", garage_ok);
+        create gate test signal as gate_sig;
+        test gate signal gate_sig as gate_ok;
+        prt_("gate test={}", gate_ok);
+        set subghz frequency to 433920000;
+        read subghz frequency as freq;
+        prt_("freq={}", freq);
+        read rfid card as uid;
+        prt_("rfid={}", uid);
+        emulate rfid card uid;
+        write rfid "04:11:22:33" to blank card;
+        read rfid card as uid2;
+        prt_("rfid written={}", uid2);
+        read nfc tag as nfc_data;
+        prt_("nfc={}", nfc_data);
+        emulate nfc tag nfc_data;
+        write nfc "tag-data-1" to blank tag;
+        analyze mifare card as mifare_report;
+        prt_("mifare={}", mifare_report);
+        read infrared signal as ir_heard;
+        record infrared signal as ir_recorded;
+        prt_("ir {} {}", ir_heard, ir_recorded);
+        send universal remote "power" to tv;
+        control air conditioner at 22 degrees;
+        read ibutton as ibutton_id;
+        emulate ibutton ibutton_id;
+        prt_("ibutton={}", ibutton_id);
+        emulate usb keyboard typing "hello lab";
+        test badusb script "STRING hello\nENTER" as badusb_report;
+        prt_("badusb={}", badusb_report);
+        automate usb task "open editor" as usb_report;
+        prt_("usb={}", usb_report);
+        scan for bluetooth devices as ble_devices;
+        connect bluetooth device "FLIPPER-TEST";
+        send bluetooth "hello ble" to device;
+        read bluetooth message as ble_msg;
+        prt_("ble {} {}", ble_devices, ble_msg);
+        pin 3 as output;
+        led on pin 3;
+        read pin 3 as pin_level;
+        pwm pin 5 duty 128;
+        set analog pin 34 to 3000;
+        measure voltage on pin 34 as volts;
+        measure resistance on pin 3 as ohms;
+        read sensor "temperature" as temp;
+        prt_("gpio {} volts={} ohms={} temp={}", pin_level, volts, ohms, temp);
+        serial begin 115200;
+        serial print "uart hello";
+        i2c begin;
+        i2c send to 60 "ping";
+        i2c receive from 60 as i2c_data;
+        spi begin;
+        spi send "loopback";
+        spi receive as spi_data;
+        prt_("i2c={} spi={}", i2c_data, spi_data);
+        run hardware debug as debug_report;
+        prt_("debug={}", debug_report);
+        make custom app "hello" as app;
+        run custom app app as app_result;
+        prt_("app={}", app_result);
+        experiment with firmware "blink" as fw_report;
+        prt_("firmware experiment={}", fw_report);
+        install custom firmware "custom.fuf";
+        prototype circuit "led-matrix" as proto_report;
+        prt_("prototype={}", proto_report);
+        experiment with microcontroller "blink" as micro_report;
+        prt_("micro={}", micro_report);
+        create game "snake" as game;
+        play game game as score;
+        prt_("game score={}", score);
+        save data "lab notes" to file "notes.txt";
+        read data from file "notes.txt" as saved;
+        list data files as files;
+        prt_("saved={} files={}", saved, files);
+        delete data file "notes.txt";
+        run automation "morning" as auto_report;
+        prt_("automation={}", auto_report);
+        test access control with card uid as access_ok;
+        analyze access control as access_report;
+        prt_("access {} {}", access_ok, access_report);
+        transmission count as txs;
+        prt_("transmissions={}", txs);
+        wait 1 milliseconds;
+      }
+    }
+    prt_("flipper zero tour done");
+  }
+}

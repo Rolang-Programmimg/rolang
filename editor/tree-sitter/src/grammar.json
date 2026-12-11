@@ -1388,6 +1388,14 @@
         },
         {
           "type": "SYMBOL",
+          "name": "flipper_op"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "flipper_statement"
+        },
+        {
+          "type": "SYMBOL",
           "name": "code_block"
         },
         {
@@ -1886,218 +1894,19 @@
       ]
     },
     "sleep_op": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "STRING",
-          "value": "sleep"
-        },
-        {
-          "type": "REPEAT",
-          "content": {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "SYMBOL",
-                "name": "identifier"
-              },
-              {
-                "type": "SYMBOL",
-                "name": "string_literal"
-              },
-              {
-                "type": "SYMBOL",
-                "name": "number_literal"
-              },
-              {
-                "type": "SYMBOL",
-                "name": "float_literal"
-              },
-              {
-                "type": "SYMBOL",
-                "name": "char_literal"
-              },
-              {
-                "type": "STRING",
-                "value": "("
-              },
-              {
-                "type": "STRING",
-                "value": ")"
-              },
-              {
-                "type": "STRING",
-                "value": "+"
-              },
-              {
-                "type": "STRING",
-                "value": "-"
-              },
-              {
-                "type": "STRING",
-                "value": "*"
-              },
-              {
-                "type": "STRING",
-                "value": "/"
-              },
-              {
-                "type": "STRING",
-                "value": "%"
-              },
-              {
-                "type": "STRING",
-                "value": "="
-              },
-              {
-                "type": "STRING",
-                "value": ","
-              },
-              {
-                "type": "STRING",
-                "value": "."
-              },
-              {
-                "type": "STRING",
-                "value": ":"
-              },
-              {
-                "type": "STRING",
-                "value": "!"
-              },
-              {
-                "type": "STRING",
-                "value": "&"
-              },
-              {
-                "type": "STRING",
-                "value": "|"
-              },
-              {
-                "type": "STRING",
-                "value": ".."
-              },
-              {
-                "type": "STRING",
-                "value": "->"
-              },
-              {
-                "type": "STRING",
-                "value": "=="
-              },
-              {
-                "type": "STRING",
-                "value": "!="
-              },
-              {
-                "type": "STRING",
-                "value": "<="
-              },
-              {
-                "type": "STRING",
-                "value": ">="
-              },
-              {
-                "type": "STRING",
-                "value": "&&"
-              },
-              {
-                "type": "STRING",
-                "value": "||"
-              }
-            ]
-          }
-        },
-        {
-          "type": "STRING",
-          "value": ";"
-        }
-      ]
-    },
-    "esp_op": {
-      "type": "CHOICE",
-      "members": [
-        {
-          "type": "SEQ",
-          "members": [
-            {
-              "type": "CHOICE",
-              "members": [
-                {
-                  "type": "STRING",
-                  "value": "pin"
-                },
-                {
-                  "type": "STRING",
-                  "value": "led"
-                },
-                {
-                  "type": "STRING",
-                  "value": "read"
-                },
-                {
-                  "type": "STRING",
-                  "value": "pwm"
-                },
-                {
-                  "type": "STRING",
-                  "value": "touch"
-                },
-                {
-                  "type": "STRING",
-                  "value": "release"
-                },
-                {
-                  "type": "STRING",
-                  "value": "wait"
-                },
-                {
-                  "type": "STRING",
-                  "value": "deep"
-                },
-                {
-                  "type": "STRING",
-                  "value": "restart"
-                },
-                {
-                  "type": "STRING",
-                  "value": "watchdog"
-                },
-                {
-                  "type": "STRING",
-                  "value": "serial"
-                },
-                {
-                  "type": "STRING",
-                  "value": "i2c"
-                },
-                {
-                  "type": "STRING",
-                  "value": "spi"
-                },
-                {
-                  "type": "STRING",
-                  "value": "wifi"
-                },
-                {
-                  "type": "STRING",
-                  "value": "bluetooth"
-                },
-                {
-                  "type": "STRING",
-                  "value": "simulate"
-                },
-                {
-                  "type": "STRING",
-                  "value": "camera"
-                },
-                {
-                  "type": "STRING",
-                  "value": "display"
-                }
-              ]
-            },
-            {
+      "type": "PREC",
+      "value": 10,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "sleep"
+          },
+          {
+            "type": "PREC",
+            "value": 10,
+            "content": {
               "type": "REPEAT",
               "content": {
                 "type": "CHOICE",
@@ -2211,6 +2020,217 @@
                     "value": "||"
                   }
                 ]
+              }
+            }
+          },
+          {
+            "type": "STRING",
+            "value": ";"
+          }
+        ]
+      }
+    },
+    "esp_op": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "pin"
+                },
+                {
+                  "type": "STRING",
+                  "value": "led"
+                },
+                {
+                  "type": "STRING",
+                  "value": "read"
+                },
+                {
+                  "type": "STRING",
+                  "value": "pwm"
+                },
+                {
+                  "type": "STRING",
+                  "value": "touch"
+                },
+                {
+                  "type": "STRING",
+                  "value": "release"
+                },
+                {
+                  "type": "STRING",
+                  "value": "wait"
+                },
+                {
+                  "type": "STRING",
+                  "value": "deep"
+                },
+                {
+                  "type": "STRING",
+                  "value": "restart"
+                },
+                {
+                  "type": "STRING",
+                  "value": "watchdog"
+                },
+                {
+                  "type": "STRING",
+                  "value": "serial"
+                },
+                {
+                  "type": "STRING",
+                  "value": "i2c"
+                },
+                {
+                  "type": "STRING",
+                  "value": "spi"
+                },
+                {
+                  "type": "STRING",
+                  "value": "wifi"
+                },
+                {
+                  "type": "STRING",
+                  "value": "bluetooth"
+                },
+                {
+                  "type": "STRING",
+                  "value": "simulate"
+                },
+                {
+                  "type": "STRING",
+                  "value": "camera"
+                },
+                {
+                  "type": "STRING",
+                  "value": "display"
+                }
+              ]
+            },
+            {
+              "type": "PREC",
+              "value": 10,
+              "content": {
+                "type": "REPEAT",
+                "content": {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "identifier"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "string_literal"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "number_literal"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "float_literal"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "char_literal"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "("
+                    },
+                    {
+                      "type": "STRING",
+                      "value": ")"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "+"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "-"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "*"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "/"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "%"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "="
+                    },
+                    {
+                      "type": "STRING",
+                      "value": ","
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "."
+                    },
+                    {
+                      "type": "STRING",
+                      "value": ":"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "!"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "&"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "|"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": ".."
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "->"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "=="
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "!="
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "<="
+                    },
+                    {
+                      "type": "STRING",
+                      "value": ">="
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "&&"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "||"
+                    }
+                  ]
+                }
               }
             },
             {
@@ -4680,6 +4700,280 @@
           "value": ";"
         }
       ]
+    },
+    "flipper_statement": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "flipper"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "one"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "{"
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SYMBOL",
+            "name": "statement"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "}"
+        },
+        {
+          "type": "STRING",
+          "value": "}"
+        }
+      ]
+    },
+    "flipper_op": {
+      "type": "PREC",
+      "value": 3,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "listen"
+              },
+              {
+                "type": "STRING",
+                "value": "analyze"
+              },
+              {
+                "type": "STRING",
+                "value": "record"
+              },
+              {
+                "type": "STRING",
+                "value": "replay"
+              },
+              {
+                "type": "STRING",
+                "value": "create"
+              },
+              {
+                "type": "STRING",
+                "value": "test"
+              },
+              {
+                "type": "STRING",
+                "value": "emulate"
+              },
+              {
+                "type": "STRING",
+                "value": "write"
+              },
+              {
+                "type": "STRING",
+                "value": "send"
+              },
+              {
+                "type": "STRING",
+                "value": "control"
+              },
+              {
+                "type": "STRING",
+                "value": "run"
+              },
+              {
+                "type": "STRING",
+                "value": "automate"
+              },
+              {
+                "type": "STRING",
+                "value": "scan"
+              },
+              {
+                "type": "STRING",
+                "value": "connect"
+              },
+              {
+                "type": "STRING",
+                "value": "capture"
+              },
+              {
+                "type": "STRING",
+                "value": "inject"
+              },
+              {
+                "type": "STRING",
+                "value": "discover"
+              },
+              {
+                "type": "STRING",
+                "value": "detect"
+              },
+              {
+                "type": "STRING",
+                "value": "map"
+              },
+              {
+                "type": "STRING",
+                "value": "monitor"
+              },
+              {
+                "type": "STRING",
+                "value": "configure"
+              },
+              {
+                "type": "STRING",
+                "value": "enable"
+              },
+              {
+                "type": "STRING",
+                "value": "add"
+              },
+              {
+                "type": "STRING",
+                "value": "segment"
+              },
+              {
+                "type": "STRING",
+                "value": "set"
+              },
+              {
+                "type": "STRING",
+                "value": "read"
+              },
+              {
+                "type": "STRING",
+                "value": "measure"
+              },
+              {
+                "type": "STRING",
+                "value": "make"
+              },
+              {
+                "type": "STRING",
+                "value": "install"
+              },
+              {
+                "type": "STRING",
+                "value": "experiment"
+              },
+              {
+                "type": "STRING",
+                "value": "prototype"
+              },
+              {
+                "type": "STRING",
+                "value": "list"
+              },
+              {
+                "type": "STRING",
+                "value": "save"
+              },
+              {
+                "type": "STRING",
+                "value": "delete"
+              },
+              {
+                "type": "STRING",
+                "value": "play"
+              },
+              {
+                "type": "STRING",
+                "value": "open"
+              },
+              {
+                "type": "STRING",
+                "value": "mount"
+              },
+              {
+                "type": "STRING",
+                "value": "load"
+              },
+              {
+                "type": "STRING",
+                "value": "transmission"
+              },
+              {
+                "type": "STRING",
+                "value": "compile"
+              },
+              {
+                "type": "STRING",
+                "value": "ethernet"
+              },
+              {
+                "type": "STRING",
+                "value": "share"
+              }
+            ]
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "identifier"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "string_literal"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "number_literal"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "float_literal"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "char_literal"
+                },
+                {
+                  "type": "STRING",
+                  "value": "+="
+                },
+                {
+                  "type": "STRING",
+                  "value": "-="
+                },
+                {
+                  "type": "STRING",
+                  "value": "*="
+                },
+                {
+                  "type": "STRING",
+                  "value": "/="
+                },
+                {
+                  "type": "STRING",
+                  "value": "%="
+                }
+              ]
+            }
+          },
+          {
+            "type": "STRING",
+            "value": ";"
+          }
+        ]
+      }
     },
     "json_literal": {
       "type": "SEQ",
@@ -7429,6 +7723,7 @@
       "json_op",
       "conc_op",
       "time_op",
+      "flipper_op",
       "expression_statement"
     ],
     [
@@ -7478,6 +7773,88 @@
     [
       "json_op",
       "conc_op"
+    ],
+    [
+      "flipper_op",
+      "expression_statement"
+    ],
+    [
+      "flipper_op",
+      "esp_op"
+    ],
+    [
+      "flipper_op",
+      "socket_send"
+    ],
+    [
+      "flipper_op",
+      "primary_expression"
+    ],
+    [
+      "flipper_op",
+      "postfix_expression"
+    ],
+    [
+      "flipper_op",
+      "json_op"
+    ],
+    [
+      "flipper_op",
+      "sleep_op"
+    ],
+    [
+      "flipper_op",
+      "conc_op"
+    ],
+    [
+      "flipper_op",
+      "time_op"
+    ],
+    [
+      "flipper_op",
+      "sys_op"
+    ],
+    [
+      "flipper_op",
+      "sql_op"
+    ],
+    [
+      "flipper_op",
+      "fs_op"
+    ],
+    [
+      "flipper_op",
+      "ai_op"
+    ],
+    [
+      "flipper_op",
+      "json_op",
+      "sleep_op"
+    ],
+    [
+      "flipper_op",
+      "json_op",
+      "esp_op"
+    ],
+    [
+      "esp_op",
+      "json_op",
+      "conc_op",
+      "flipper_op"
+    ],
+    [
+      "esp_op",
+      "json_op",
+      "conc_op"
+    ],
+    [
+      "sys_op",
+      "conc_op",
+      "flipper_op"
+    ],
+    [
+      "hash_op",
+      "flipper_op"
     ],
     [
       "json_op",

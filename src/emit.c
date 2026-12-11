@@ -45,6 +45,8 @@ typedef struct {
     int sock_ids[16];
     int sock_depth;
     char *esp_handles[16];      /* stack of RoEsp var names (esp32 ops) */
+    char *flip_handles[16];     /* stack of RoFlip var names (flipper ops) */
+    int flip_depth;
     int esp_ids[16];
     int esp_depth;
     const char *cur_ret_type;
@@ -1531,6 +1533,7 @@ static char *em_infer_call_type(Expr *e) {
         sprintf(out, "Result[unknown,%s]", e->name + 4);
         return out;
     }
+    if (strcmp(e->name, "name_and_start_wifi") == 0 || strcmp(e->name, "name_and_start_blues") == 0) return xstrdup("bool");
     if (strcmp(e->name, "hostname") == 0) return xstrdup("string");
     if (is_io_builtin(e->name)) {
         if (strcmp(e->name, "readln") == 0) return xstrdup("string");
@@ -4054,6 +4057,12 @@ static void em_expr_raw(Expr *e, const char *expected) {
                 fputs(" })", g_em->out);
                 return;
             }
+            if (strcmp(e->name, "name_and_start_wifi") == 0 || strcmp(e->name, "name_and_start_blues") == 0) {
+                fputs(strcmp(e->name, "name_and_start_wifi") == 0 ? "ro_name_and_start_wifi(" : "ro_name_and_start_blues(", g_em->out);
+                if (e->argc > 0) em_expr(e->args[0], "string");
+                fputc(')', g_em->out);
+                return;
+            }
             if (strcmp(e->name, "hostname") == 0) {
                 fputs("ro_hostname()", g_em->out);
                 return;
@@ -4858,10 +4867,21 @@ static void em_stmt(Stmt *s) {
                 g_em->esp_ids[g_em->esp_depth] = eid;
                 g_em->esp_depth++;
             }
+            if (s->dev_kind >= 4) {
+                char fname[64];
+                snprintf(fname, sizeof fname, "ro_flip%d", eid);
+                em_ind(g_em->indent);
+                fprintf(g_em->out, "RoFlip %s = {0}; ro_flip_reset(&%s, %d);\n", fname, fname, s->dev_kind);
+                if (g_em->flip_depth < 16) {
+                    g_em->flip_handles[g_em->flip_depth] = xstrdup(fname);
+                    g_em->flip_depth++;
+                }
+            }
             em_var_push_scope();
             em_stmt(s->body);
             em_var_pop_scope();
             if (g_em->esp_depth > 0) g_em->esp_depth--;
+            if (s->dev_kind >= 4 && g_em->flip_depth > 0) g_em->flip_depth--;
             em_ind(g_em->indent);
             fprintf(g_em->out, "ro_esp_end%d: ; }\n", eid);
             g_em->indent--;
@@ -4881,6 +4901,72 @@ static void em_stmt(Stmt *s) {
             g_em->indent--;
             em_ind(g_em->indent);
             fputs("} }\n", g_em->out);
+            return;
+        }
+        case ST_FLIPPER_OP: {
+            const char *fh = g_em->flip_depth > 0
+                ? g_em->flip_handles[g_em->flip_depth - 1] : "ro_flip_none";
+            const char *eh = g_em->esp_depth > 0
+                ? g_em->esp_handles[g_em->esp_depth - 1] : "ro_esp_none";
+            int rk = flip_result_kind(s->flip_op);
+            int okind = flip_operand_kind(s->flip_op);
+            em_ind(g_em->indent);
+            if (rk == FRK_STRING) {
+                fprintf(g_em->out, "char* v_%s = ro_flip_report(&%s, &%s, %d, %d, ",
+                        s->name, fh, eh, s->flip_op, s->esp_arg);
+            } else if (rk == FRK_I64) {
+                fprintf(g_em->out, "int64_t v_%s = ro_flip_int_value(&%s, &%s, %d, %d, ",
+                        s->name, fh, eh, s->flip_op, s->esp_arg);
+            } else if (rk == FRK_F64) {
+                fprintf(g_em->out, "double v_%s = ro_flip_float_value(&%s, &%s, %d, %d, ",
+                        s->name, fh, eh, s->flip_op, s->esp_arg);
+            } else if (rk == FRK_BOOL) {
+                fprintf(g_em->out, "_Bool v_%s = (_Bool)ro_flip_bool_value(&%s, &%s, %d, %d, ",
+                        s->name, fh, eh, s->flip_op, s->esp_arg);
+            } else if (rk == FRK_LIST) {
+                em_emit_struct_for("[string]");
+                fprintf(g_em->out, "struct Arr_string* v_%s = ro_flip_list_values(&%s, %d);\n",
+                        s->name, fh, s->flip_op);
+                em_var_declare_mut(s->name, "[string]", 1);
+                { char vb[512]; snprintf(vb, sizeof vb, "v_%s", s->name); em_owned_add_force(vb, "[string]", 1); }
+                return;
+            } else {
+                fprintf(g_em->out, "ro_flip_act(&%s, &%s, %d, %d, ", fh, eh, s->flip_op, s->esp_arg);
+            }
+            if (okind == FOK_STR1 || okind == FOK_STR2) {
+                fputc('(', g_em->out);
+                em_expr(s->expr, "string");
+                fputc(')', g_em->out);
+            } else {
+                fputs("NULL", g_em->out);
+            }
+            fputs(", ", g_em->out);
+            if (okind == FOK_STR2) {
+                fputc('(', g_em->out);
+                em_expr(s->expr2, "string");
+                fputc(')', g_em->out);
+            } else {
+                fputs("NULL", g_em->out);
+            }
+            fputs(", ", g_em->out);
+            if (okind == FOK_INT1) {
+                fputs("(int64_t)(", g_em->out);
+                em_expr(s->expr, "i64");
+                fputc(')', g_em->out);
+            } else {
+                fputs("0", g_em->out);
+            }
+            fputs(");\n", g_em->out);
+            if (rk == FRK_STRING) {
+                em_var_declare_mut(s->name, "string", 1);
+                { char vb[512]; snprintf(vb, sizeof vb, "v_%s", s->name); em_owned_add_force(vb, "string", 1); }
+            } else if (rk == FRK_I64) {
+                em_var_declare_mut(s->name, "i64", 1);
+            } else if (rk == FRK_F64) {
+                em_var_declare_mut(s->name, "f64", 1);
+            } else if (rk == FRK_BOOL) {
+                em_var_declare_mut(s->name, "bool", 1);
+            }
             return;
         }
         case ST_ESP_OP: {
@@ -8432,6 +8518,59 @@ static void em_globals_init(Program *prog) {
 /* Runtime prelude (generated C)                                       */
 /* ------------------------------------------------------------------ */
 
+static const char EM_WIRELESS_PRELUDE[] =
+"#if defined(__linux__)\n"
+"static int ro_wireless_run(char *const argv[]) {\n"
+"    pid_t pid = fork();\n"
+"    if (pid == 0) { execvp(argv[0], argv); _exit(127); }\n"
+"    if (pid < 0) return 127;\n"
+"    int st = 0;\n"
+"    while (waitpid(pid, &st, 0) < 0) if (errno != EINTR) return 127;\n"
+"    if (WIFEXITED(st)) return WEXITSTATUS(st);\n"
+"    if (WIFSIGNALED(st)) return 128 + WTERMSIG(st);\n"
+"    return 127;\n"
+"}\n"
+"#endif\n"
+"static int ro_wireless_name_ok(const char *name, size_t max_bytes) {\n"
+"    if (!name) return 0;\n"
+"    size_t len = strlen(name);\n"
+"    if (len == 0 || len > max_bytes) return 0;\n"
+"    for (size_t i = 0; i < len; i++) { unsigned char c = (unsigned char)name[i]; if (c < 0x20 || c == 0x7f) return 0; }\n"
+"    return 1;\n"
+"}\n"
+"static int ro_name_and_start_wifi(const char *name) {\n"
+"    if (!ro_wireless_name_ok(name, 32)) { fprintf(stderr, \"name_and_start_wifi: invalid name '%s' (1-32 bytes, no control characters)\\n\", name ? name : \"\"); return 0; }\n"
+"#if defined(__linux__)\n"
+"    char *del[] = {\"nmcli\", \"connection\", \"delete\", \"id\", \"rolang-hotspot\", NULL};\n"
+"    char *add[] = {\"nmcli\", \"connection\", \"add\", \"type\", \"wifi\", \"con-name\", \"rolang-hotspot\", \"ssid\", (char *)name, \"mode\", \"ap\", \"ipv4.method\", \"shared\", \"ipv6.method\", \"disabled\", NULL};\n"
+"    char *up[] = {\"nmcli\", \"connection\", \"up\", \"rolang-hotspot\", NULL};\n"
+"    (void)ro_wireless_run(del);\n"
+"    int ok = ro_wireless_run(add) == 0 && ro_wireless_run(up) == 0;\n"
+"    if (!ok) fprintf(stderr, \"name_and_start_wifi: could not start hotspot '%s' (NetworkManager, a Wi-Fi adapter with AP mode, and permission to manage connections are required)\\n\", name);\n"
+"    return ok;\n"
+"#else\n"
+"    fprintf(stderr, \"name_and_start_wifi: starting a Wi-Fi hotspot is only supported on Linux for now\\n\");\n"
+"    (void)name;\n"
+"    return 0;\n"
+"#endif\n"
+"}\n"
+"static int ro_name_and_start_blues(const char *name) {\n"
+"    if (!ro_wireless_name_ok(name, 248)) { fprintf(stderr, \"name_and_start_blues: invalid name '%s' (1-248 bytes, no control characters)\\n\", name ? name : \"\"); return 0; }\n"
+"#if defined(__linux__)\n"
+"    char *power[] = {\"bluetoothctl\", \"power\", \"on\", NULL};\n"
+"    char *alias[] = {\"bluetoothctl\", \"system-alias\", (char *)name, NULL};\n"
+"    char *disc[] = {\"bluetoothctl\", \"discoverable\", \"on\", NULL};\n"
+"    char *pair[] = {\"bluetoothctl\", \"pairable\", \"on\", NULL};\n"
+"    int ok = ro_wireless_run(power) == 0 && ro_wireless_run(alias) == 0 && ro_wireless_run(disc) == 0 && ro_wireless_run(pair) == 0;\n"
+"    if (!ok) fprintf(stderr, \"name_and_start_blues: could not start Bluetooth as '%s' (BlueZ and a Bluetooth adapter are required)\\n\", name);\n"
+"    return ok;\n"
+"#else\n"
+"    fprintf(stderr, \"name_and_start_blues: starting Bluetooth is only supported on Linux for now\\n\");\n"
+"    (void)name;\n"
+"    return 0;\n"
+"#endif\n"
+"}\n";
+
 static const char *EM_PRELUDE_HEAD =
 "/* Generated by the RoLang compiler (rolang compile). Do not edit. */\n"
 "#define _GNU_SOURCE\n"
@@ -9152,6 +9291,7 @@ static const char EM_ESP_PRELUDE[] =
 "    const char *what = \"ESP32 has pins 0-39\";\n"
 "    if (r->device == 2) { hi = 19; what = \"Arduino pins are 0-19\"; }\n"
 "    else if (r->device == 3) { hi = 27; what = \"Raspberry Pi GPIO pins are 0-27\"; }\n"
+"    else if (r->device >= 4) { what = \"Flipper pins are 0-39\"; }\n"
 "    if (pin < 0 || pin > hi) {\n"
 "        char buf[160];\n"
 "        snprintf(buf, sizeof buf, \"pin %lld is out of range (%s)\",\n"
@@ -12216,12 +12356,546 @@ static const char EM_TIME_PRELUDE[] =
 "}\n"
 ;
 
+static const char EM_FLIP_PRELUDE[] =
+"/* ---- Flipper mod (flipper mod; mirrors the generated-C runtime\n"
+" * in emit.c: simulated Flipper Zero / Flipper One hardware on the\n"
+" * host, identical defaults, formats and errors) ------------------- */\n"
+"typedef struct {\n"
+"    int device;                 /* 4 flipper zero, 5 flipper one */\n"
+"    int64_t subghz_freq;\n"
+"    int subghz_counter;\n"
+"    int ir_cmd;\n"
+"    int tx_count;\n"
+"    int terminal_open;\n"
+"    double power_w;\n"
+"    char *last_subghz, *last_ir, *last_rfid, *last_nfc, *last_ibutton;\n"
+"    char *last_ble, *bt_device, *wifi_ssid, *wifi_band, *last_capture;\n"
+"    char *gateway, *ssh_host, *firmware, *hotspot;\n"
+"    char *store_names[64];\n"
+"    char *store_data[64];\n"
+"    int store_n;\n"
+"} RoFlip;\n"
+"struct RoFlipStrList { char **elems; int64_t count, cap; int64_t refcount; };\n"
+"enum FlipOp {\n"
+"    FLIP_SUBGHZ_LISTEN, FLIP_ANALYZE_WIRELESS, FLIP_RECORD_SUBGHZ,\n"
+"    FLIP_REPLAY_SUBGHZ, FLIP_SET_FREQ, FLIP_READ_FREQ, FLIP_GARAGE_SIGNAL,\n"
+"    FLIP_TEST_GARAGE, FLIP_GATE_SIGNAL, FLIP_TEST_GATE, FLIP_READ_RFID,\n"
+"    FLIP_EMULATE_RFID, FLIP_WRITE_RFID, FLIP_READ_NFC, FLIP_EMULATE_NFC,\n"
+"    FLIP_WRITE_NFC, FLIP_ANALYZE_MIFARE, FLIP_READ_IR, FLIP_RECORD_IR,\n"
+"    FLIP_IR_TV, FLIP_IR_AC, FLIP_READ_IBUTTON, FLIP_EMULATE_IBUTTON,\n"
+"    FLIP_USB_KEYBOARD, FLIP_BADUSB_TEST, FLIP_USB_AUTOMATION,\n"
+"    FLIP_BOTH_START,\n"
+"    FLIP_BLE_SCAN, FLIP_BLE_CONNECT, FLIP_BLE_SEND, FLIP_BLE_READ,\n"
+"    FLIP_MEASURE_VOLTAGE, FLIP_MEASURE_RESISTANCE, FLIP_SENSOR_READ,\n"
+"    FLIP_DEBUG, FLIP_BUILD_APP, FLIP_RUN_APP, FLIP_FIRMWARE_EXP,\n"
+"    FLIP_INSTALL_FIRMWARE, FLIP_PROTOTYPE, FLIP_MICRO_EXP, FLIP_CREATE_GAME,\n"
+"    FLIP_PLAY_GAME, FLIP_STORAGE_SAVE, FLIP_STORAGE_READ, FLIP_STORAGE_DELETE,\n"
+"    FLIP_STORAGE_LIST, FLIP_AUTOMATION, FLIP_ACCESS_TEST, FLIP_ACCESS_ANALYZE,\n"
+"    FLIP_TX_COUNT,\n"
+"    FLIP_ONE_START,\n"
+"    FLIP_TERM_OPEN, FLIP_TERM_RUN, FLIP_SSH_CONNECT, FLIP_SSH_RUN,\n"
+"    FLIP_LINUX_RUN, FLIP_WRITE_PROGRAM, FLIP_COMPILE_PROGRAM, FLIP_RUN_PROGRAM,\n"
+"    FLIP_WIFI_SCAN, FLIP_WIFI_CONNECT, FLIP_WIFI_BAND_SET, FLIP_WIFI_BAND_READ,\n"
+"    FLIP_WIFI_MONITOR, FLIP_WIFI_CAPTURE, FLIP_PACKET_ANALYZE, FLIP_PACKET_INJECT,\n"
+"    FLIP_ETH_CONNECT, FLIP_ETH_SPEED, FLIP_NET_DISCOVER, FLIP_NET_SCAN,\n"
+"    FLIP_PORT_SCAN, FLIP_SERVICE_DETECT, FLIP_NET_MAP, FLIP_NET_TRAFFIC,\n"
+"    FLIP_PCAP_CAPTURE, FLIP_PCAP_ANALYZE, FLIP_DNS, FLIP_DHCP, FLIP_FIREWALL,\n"
+"    FLIP_NAT, FLIP_ROUTE, FLIP_BRIDGE, FLIP_GATEWAY_SET, FLIP_HOTSPOT,\n"
+"    FLIP_ICS, FLIP_VPN_CONNECT, FLIP_LOADBALANCE, FLIP_FAILOVER, FLIP_SEGMENT,\n"
+"    FLIP_INTRUSION, FLIP_DEFENSIVE, FLIP_USB_NETWORK, FLIP_USB_SERIAL_OPEN,\n"
+"    FLIP_USB_SERIAL_SEND, FLIP_USB_STORAGE, FLIP_M2, FLIP_SDR, FLIP_CELLULAR,\n"
+"    FLIP_SATELLITE, FLIP_NVME, FLIP_AI_ACCEL, FLIP_BUILD_LINUX, FLIP_DRIVER,\n"
+"    FLIP_DESKTOP, FLIP_MONITOR, FLIP_KEYBOARD, FLIP_MOUSE, FLIP_KODI,\n"
+"    FLIP_PLEX, FLIP_POWER\n"
+"};\n"
+"\n"
+"\n"
+"static _Noreturn void ro_flip_die(const char *kind, const char *msg) {\n"
+"    int code = strcmp(kind, \"range\") == 0 ? 5 : 10;\n"
+"    fprintf(stderr, \"error[%s]: %s\\n\", kind, msg);\n"
+"    exit(code);\n"
+"}\n"
+"\n"
+"static char *ro_flip_fmt(const char *fmt, ...) {\n"
+"    char buf[1024];\n"
+"    va_list ap;\n"
+"    va_start(ap, fmt);\n"
+"    vsnprintf(buf, sizeof buf, fmt, ap);\n"
+"    va_end(ap);\n"
+"    return xstrdup2(buf);\n"
+"}\n"
+"\n"
+"static uint64_t ro_flip_hash(const char *s) {\n"
+"    uint64_t h = 5381;\n"
+"    for (const unsigned char *p = (const unsigned char *)(s ? s : \"\"); *p; p++)\n"
+"        h = h * 33 + *p;\n"
+"    return h;\n"
+"}\n"
+"\n"
+"static void ro_flip_free_fields(RoFlip *r) {\n"
+"    free(r->last_subghz); free(r->last_ir); free(r->last_rfid);\n"
+"    free(r->last_nfc); free(r->last_ibutton); free(r->last_ble);\n"
+"    free(r->bt_device); free(r->wifi_ssid); free(r->wifi_band);\n"
+"    free(r->last_capture); free(r->gateway); free(r->ssh_host);\n"
+"    free(r->firmware); free(r->hotspot);\n"
+"    for (int i = 0; i < r->store_n; i++) {\n"
+"        free(r->store_names[i]);\n"
+"        free(r->store_data[i]);\n"
+"    }\n"
+"}\n"
+"\n"
+"static void ro_flip_reset(RoFlip *r, int device) {\n"
+"    ro_flip_free_fields(r);\n"
+"    memset(r, 0, sizeof *r);\n"
+"    r->device = device;\n"
+"    r->subghz_freq = 433920000;\n"
+"    r->subghz_counter = 7;\n"
+"    r->ir_cmd = 0x10;\n"
+"    r->power_w = 7.5;\n"
+"    r->last_subghz = xstrdup2(\"CAME 12-bit key=0x2A41 counter=7\");\n"
+"    r->last_ir = xstrdup2(\"NEC addr=0x20 cmd=0x10\");\n"
+"    r->last_rfid = xstrdup2(\"04:A3:5C:9E\");\n"
+"    r->last_nfc = xstrdup2(\"04:8B:22:C1\");\n"
+"    r->last_ibutton = xstrdup2(\"0123456789AB\");\n"
+"    r->last_ble = xstrdup2(\"hello\");\n"
+"    r->wifi_band = xstrdup2(\"2.4GHz\");\n"
+"    r->gateway = xstrdup2(\"192.168.1.1\");\n"
+"    r->ssh_host = xstrdup2(\"flipper.local\");\n"
+"}\n"
+"\n"
+"static const char *ro_flip_store_get(RoFlip *r, const char *name) {\n"
+"    for (int i = 0; i < r->store_n; i++)\n"
+"        if (strcmp(r->store_names[i], name) == 0) return r->store_data[i];\n"
+"    return NULL;\n"
+"}\n"
+"\n"
+"static void ro_flip_store_set(RoFlip *r, const char *name, const char *data) {\n"
+"    for (int i = 0; i < r->store_n; i++) {\n"
+"        if (strcmp(r->store_names[i], name) == 0) {\n"
+"            free(r->store_data[i]);\n"
+"            r->store_data[i] = xstrdup2(data ? data : \"\");\n"
+"            return;\n"
+"        }\n"
+"    }\n"
+"    if (r->store_n >= 64) ro_flip_die(\"state\", \"flipper storage is full\");\n"
+"    r->store_names[r->store_n] = xstrdup2(name ? name : \"\");\n"
+"    r->store_data[r->store_n] = xstrdup2(data ? data : \"\");\n"
+"    r->store_n++;\n"
+"}\n"
+"\n"
+"static void ro_flip_store_delete(RoFlip *r, const char *name) {\n"
+"    for (int i = 0; i < r->store_n; i++) {\n"
+"        if (strcmp(r->store_names[i], name) == 0) {\n"
+"            free(r->store_names[i]);\n"
+"            free(r->store_data[i]);\n"
+"            for (int k = i + 1; k < r->store_n; k++) {\n"
+"                r->store_names[k - 1] = r->store_names[k];\n"
+"                r->store_data[k - 1] = r->store_data[k];\n"
+"            }\n"
+"            r->store_n--;\n"
+"            return;\n"
+"        }\n"
+"    }\n"
+"    char buf[512];\n"
+"    snprintf(buf, sizeof buf, \"no such stored file \\\"%s\\\"\", name ? name : \"\");\n"
+"    ro_flip_die(\"range\", buf);\n"
+"}\n"
+"\n"
+"static int ro_flip_has_prefix(const char *s, const char *prefix) {\n"
+"    return s && strncmp(s, prefix, strlen(prefix)) == 0;\n"
+"}\n"
+"\n"
+"static int ro_flip_signal_known(const char *s, int gate) {\n"
+"    if (s && (ro_flip_has_prefix(s, \"CAME\") || ro_flip_has_prefix(s, \"Keeloq\"))) return 1;\n"
+"    if (s && ro_flip_has_prefix(s, \"Princeton\")) return gate ? 1 : 0;\n"
+"    return 0;\n"
+"}\n"
+"\n"
+"static void ro_flip_set_field(char **field, const char *value) {\n"
+"    free(*field);\n"
+"    *field = xstrdup2(value ? value : \"\");\n"
+"}\n"
+"\n"
+"static char *ro_flip_report_raw(RoFlip *r, RoEsp *ert, int op, int aux,\n"
+"                         const char *s1, const char *s2, int64_t i1) {\n"
+"    (void)ert;\n"
+"    (void)aux;\n"
+"    (void)s2;\n"
+"    (void)i1;\n"
+"    switch (op) {\n"
+"        case FLIP_SUBGHZ_LISTEN: return xstrdup2(r->last_subghz);\n"
+"        case FLIP_ANALYZE_WIRELESS: {\n"
+"            long long rssi = 50 + (long long)(ro_flip_hash(r->last_subghz) % 30);\n"
+"            return ro_flip_fmt(\"protocol=CAME freq=%lld rssi=-%lld dBm\",\n"
+"                            (long long)r->subghz_freq, rssi);\n"
+"        }\n"
+"        case FLIP_RECORD_SUBGHZ: {\n"
+"            r->subghz_counter++;\n"
+"            ro_flip_set_field(&r->last_subghz,\n"
+"                ro_flip_fmt(\"CAME 12-bit key=0x%04X counter=%d\",\n"
+"                         0x2A41 + r->subghz_counter, r->subghz_counter));\n"
+"            return xstrdup2(r->last_subghz);\n"
+"        }\n"
+"        case FLIP_GARAGE_SIGNAL: {\n"
+"            r->subghz_counter++;\n"
+"            return ro_flip_fmt(\"CAME 12-bit key=0x%04X counter=%d\",\n"
+"                            0x2A41 + r->subghz_counter, r->subghz_counter);\n"
+"        }\n"
+"        case FLIP_GATE_SIGNAL: {\n"
+"            r->subghz_counter++;\n"
+"            return ro_flip_fmt(\"Princeton key=0x%05X counter=%d\",\n"
+"                            0x1A2B3 + r->subghz_counter, r->subghz_counter);\n"
+"        }\n"
+"        case FLIP_READ_RFID: return xstrdup2(r->last_rfid);\n"
+"        case FLIP_READ_NFC: return xstrdup2(r->last_nfc);\n"
+"        case FLIP_ANALYZE_MIFARE:\n"
+"            return ro_flip_fmt(\"MIFARE Classic 1K uid=%s sectors=16\", r->last_nfc);\n"
+"        case FLIP_READ_IR: return xstrdup2(r->last_ir);\n"
+"        case FLIP_RECORD_IR: {\n"
+"            r->ir_cmd = (r->ir_cmd + 1) & 0xFF;\n"
+"            ro_flip_set_field(&r->last_ir,\n"
+"                           ro_flip_fmt(\"NEC addr=0x20 cmd=0x%02X\", r->ir_cmd));\n"
+"            return xstrdup2(r->last_ir);\n"
+"        }\n"
+"        case FLIP_READ_IBUTTON: return xstrdup2(r->last_ibutton);\n"
+"        case FLIP_BADUSB_TEST: {\n"
+"            int lines = 1;\n"
+"            for (const char *p = s1 ? s1 : \"\"; *p; p++) if (*p == '\\n') lines++;\n"
+"            return ro_flip_fmt(\"simulated %d line(s), 0 keys sent\", lines);\n"
+"        }\n"
+"        case FLIP_USB_AUTOMATION:\n"
+"            return ro_flip_fmt(\"usb task \\\"%s\\\" simulated\", s1 ? s1 : \"\");\n"
+"        case FLIP_BLE_READ: return xstrdup2(r->last_ble);\n"
+"        case FLIP_DEBUG:\n"
+"            return ro_flip_fmt(\"hardware debug report: storage=%d files, tx=%d\",\n"
+"                            r->store_n, r->tx_count);\n"
+"        case FLIP_BUILD_APP: {\n"
+"            char *data = ro_flip_fmt(\"binary:%s\", s1 ? s1 : \"\");\n"
+"            ro_flip_store_set(r, s1 ? s1 : \"\", data);\n"
+"            free(data);\n"
+"            return ro_flip_fmt(\"built %s\", s1 ? s1 : \"\");\n"
+"        }\n"
+"        case FLIP_RUN_APP: return ro_flip_fmt(\"ran %s\", s1 ? s1 : \"\");\n"
+"        case FLIP_FIRMWARE_EXP:\n"
+"            return ro_flip_fmt(\"firmware experiment %s loaded\", s1 ? s1 : \"\");\n"
+"        case FLIP_PROTOTYPE:\n"
+"            return ro_flip_fmt(\"prototype %s ready\", s1 ? s1 : \"\");\n"
+"        case FLIP_MICRO_EXP:\n"
+"            return ro_flip_fmt(\"microcontroller experiment %s running\", s1 ? s1 : \"\");\n"
+"        case FLIP_CREATE_GAME: {\n"
+"            char *key = ro_flip_fmt(\"game:%s\", s1 ? s1 : \"\");\n"
+"            ro_flip_store_set(r, key, s1 ? s1 : \"\");\n"
+"            free(key);\n"
+"            return xstrdup2(s1 ? s1 : \"\");\n"
+"        }\n"
+"        case FLIP_STORAGE_READ: {\n"
+"            const char *d = ro_flip_store_get(r, s1 ? s1 : \"\");\n"
+"            if (!d) {\n"
+"                char buf[512];\n"
+"                snprintf(buf, sizeof buf, \"no such stored file \\\"%s\\\"\", s1 ? s1 : \"\");\n"
+"                ro_flip_die(\"range\", buf);\n"
+"            }\n"
+"            return xstrdup2(d);\n"
+"        }\n"
+"        case FLIP_AUTOMATION:\n"
+"            return ro_flip_fmt(\"automation %s done\", s1 ? s1 : \"\");\n"
+"        case FLIP_ACCESS_ANALYZE:\n"
+"            return ro_flip_fmt(\"access control: rfid=%s nfc=%s ibutton=%s\",\n"
+"                            r->last_rfid, r->last_nfc, r->last_ibutton);\n"
+"        case FLIP_TERM_RUN: {\n"
+"            const char *cmd = s1 ? s1 : \"\";\n"
+"            if (strncmp(cmd, \"echo \", 5) == 0) return xstrdup2(cmd + 5);\n"
+"            if (strcmp(cmd, \"whoami\") == 0) return xstrdup2(\"flipper\");\n"
+"            if (strcmp(cmd, \"uname\") == 0) return xstrdup2(\"Linux\");\n"
+"            if (strcmp(cmd, \"pwd\") == 0) return xstrdup2(\"/home/flipper\");\n"
+"            if (strcmp(cmd, \"ls\") == 0) {\n"
+"                StrBuf sb = {0};\n"
+"                for (int i = 0; i < r->store_n; i++) {\n"
+"                    if (i) sb_putc(&sb, ',');\n"
+"                    sb_puts(&sb, r->store_names[i]);\n"
+"                }\n"
+"                return sb.buf ? sb.buf : xstrdup2(\"\");\n"
+"            }\n"
+"            return ro_flip_fmt(\"ran: %s\", cmd);\n"
+"        }\n"
+"        case FLIP_SSH_CONNECT: {\n"
+"            ro_flip_set_field(&r->ssh_host, s1 ? s1 : \"\");\n"
+"            return ro_flip_fmt(\"ssh:%s\", r->ssh_host);\n"
+"        }\n"
+"        case FLIP_SSH_RUN:\n"
+"            return ro_flip_fmt(\"%s ran: %s\", r->ssh_host ? r->ssh_host : \"flipper.local\",\n"
+"                            s1 ? s1 : \"\");\n"
+"        case FLIP_LINUX_RUN:\n"
+"            return ro_flip_fmt(\"ran linux app %s\", s1 ? s1 : \"\");\n"
+"        case FLIP_COMPILE_PROGRAM: {\n"
+"            const char *name = s1 ? s1 : \"\";\n"
+"            size_t n = strlen(name);\n"
+"            int ok = (n > 3 && strcmp(name + n - 3, \".py\") == 0) ||\n"
+"                     (n > 2 && strcmp(name + n - 2, \".c\") == 0) ||\n"
+"                     (n > 4 && strcmp(name + n - 4, \".cpp\") == 0) ||\n"
+"                     (n > 3 && strcmp(name + n - 3, \".rs\") == 0) ||\n"
+"                     (n > 3 && strcmp(name + n - 3, \".go\") == 0);\n"
+"            if (!ok) {\n"
+"                char buf[512];\n"
+"                snprintf(buf, sizeof buf, \"cannot compile \\\"%s\\\"\", name);\n"
+"                ro_flip_die(\"range\", buf);\n"
+"            }\n"
+"            return ro_flip_fmt(\"compiled %s\", name);\n"
+"        }\n"
+"        case FLIP_RUN_PROGRAM:\n"
+"            return ro_flip_fmt(\"ran %s\", s1 ? s1 : \"\");\n"
+"        case FLIP_WIFI_BAND_READ: return xstrdup2(r->wifi_band);\n"
+"        case FLIP_WIFI_MONITOR: {\n"
+"            long long clients = 2 + (long long)(ro_flip_hash(r->wifi_ssid ? r->wifi_ssid : \"\") % 3);\n"
+"            return ro_flip_fmt(\"wifi traffic: %lld clients\", clients);\n"
+"        }\n"
+"        case FLIP_WIFI_CAPTURE: {\n"
+"            ro_flip_set_field(&r->last_capture,\n"
+"                ro_flip_fmt(\"wifi capture: %lld packets\",\n"
+"                         100 + (long long)(ro_flip_hash(\"wifi\") % 900)));\n"
+"            return xstrdup2(r->last_capture);\n"
+"        }\n"
+"        case FLIP_PACKET_ANALYZE:\n"
+"            return ro_flip_fmt(\"packets analyzed: %s\", s1 ? s1 : \"\");\n"
+"        case FLIP_ETH_CONNECT: return xstrdup2(\"eth0 1000Mbps\");\n"
+"        case FLIP_NET_SCAN: return xstrdup2(\"network scan: 3 devices\");\n"
+"        case FLIP_NET_MAP: return xstrdup2(\"network map: gateway + 3 devices\");\n"
+"        case FLIP_NET_TRAFFIC: return xstrdup2(\"traffic: down 1200 kbps up 300 kbps\");\n"
+"        case FLIP_PCAP_CAPTURE: {\n"
+"            ro_flip_set_field(&r->last_capture,\n"
+"                ro_flip_fmt(\"pcap: %lld packets\", 250 + (long long)(ro_flip_hash(\"pcap\") % 750)));\n"
+"            return xstrdup2(r->last_capture);\n"
+"        }\n"
+"        case FLIP_PCAP_ANALYZE:\n"
+"            return ro_flip_fmt(\"pcap analyzed: %s\", s1 ? s1 : \"\");\n"
+"        case FLIP_DNS:\n"
+"            return ro_flip_fmt(\"%s -> 93.184.216.34\", s1 ? s1 : \"\");\n"
+"        case FLIP_DHCP:\n"
+"            return ro_flip_fmt(\"dhcp on %s: pool 192.168.1.100-200\", s1 ? s1 : \"\");\n"
+"        case FLIP_FIREWALL:\n"
+"            return ro_flip_fmt(\"firewall: %s\", s1 ? s1 : \"\");\n"
+"        case FLIP_NAT:\n"
+"            return ro_flip_fmt(\"nat on %s enabled\", s1 ? s1 : \"\");\n"
+"        case FLIP_ROUTE:\n"
+"            return ro_flip_fmt(\"route %s via %s\", s1 ? s1 : \"\", s2 ? s2 : \"\");\n"
+"        case FLIP_BRIDGE:\n"
+"            return ro_flip_fmt(\"bridge %s + %s\", s1 ? s1 : \"\", s2 ? s2 : \"\");\n"
+"        case FLIP_HOTSPOT: {\n"
+"            ro_flip_set_field(&r->wifi_ssid, s1 ? s1 : \"\");\n"
+"            ro_flip_set_field(&r->hotspot, s1 ? s1 : \"\");\n"
+"            return ro_flip_fmt(\"hotspot %s\", s1 ? s1 : \"\");\n"
+"        }\n"
+"        case FLIP_ICS: return xstrdup2(\"internet sharing on\");\n"
+"        case FLIP_VPN_CONNECT: {\n"
+"            const char *kind = aux == 1 ? \"openvpn\" : aux == 2 ? \"ikev2\" : \"wireguard\";\n"
+"            return ro_flip_fmt(\"%s tunnel to %s\", kind, s1 ? s1 : \"\");\n"
+"        }\n"
+"        case FLIP_LOADBALANCE: return xstrdup2(\"load balancing on\");\n"
+"        case FLIP_FAILOVER: return xstrdup2(\"network failover armed\");\n"
+"        case FLIP_SEGMENT:\n"
+"            return ro_flip_fmt(\"segment %s isolated\", s1 ? s1 : \"\");\n"
+"        case FLIP_INTRUSION: return xstrdup2(\"intrusion monitor: quiet\");\n"
+"        case FLIP_DEFENSIVE: return xstrdup2(\"defensive scan: clean\");\n"
+"        case FLIP_USB_NETWORK: return xstrdup2(\"usb networking on\");\n"
+"        case FLIP_USB_SERIAL_OPEN: return xstrdup2(\"usbserial0\");\n"
+"        case FLIP_USB_SERIAL_SEND:\n"
+"            return ro_flip_fmt(\"sent %d chars\", (int)strlen(s1 ? s1 : \"\"));\n"
+"        case FLIP_USB_STORAGE:\n"
+"            return ro_flip_fmt(\"usb storage emulated: %s\", s1 ? s1 : \"\");\n"
+"        case FLIP_M2: return xstrdup2(\"m2: nvme slot present\");\n"
+"        case FLIP_SDR: return xstrdup2(\"sdr spectrum: quiet\");\n"
+"        case FLIP_CELLULAR: return xstrdup2(\"5g connected\");\n"
+"        case FLIP_SATELLITE: return xstrdup2(\"satellite link up\");\n"
+"        case FLIP_NVME: return xstrdup2(\"nvme mounted\");\n"
+"        case FLIP_AI_ACCEL:\n"
+"            return ro_flip_fmt(\"ai task %s done\", s1 ? s1 : \"\");\n"
+"        case FLIP_BUILD_LINUX: return xstrdup2(\"embedded linux image built\");\n"
+"        case FLIP_DRIVER:\n"
+"            return ro_flip_fmt(\"driver %s loaded\", s1 ? s1 : \"\");\n"
+"        case FLIP_DESKTOP: return xstrdup2(\"desktop open\");\n"
+"        case FLIP_MONITOR: return xstrdup2(\"monitor connected\");\n"
+"        case FLIP_KEYBOARD: return xstrdup2(\"keyboard connected\");\n"
+"        case FLIP_MOUSE: return xstrdup2(\"mouse connected\");\n"
+"        case FLIP_KODI:\n"
+"            return ro_flip_fmt(\"playing %s on kodi\", s1 ? s1 : \"\");\n"
+"        case FLIP_PLEX:\n"
+"            return ro_flip_fmt(\"playing %s on plex\", s1 ? s1 : \"\");\n"
+"        default:\n"
+"            return xstrdup2(\"\");\n"
+"    }\n"
+"}\n"
+"\n"
+"static int64_t ro_flip_int_value(RoFlip *r, RoEsp *ert, int op, int aux,\n"
+"                              const char *s1, const char *s2, int64_t i1) {\n"
+"    (void)ert; (void)aux; (void)s2;\n"
+"    switch (op) {\n"
+"        case FLIP_READ_FREQ: return r->subghz_freq;\n"
+"        case FLIP_MEASURE_RESISTANCE: return 220 + (i1 * 37) % 500;\n"
+"        case FLIP_PLAY_GAME: return (int64_t)(ro_flip_hash(s1 ? s1 : \"\") % 100);\n"
+"        case FLIP_TX_COUNT: return r->tx_count;\n"
+"        case FLIP_ETH_SPEED: return 1000;\n"
+"        default: return 0;\n"
+"    }\n"
+"}\n"
+"\n"
+"static double ro_flip_float_value(RoFlip *r, RoEsp *ert, int op, int aux,\n"
+"                               const char *s1, const char *s2, int64_t i1) {\n"
+"    (void)aux; (void)s2;\n"
+"    switch (op) {\n"
+"        case FLIP_MEASURE_VOLTAGE: {\n"
+"            if (!ert) ro_flip_die(\"state\", \"no GPIO state for voltage measurement\");\n"
+"            ro_esp_pin_check(ert, i1);\n"
+"            return ert->analog[i1] / 1000.0;\n"
+"        }\n"
+"        case FLIP_SENSOR_READ: {\n"
+"            const char *name = s1 ? s1 : \"\";\n"
+"            if (strcmp(name, \"temperature\") == 0) return 23.5;\n"
+"            if (strcmp(name, \"humidity\") == 0) return 41.0;\n"
+"            if (strcmp(name, \"pressure\") == 0) return 1013.25;\n"
+"            if (strcmp(name, \"co2\") == 0) return 618.0;\n"
+"            if (strcmp(name, \"light\") == 0) return 300.0;\n"
+"            return 20.0 + (double)(ro_flip_hash(name) % 100) / 10.0;\n"
+"        }\n"
+"        case FLIP_POWER: return r->power_w;\n"
+"        default: return 0.0;\n"
+"    }\n"
+"}\n"
+"\n"
+"static int ro_flip_bool_value(RoFlip *r, RoEsp *ert, int op, int aux,\n"
+"                           const char *s1, const char *s2, int64_t i1) {\n"
+"    (void)ert; (void)aux; (void)s2; (void)i1;\n"
+"    switch (op) {\n"
+"        case FLIP_TEST_GARAGE: return ro_flip_signal_known(s1, 0);\n"
+"        case FLIP_TEST_GATE: return ro_flip_signal_known(s1, 1);\n"
+"        case FLIP_ACCESS_TEST:\n"
+"            return s1 && (strcmp(s1, r->last_rfid) == 0 ||\n"
+"                          strcmp(s1, r->last_nfc) == 0 ||\n"
+"                          strcmp(s1, r->last_ibutton) == 0);\n"
+"        case FLIP_WIFI_CONNECT:\n"
+"            if (s1 && s1[0]) {\n"
+"                ro_flip_set_field(&r->wifi_ssid, s1);\n"
+"                return 1;\n"
+"            }\n"
+"            return 0;\n"
+"        case FLIP_PACKET_INJECT:\n"
+"            r->tx_count++;\n"
+"            return 1;\n"
+"        default: return 0;\n"
+"    }\n"
+"}\n"
+"\n"
+"static void *ro_flip_make_list(const char **items, int n) {\n"
+"    struct RoFlipStrList *a = xmalloc(sizeof(struct RoFlipStrList));\n"
+"    a->count = n;\n"
+"    a->cap = n;\n"
+"    a->refcount = 1;\n"
+"    a->elems = xmalloc(sizeof(char *) * (size_t)(n ? n : 1));\n"
+"    for (int i = 0; i < n; i++) a->elems[i] = ro_str_box_take(xstrdup2(items[i]));\n"
+"    return a;\n"
+"}\n"
+"\n"
+"static void *ro_flip_list_values(RoFlip *r, int op) {\n"
+"    switch (op) {\n"
+"        case FLIP_BLE_SCAN: {\n"
+"            const char *items[] = {\"FLIPPER-TEST\", \"Desk Speaker\", \"Smart Watch\"};\n"
+"            return ro_flip_make_list(items, 3);\n"
+"        }\n"
+"        case FLIP_WIFI_SCAN: {\n"
+"            const char *items[] = {\"HomeNet-5G\", \"CafeWiFi\", \"FlipperLab\"};\n"
+"            return ro_flip_make_list(items, 3);\n"
+"        }\n"
+"        case FLIP_NET_DISCOVER: {\n"
+"            const char *items[] = {\"gateway\", \"printer\", \"laptop\"};\n"
+"            return ro_flip_make_list(items, 3);\n"
+"        }\n"
+"        case FLIP_PORT_SCAN: {\n"
+"            const char *items[] = {\"22\", \"80\", \"443\"};\n"
+"            return ro_flip_make_list(items, 3);\n"
+"        }\n"
+"        case FLIP_SERVICE_DETECT: {\n"
+"            const char *items[] = {\"ssh\", \"http\", \"https\"};\n"
+"            return ro_flip_make_list(items, 3);\n"
+"        }\n"
+"        case FLIP_STORAGE_LIST: {\n"
+"            struct RoFlipStrList *a = xmalloc(sizeof(struct RoFlipStrList));\n"
+"            a->count = r->store_n;\n"
+"            a->cap = r->store_n;\n"
+"            a->refcount = 1;\n"
+"            a->elems = xmalloc(sizeof(char *) * (size_t)(r->store_n ? r->store_n : 1));\n"
+"            for (int i = 0; i < r->store_n; i++)\n"
+"                a->elems[i] = ro_str_box_take(xstrdup2(r->store_names[i]));\n"
+"            return a;\n"
+"        }\n"
+"        default: return ro_flip_make_list(NULL, 0);\n"
+"    }\n"
+"}\n"
+"\n"
+"static void ro_flip_act(RoFlip *r, RoEsp *ert, int op, int aux,\n"
+"                     const char *s1, const char *s2, int64_t i1) {\n"
+"    (void)ert; (void)aux; (void)s2;\n"
+"    switch (op) {\n"
+"        case FLIP_REPLAY_SUBGHZ:\n"
+"            if (!ro_flip_signal_known(s1, 1) && !ro_flip_signal_known(s1, 0)) {\n"
+"                char buf[512];\n"
+"                snprintf(buf, sizeof buf, \"unknown subghz signal \\\"%s\\\"\", s1 ? s1 : \"\");\n"
+"                ro_flip_die(\"state\", buf);\n"
+"            }\n"
+"            if (!ro_flip_signal_known(s1, 0))\n"
+"                ro_flip_die(\"state\", \"subghz replay needs a CAME or Keeloq signal\");\n"
+"            r->tx_count++;\n"
+"            break;\n"
+"        case FLIP_SET_FREQ:\n"
+"            if (i1 < 300000000 || i1 > 928000000) {\n"
+"                char buf[256];\n"
+"                snprintf(buf, sizeof buf, \"subghz frequency %lld is out of range (300000000-928000000)\",\n"
+"                         (long long)i1);\n"
+"                ro_flip_die(\"range\", buf);\n"
+"            }\n"
+"            r->subghz_freq = i1;\n"
+"            break;\n"
+"        case FLIP_EMULATE_RFID: ro_flip_set_field(&r->last_rfid, s1 ? s1 : \"\"); r->tx_count++; break;\n"
+"        case FLIP_EMULATE_NFC: ro_flip_set_field(&r->last_nfc, s1 ? s1 : \"\"); r->tx_count++; break;\n"
+"        case FLIP_EMULATE_IBUTTON: ro_flip_set_field(&r->last_ibutton, s1 ? s1 : \"\"); r->tx_count++; break;\n"
+"        case FLIP_WRITE_RFID: ro_flip_set_field(&r->last_rfid, s1 ? s1 : \"\"); break;\n"
+"        case FLIP_WRITE_NFC: ro_flip_set_field(&r->last_nfc, s1 ? s1 : \"\"); break;\n"
+"        case FLIP_IR_TV: r->tx_count++; break;\n"
+"        case FLIP_IR_AC:\n"
+"            if (i1 < 16 || i1 > 30) {\n"
+"                char buf[256];\n"
+"                snprintf(buf, sizeof buf, \"air conditioner temperature %lld is out of range (16-30)\",\n"
+"                         (long long)i1);\n"
+"                ro_flip_die(\"range\", buf);\n"
+"            }\n"
+"            r->tx_count++;\n"
+"            break;\n"
+"        case FLIP_USB_KEYBOARD: r->tx_count++; break;\n"
+"        case FLIP_BLE_CONNECT: ro_flip_set_field(&r->bt_device, s1 ? s1 : \"\"); break;\n"
+"        case FLIP_BLE_SEND: ro_flip_set_field(&r->last_ble, s1 ? s1 : \"\"); r->tx_count++; break;\n"
+"        case FLIP_STORAGE_SAVE: ro_flip_store_set(r, s2 ? s2 : \"\", s1 ? s1 : \"\"); break;\n"
+"        case FLIP_STORAGE_DELETE: ro_flip_store_delete(r, s1 ? s1 : \"\"); break;\n"
+"        case FLIP_TERM_OPEN: r->terminal_open = 1; break;\n"
+"        case FLIP_WRITE_PROGRAM: ro_flip_store_set(r, s1 ? s1 : \"\", s2 ? s2 : \"\"); break;\n"
+"        case FLIP_WIFI_BAND_SET: ro_flip_set_field(&r->wifi_band, s1 ? s1 : \"\"); break;\n"
+"        case FLIP_GATEWAY_SET: ro_flip_set_field(&r->gateway, s1 ? s1 : \"\"); break;\n"
+"        case FLIP_INSTALL_FIRMWARE: ro_flip_set_field(&r->firmware, s1 ? s1 : \"\"); break;\n"
+"        default: break;\n"
+"    }\n"
+"}\n"
+"\n"
+"\n"
+"static char *ro_flip_report(RoFlip *r, RoEsp *ert, int op, int aux,\n"
+"                            const char *s1, const char *s2, int64_t i1) {\n"
+"    char *raw = ro_flip_report_raw(r, ert, op, aux, s1, s2, i1);\n"
+"    return ro_str_box_take(raw);\n"
+"}\n"
+;
+
 static void em_prelude(void) {
     FILE *prev = em_switch(g_em->f_prelude);
     fputs(EM_PRELUDE_HEAD, g_em->out);
     if (g_em->prog && g_em->prog->imported_gui) fputs(EM_GUI_PRELUDE, g_em->out);
     if (g_em->prog && g_em->prog->imported_socket) fputs(EM_SOCK_PRELUDE, g_em->out);
-    if (g_em->prog && (g_em->prog->imported_esp32 || g_em->prog->imported_arduino || g_em->prog->imported_raspberrypi)) fputs(EM_ESP_PRELUDE, g_em->out);
+    if (g_em->prog && (g_em->prog->imported_esp32 || g_em->prog->imported_flipper || g_em->prog->imported_arduino || g_em->prog->imported_raspberrypi)) fputs(EM_ESP_PRELUDE, g_em->out);
     if (g_em->prog && g_em->prog->imported_filesys) fputs(EM_FILESYS_PRELUDE, g_em->out);
     if (g_em->prog && g_em->prog->imported_ai) fputs(EM_AI_PRELUDE, g_em->out);
     /* Error kinds table (generated from ERROR_KINDS: single source). */
@@ -12382,6 +13056,8 @@ static void em_prelude(void) {
     if (g_em->prog && (g_em->prog->imported_json || g_em->prog->imported_concurrency || g_em->prog->imported_time || em_prog_mentions_json())) fputs(EM_JSON_PRELUDE, g_em->out);
     if (g_em->prog && (g_em->prog->imported_concurrency || g_em->prog->imported_time || em_prog_mentions_conc())) fputs(EM_CONC_PRELUDE, g_em->out);
     if (g_em->prog && g_em->prog->imported_time) fputs(EM_TIME_PRELUDE, g_em->out);
+    if (g_em->prog && (g_em->prog->imported_wifi || g_em->prog->imported_blues)) fputs(EM_WIRELESS_PRELUDE, g_em->out);
+    if (g_em->prog && g_em->prog->imported_flipper) fputs(EM_FLIP_PRELUDE, g_em->out);
     if (g_em->prog && g_em->prog->imported_code) fputs(EM_CODE_PRELUDE, g_em->out);
     if (g_em->prog && g_em->prog->imported_systemproc) fputs(EM_SYSPROC_PRELUDE, g_em->out);
     /* The formatter proper. */
@@ -12689,6 +13365,7 @@ int rolang_emit_c(void *prog_void, FILE *out) {
     }
 
     /* Prelude (runtime). */
+    if (prog->imported_flipper) em_emit_struct_for("[string]");
     em_prelude();
 
     /* io types + definitions. */

@@ -120,8 +120,74 @@ cat > "$TMP/badimport.ro" <<'EOF'
 rolang::import::<fmt>
 stack->main() {}}
 EOF
-expect_error "unknown import is rejected (only quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit and json exist)" "$TMP/badimport.ro" \
-    "fifteen imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio and time"
+expect_error "unknown import is rejected (only quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi and blues exist)" "$TMP/badimport.ro" \
+    "seventeen imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi and blues"
+
+# --- wifi/blues imports: name and start this machine's radios -------
+mkdir -p "$TMP/fakebin"
+cat > "$TMP/fakebin/nmcli" <<'EOF2'
+#!/bin/sh
+echo "nmcli:$*" >> "$WIRELESS_LOG"
+exit 0
+EOF2
+cat > "$TMP/fakebin/bluetoothctl" <<'EOF2'
+#!/bin/sh
+echo "bluetoothctl:$*" >> "$WIRELESS_LOG"
+exit 0
+EOF2
+chmod +x "$TMP/fakebin/nmcli" "$TMP/fakebin/bluetoothctl"
+export WIRELESS_LOG="$TMP/wireless.log"
+cat > "$TMP/wifibues.ro" <<'EOF'
+rolang::import::<wifi>
+rolang::import::<blues>
+rolang::import::<quickprt>
+
+stack->main() {
+    prt_("wifi={} blues={}", name_and_start_wifi("Home Net"), name_and_start_blues("My Blues"));
+}}
+EOF
+: > "$WIRELESS_LOG"
+if PATH="$TMP/fakebin:$PATH" "$BIN" run "$TMP/wifibues.ro" >"$TMP/out.txt" 2>"$TMP/err.txt" \
+   && grep -qF 'wifi=true blues=true' "$TMP/out.txt" \
+   && grep -qF 'ssid Home Net mode ap' "$WIRELESS_LOG" \
+   && grep -qF 'bluetoothctl:system-alias My Blues' "$WIRELESS_LOG"; then
+    pass "wifi/blues imports name and start host radios (fake tools)"
+else
+    bad "wifi/blues imports name and start host radios (fake tools)"
+    cat "$TMP/err.txt" "$WIRELESS_LOG" 2>/dev/null
+fi
+if PATH="$TMP/fakebin:$PATH" "$BIN" compile "$TMP/wifibues.ro" -o "$TMP/wifibues-bin" >"$TMP/out.txt" 2>"$TMP/err.txt" \
+   && PATH="$TMP/fakebin:$PATH" "$TMP/wifibues-bin" >>"$TMP/out.txt" 2>>"$TMP/err.txt" \
+   && grep -qF 'wifi=true blues=true' "$TMP/out.txt"; then
+    pass "wifi/blues imports work in compiled binaries"
+else
+    bad "wifi/blues imports work in compiled binaries"
+    cat "$TMP/err.txt"
+fi
+cat > "$TMP/wifibadname.ro" <<'EOF'
+rolang::import::<wifi>
+rolang::import::<quickprt>
+
+stack->main() {
+    let network: bool = name_and_start_wifi("this-name-is-way-too-long-for-an-ssid");
+    prt_("started={}", network);
+}}
+EOF
+: > "$WIRELESS_LOG"
+if PATH="$TMP/fakebin:$PATH" "$BIN" run "$TMP/wifibadname.ro" >"$TMP/out.txt" 2>"$TMP/err.txt" \
+   && grep -qF 'started=false' "$TMP/out.txt" && [ ! -s "$WIRELESS_LOG" ]; then
+    pass "wifi import rejects an overlong SSID without calling nmcli"
+else
+    bad "wifi import rejects an overlong SSID without calling nmcli"
+    cat "$TMP/err.txt" "$TMP/out.txt" 2>/dev/null
+fi
+cat > "$TMP/wifinoimport.ro" <<'EOF'
+stack->main() {
+    name_and_start_wifi("Nope");
+}}
+EOF
+expect_error "name_and_start_wifi without the wifi import is rejected" "$TMP/wifinoimport.ro" \
+    "needs the wifi import"
 
 cat > "$TMP/oldfn.ro" <<'EOF'
 fn main() {}}
@@ -475,7 +541,7 @@ else
 fi
 
 # --- native compilation (rolang compile) parity ------------------------------
-for ex in hello fib features showcase classes errors arrays modules everything linux cli gui esp32 arduino raspberrypi core strings control formats closures enums generics errors_io filesys ai ai_cli ai_gui sql systemproc code hashit json concurrency time; do
+for ex in hello fib features showcase classes errors arrays modules everything linux cli gui esp32 arduino raspberrypi core strings control formats closures enums generics errors_io filesys ai ai_cli ai_gui sql systemproc code hashit json concurrency time flipper_zero flipper_one; do
     ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 "$BIN" run "$ROOT/examples/$ex.ro" >"$TMP/$ex.interp.out" 2>"$TMP/$ex.interp.err"
     iexit=$?
     if ! "$BIN" compile "$ROOT/examples/$ex.ro" -o "$TMP/$ex.bin" >"$TMP/cc.log" 2>&1; then
@@ -2058,8 +2124,8 @@ fi
 printf 'rolang::mod::<pic>\nstack->main() {}\n' > "$TMP/badmod.ro"
 "$BIN" run "$TMP/badmod.ro" >"$TMP/bm.out" 2>"$TMP/bm.err"; bmrc=$?
 if [ "$bmrc" != 0 ] && grep -q "unknown mod 'pic'" "$TMP/bm.err" \
-   && grep -q "four mods, esp32, arduino, raspberrypi and code" "$TMP/bm.err"; then
-    pass "mods: unknown mod is rejected listing esp32/arduino/raspberrypi"
+   && grep -q "five mods, esp32, arduino, raspberrypi, code and flipper" "$TMP/bm.err"; then
+    pass "mods: unknown mod is rejected listing esp32/arduino/raspberrypi/code/flipper"
 else
     bad "mods: unknown mod message"
     cat "$TMP/bm.err" 2>/dev/null
@@ -2831,6 +2897,74 @@ if [ "$tpie" = 6 ] && [ "$tpne" = 6 ] && diff -q "$TMP/tp_i.err" "$TMP/tp_n.err"
 else
     bad "time: parse error parity (interp=$tpie native=$tpne)"
     cat "$TMP/tp_i.err" "$TMP/tp_n.err" 2>/dev/null
+fi
+
+
+# --- flipper mod ---------------------------------------------------------------
+cat > "$TMP/flip_wrongdev.ro" <<'EOF'
+rolang::mod::<flipper>
+stack->main() {
+    flipper one {
+        listen for subghz signal as sig;
+      }
+    }
+  }
+}
+EOF
+expect_error "flipper: zero-only op inside flipper one is rejected" "$TMP/flip_wrongdev.ro" \
+    "only on Flipper Zero"
+cat > "$TMP/flip_noimport.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    flipper {
+        listen for subghz signal as sig;
+        prt_("{}", sig);
+      }
+    }
+  }
+}
+EOF
+expect_error "flipper: block without mod is rejected" "$TMP/flip_noimport.ro" \
+    "rolang::mod::<flipper>"
+cat > "$TMP/flip_acrange.ro" <<'EOF'
+rolang::mod::<flipper>
+stack->main() {
+    flipper {
+        control air conditioner at 99 degrees;
+      }
+    }
+  }
+}
+EOF
+"$BIN" run "$TMP/flip_acrange.ro" >"$TMP/fa_i.out" 2>"$TMP/fa_i.err"; faie=$?
+"$BIN" compile "$TMP/flip_acrange.ro" -o "$TMP/flip_acrange.bin" >/dev/null 2>&1
+"$TMP/flip_acrange.bin" >"$TMP/fa_n.out" 2>"$TMP/fa_n.err"; fane=$?
+if [ "$faie" = 5 ] && [ "$fane" = 5 ] && diff -q "$TMP/fa_i.err" "$TMP/fa_n.err" >/dev/null \
+   && grep -q "air conditioner temperature 99 is out of range" "$TMP/fa_i.err"; then
+    pass "flipper: AC temperature range interp==native (exit 5)"
+else
+    bad "flipper: AC range parity (interp=$faie native=$fane)"
+    cat "$TMP/fa_i.err" "$TMP/fa_n.err" 2>/dev/null
+fi
+cat > "$TMP/flip_badsig.ro" <<'EOF'
+rolang::mod::<flipper>
+stack->main() {
+    flipper {
+        replay subghz signal "bogus";
+      }
+    }
+  }
+}
+EOF
+"$BIN" run "$TMP/flip_badsig.ro" >"$TMP/fb_i.out" 2>"$TMP/fb_i.err"; fbie=$?
+"$BIN" compile "$TMP/flip_badsig.ro" -o "$TMP/flip_badsig.bin" >/dev/null 2>&1
+"$TMP/flip_badsig.bin" >"$TMP/fb_n.out" 2>"$TMP/fb_n.err"; fbne=$?
+if [ "$fbie" = 10 ] && [ "$fbne" = 10 ] && diff -q "$TMP/fb_i.err" "$TMP/fb_n.err" >/dev/null \
+   && grep -q "unknown subghz signal" "$TMP/fb_i.err"; then
+    pass "flipper: unknown replay signal interp==native (exit 10)"
+else
+    bad "flipper: replay parity (interp=$fbie native=$fbne)"
+    cat "$TMP/fb_i.err" "$TMP/fb_n.err" 2>/dev/null
 fi
 
 

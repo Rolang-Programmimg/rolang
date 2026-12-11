@@ -1181,6 +1181,166 @@ Unparseable text is `error[parse]` (exit 6). `sleep for` is
 shared with the concurrency import (either import enables it).
 
 
+### 10.21 Flipper mod — Flipper Zero and Flipper One in English
+
+Requires `rolang::mod::<flipper>`. Two blocks share the mod:
+
+```ro
+flipper { ... }        // Flipper Zero
+flipper one { ... }    // Flipper One (Linux)
+```
+
+Like the esp32/arduino/raspberrypi mods, the device is simulated
+on the host by an identical device model in both engines: same
+defaults, formats and errors, nothing is really transmitted,
+emulated, written or flashed. Statements that exist on only one
+device are a static type error on the other (`error[type]`,
+exit 4). The shared device vocabulary (`pin`, `led`, `read pin`,
+`pwm`, `serial`, `i2c`, `spi`, `wait`, `deep sleep`, `bluetooth
+advertise/name`, `wifi connect/status` forms) works in both
+blocks through the esp32-family statements (§10.9).
+
+Flipper Zero (Sub-GHz / RFID / NFC / infrared / iButton / USB / BLE):
+
+```ro
+flipper {
+    listen for subghz signal as sig;          // Sub-GHz reading
+    analyze wireless signal as report;        // wireless analysis
+    record subghz signal as sig2;             // recording
+    replay subghz signal sig2;                // replay
+    set subghz frequency to 433920000;        // Hz, 300000000-928000000
+    read subghz frequency as f;
+    create garage test signal as gsig;        // garage research
+    test garage door signal gsig as ok;
+    create gate test signal as gatesig;       // gate research
+    test gate signal gatesig as gok;
+    read rfid card as uid;                    // RFID reading
+    emulate rfid card uid;                    // RFID emulation
+    write rfid "04:11:22:33" to blank card;   // RFID writing
+    read nfc tag as data;                     // NFC reading
+    emulate nfc tag data;                     // NFC emulation
+    write nfc "tag-data" to blank tag;        // NFC writing
+    analyze mifare card as mreport;           // MIFARE research
+    read infrared signal as irsig;            // IR reading
+    record infrared signal as ir2;            // IR recording
+    send universal remote "power" to tv;      // universal TV remote
+    control air conditioner at 22 degrees;    // AC remote (16-30)
+    read ibutton as bid;                      // iButton reading
+    emulate ibutton bid;                      // iButton emulation
+    emulate usb keyboard typing "hello";      // USB keyboard emulation
+    test badusb script "STRING hi" as brep;   // BadUSB testing (simulated)
+    automate usb task "open editor" as urep;  // USB automation
+    scan for bluetooth devices as devices;    // BLE
+    connect bluetooth device "FLIPPER-TEST";
+    send bluetooth "hello" to device;
+    read bluetooth message as bmsg;
+    measure voltage on pin 34 as volts;       // electronics testing
+    measure resistance on pin 3 as ohms;
+    read sensor "temperature" as temp;        // sensor interfacing
+    run hardware debug as drep;               // hardware debugging
+    make custom app "hello" as app;           // custom applications
+    run custom app app as aresult;
+    experiment with firmware "blink" as frep; // firmware experiments
+    install custom firmware "custom.fuf";     // custom firmware
+    prototype circuit "led-matrix" as prep;   // hardware prototyping
+    experiment with microcontroller "blink" as mrep;
+    create game "snake" as game;              // game development
+    play game game as score;
+    save data "notes" to file "notes.txt";    // data storage
+    read data from file "notes.txt" as saved;
+    list data files as files;
+    delete data file "notes.txt";
+    run automation "morning" as arep;         // device automation
+    test access control with card uid as aok; // access-control research
+    analyze access control as acrep;
+    transmission count as txs;
+  }
+}
+```
+
+Flipper One (Linux computer and networking):
+
+```ro
+flipper one {
+    open linux terminal;
+    run terminal command "echo hello" as out;   // simulated terminal
+    connect ssh to "labhost" as session;
+    run ssh command "uptime" as sout;
+    run linux app "editor" as aresult;
+    write python program "hello.py" with "print(41+1)";
+    write c program "main.c" with "int main(void){return 0;}";
+    write c++ program "app.cpp" with "int main(){return 0;}";
+    write rust program "main.rs" with "fn main(){}";
+    write go program "main.go" with "package main";
+    compile program "hello.py" as binary;       // software compilation
+    run program "hello.py" as output;           // application execution
+    set wifi band to "6e";                      // Wi-Fi 6E
+    read wifi band as band;
+    scan wifi networks as nets;                 // wireless discovery
+    connect wifi to "HomeNet-5G" as ok;
+    monitor wifi traffic as wrep;               // Wi-Fi monitoring
+    capture wifi packets as cap;                // packet capture
+    analyze wifi packets cap as prep;
+    inject wifi test packet as injected;        // packet injection
+    connect ethernet as link;                   // gigabit Ethernet
+    ethernet speed as speed;                    // Mbps
+    discover network devices as devices;        // network discovery
+    scan network as nrep;                       // network scanning
+    scan ports on "labhost" as ports;           // port scanning
+    detect services on "labhost" as services;   // service detection
+    map network as mrep;                        // network mapping
+    monitor network traffic as trep;
+    capture packets as pcap;                    // PCAP capture
+    analyze packet capture pcap as arep;
+    analyze dns for "example.com" as answer;    // DNS analysis
+    configure dhcp on "lan0" as drep;           // DHCP
+    configure firewall rule "block 23" as frep; // firewall
+    enable nat on "wan0" as nrep;               // NAT
+    add route "10.0.0.0/8" via "192.168.1.1" as rrep;  // routing
+    enable bridging between "lan0" and "wlan0" as brep;
+    set gateway to "192.168.1.254";
+    create wifi hotspot "FlipperNet" as hs;     // hotspot + sharing
+    share internet connection as irep;
+    connect wireguard to "peer1" as wg;         // VPN: wireguard/openvpn/ikev2
+    connect openvpn to "peer2" as ovpn;
+    connect ikev2 to "peer3" as ike;
+    enable load balancing as lbrep;             // load balancing
+    enable network failover as foreport;        // failover
+    segment network "iot" as srep;              // segmentation
+    monitor for intrusion as idsrep;            // intrusion research
+    run defensive scan as defrep;               // defensive monitoring
+    enable usb networking as unrep;             // USB networking
+    open usb serial as port;                    // USB serial
+    send usb serial "hello" as srep2;
+    emulate usb storage with file "boot.iso" as usrep;
+    detect m2 expansion as m2;                  // expansions
+    scan sdr spectrum as sdrep;
+    connect cellular as cell;                   // 5G
+    connect satellite as sat;
+    mount nvme storage as nvme;
+    run ai accelerator task "vision" as airep;
+    make embedded linux image as image;         // embedded Linux
+    load hardware driver "wifi" as driver;      // drivers
+    open desktop as screen;                     // desktop computing
+    connect monitor as display;
+    connect keyboard as kb;
+    connect mouse as ms;
+    play media "movie.mp4" on kodi as krep;     // media center
+    play media "show.mp4" on plex as prep2;
+    measure power consumption as watts;         // power monitoring
+  }
+}
+```
+
+Both blocks also share: BLE (`scan for bluetooth devices`,
+`connect bluetooth device`, `send bluetooth`, `read bluetooth
+message`), GPIO/UART/SPI/I2C through the esp32-family statements,
+`measure voltage/resistance`, `read sensor`, hardware debug,
+custom apps, games, storage, automation, access-control tests
+and `transmission count`. Full tours:
+`examples/flipper_zero.ro`, `examples/flipper_one.ro`.
+
+
 ## 11. Static checking (`rolang check`)
 
 `rolang check` parses the program and statically verifies, before
