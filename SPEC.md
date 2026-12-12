@@ -1,6 +1,6 @@
 # RoLang Language Specification
 
-**Version 1.0.4** — this document is the definition of the language.
+**Version 1.0.5** — this document is the definition of the language.
 The syntax frozen here is the 1.0 series syntax: changing it requires
 updating this file, the tests, and the examples together.
 

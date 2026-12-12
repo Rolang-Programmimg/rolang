@@ -508,6 +508,11 @@ rolang::import::<socket>
     prt_("host={}", hostname());
 ```
 
+Outside a block, `probe "127.0.0.1:9000" as open_now;` tests a
+connection without failing (a mutable `bool`), `scan "127.0.0.1"
+9000..9010 as open_ports;` lists the open ports, and inside a client
+block `ask "ping" as reply;` sends and receives in one statement.
+
 `examples/socket.ro`, `socket_echo_server.ro`, `socket_echo_client.ro`,
 `socket_client.ro`.
 

@@ -1,10 +1,15 @@
-// everything.ro -- EVERYTHING RoLang 1.0 can do, in one program.
+// everything.ro -- EVERYTHING RoLang can do, in one program.
 //
-// Imports (all seven), functions, classes + roply, generics (interfaces,
-// bounds, generic methods), closures, enums + consultate::, arrays,
-// strings, loops in all forms, defer, Result + `?` propagation, io
-// builtins, linux execution, CLI blocks, GUI windows, error kinds,
-// formatting placeholders.
+// Imports (all seventeen: quickprt, errors, io, linux, CLI, GUI,
+// socket, filesys, ai, sql, systemproc, hashit, json,
+// thread/multiproc/asyncio, time, wifi, blues) and mods (code, esp32,
+// arduino, raspberrypi, flipper); functions, classes + roply,
+// generics (interfaces, bounds, generic methods), closures, enums +
+// consultate::, arrays, strings, loops in all forms, defer,
+// Result + `?` propagation, io builtins, linux execution, CLI blocks,
+// GUI windows, socket probe/scan/ask, spawn, error kinds, formatting
+// placeholders. Device/network demos are defined, not called below
+// (the runnable versions live in their own example files).
 //
 // Run interpreted:  rolang run examples/everything.ro
 // Run compiled:     rolang compile examples/everything.ro -o everything && ./everything
@@ -23,10 +28,13 @@ rolang::import::<hashit>
 rolang::import::<json>
 rolang::import::<thread/multiproc/asyncio>
 rolang::import::<time>
+rolang::import::<wifi>
+rolang::import::<blues>
 rolang::mod::<code>
 rolang::mod::<esp32>
 rolang::mod::<arduino>
 rolang::mod::<raspberrypi>
+rolang::mod::<flipper>
 
 // ---------- globals ----------
 let mut score: i64 = 0;               // Rust-style let mut global
@@ -185,6 +193,23 @@ build-> sock_demo() {
   }
 }
 
+// Socket probe/scan/ask demo (defined, not called: runnable versions
+// are socket.ro and the socket tour cases in tests/run_ten_each.py).
+build-> socket_probe_demo() {
+    probe "127.0.0.1:9000" as open_now;
+    scan "127.0.0.1" 9000..9002 as open_ports;
+    prt_("open={} ports={}", open_now, open_ports);
+    set_client("127.0.0.1:9000") {
+        probe as peer_open;
+        connect;
+        ask "ping" as reply;
+        prt_("peer={} reply={}", peer_open, reply);
+        close;
+      }
+    }
+  }
+}
+
 // ESP32 demo (defined, not called: runnable version is esp32.ro).
 build-> esp_demo() {
     esp32 {
@@ -226,6 +251,21 @@ build-> pi_demo() {
   }
 }
 
+// Flipper demo (defined, not called: runnable version is
+// flipper_zero.ro / flipper_one.ro).
+build-> flipper_demo() {
+    flipper {
+        listen for subghz signal as heard;
+        prt_("heard={}", heard);
+        run hardware debug as report;
+        prt_("debug={}", report);
+        scan for bluetooth devices as ble_devices;
+        prt_("ble={}", ble_devices);
+      }
+    }
+  }
+}
+
 // Filesys demo (defined, not called: runnable version is filesys.ro).
 build-> filesys_demo() {
     create_file("/tmp/opencode/filesys_demo/demo.txt");
@@ -242,6 +282,23 @@ build-> filesys_demo() {
 build-> ai_demo() {
     ask "Say hello" as reply;
     prt_("AI: {}", reply);
+  }
+}
+
+// Wi-Fi + Bluetooth demos (defined, not called: runnable version is
+// wifi_blues.ro).
+build-> wifi_demo() {
+    let open_ok := name_and_start_wifi("Home Net");
+    let secured := name_and_start_wifi("Cafe").create_password("password123");
+    prt_("wifi {} {} active={}", open_ok, secured, wifi_hotspot_active());
+    prt_("hotspot={}", start_wifi_hotspot("Home Net", "password123"));
+    prt_("stopped={}", stop_wifi_hotspot());
+  }
+}
+build-> blues_demo() {
+    let bt := name_and_start_blues("My Blues").create_password("1234");
+    prt_("bluetooth={} name={}", bt, bluetooth_name());
+    prt_("discoverable={}", set_bluetooth_discoverable(true));
   }
 }
 
@@ -287,8 +344,10 @@ build-> conc_square(x: i64) -> i64 {
 }
 build-> conc_demo() {
     start thread conc_square(3) as j;
+    spawn conc_square(7) as t0;
     result of j as r;
-    prt_("square={}", r);
+    result of t0 as sr;
+    prt_("square={} spawn={}", r, sr);
   }
 }
 // Time demo (defined, not called: runnable version is time.ro).

@@ -1,0 +1,4 @@
+# megaproject: one large systems program (see main.ro header).
+name = "megaproject"
+version = "1.0.0"
+entry = "main.ro"

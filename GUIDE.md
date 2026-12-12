@@ -999,6 +999,14 @@ set_server("127.0.0.1:9000") {   // add `udp` for datagrams
   reads as `""`).
 - `timeout 5;` sets a 5-second send/receive timeout (a late reply
   is `error[timeout]`, exit 14); `close;` ends the block.
+- `probe as open_now;` (client block, after an optional `timeout`)
+  tests the connection without ever failing: `open_now` is a mutable
+  `bool`, and on success the client stays connected — the building
+  block for port scanners. `ask "ping" as reply;` sends a string and
+  receives the answer in one statement.
+- Outside any block, `probe "127.0.0.1:9000" as open_now;` does the
+  same standalone test, and `scan "127.0.0.1" 9000..9010 as
+  open_ports;` declares the open ports in the range as `[i64]`.
 - Failures are `error[network]` (exit 8) — identical interpreted
   and compiled. `hostname()` returns this machine's name.
 
@@ -1357,6 +1365,7 @@ build-> square(x: i64) -> i64 {
 }
 stack->main() {
     start thread square(7) as t;
+    spawn square(7) as t0;            // shorthand for start thread
     start process square(9) as p;
     start task square(11) as a;
     result of t as x;

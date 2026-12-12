@@ -316,7 +316,7 @@ static int win32_munmap(void *addr, size_t len) {
 #define munmap win32_munmap
 #endif
 
-#define ROLANG_VERSION "1.0.4"
+#define ROLANG_VERSION "1.0.5"
 
 /* REPL interrupt flag: SIGINT sets it; exec_stmt converts it into a
  * trapped "interrupted" error so the REPL can recover. */
@@ -6169,7 +6169,10 @@ static Stmt *parse_stmt(Parser *p) {
             }
             if (p->prog->imported_socket && strcmp(t->text, "scan") == 0 &&
                 n1->type != T_LPAREN && n1->type != T_ASSIGN &&
-                !is_assign_op(n1->type) && n1->type != T_COLONEQ) {
+                !is_assign_op(n1->type) && n1->type != T_COLONEQ &&
+                // Inside a flipper block, `scan for/...` is a flipper op.
+                !(p->in_esp > 0 && (p->dev_kind == 4 || p->dev_kind == 5)
+                  && flip_first_word(t, n1))) {
                 advance(p); /* scan */
                 Stmt *s = new_stmt(ST_SCAN, t);
                 s->expr = parse_expr(p);              /* host string */
@@ -7389,14 +7392,34 @@ static Value val_float32(double x) {
 }
 
 /* The canonical RoLang type name of an integer/float value. */
+static const char *intern_str(const char *s);
+
 static const char *val_width_name(const Value *v) {
-    if (v->type == VT_FLOAT) return v->is_unsigned ? "f32" : "f64";
+    /* Interned results: declared types are interned too, so the
+     * value_convert fast path usually matches by pointer. */
+    static const char *s_i8, *s_u8, *s_i16, *s_u16, *s_i32, *s_u32;
+    static const char *s_i64, *s_u64, *s_f32, *s_f64;
+    if (v->type == VT_FLOAT) {
+        if (!s_f64) {
+            s_f32 = intern_str("f32");
+            s_f64 = intern_str("f64");
+        }
+        return v->is_unsigned ? s_f32 : s_f64;
+    }
     if (v->type != VT_INT) return val_type_name(v->type);
     switch (v->width) {
-        case IW_8:  return v->is_unsigned ? "u8" : "i8";
-        case IW_16: return v->is_unsigned ? "u16" : "i16";
-        case IW_32: return v->is_unsigned ? "u32" : "i32";
-        default:    return v->is_unsigned ? "u64" : "i64";
+        case IW_8:
+            if (!s_i8) { s_i8 = intern_str("i8"); s_u8 = intern_str("u8"); }
+            return v->is_unsigned ? s_u8 : s_i8;
+        case IW_16:
+            if (!s_i16) { s_i16 = intern_str("i16"); s_u16 = intern_str("u16"); }
+            return v->is_unsigned ? s_u16 : s_i16;
+        case IW_32:
+            if (!s_i32) { s_i32 = intern_str("i32"); s_u32 = intern_str("u32"); }
+            return v->is_unsigned ? s_u32 : s_i32;
+        default:
+            if (!s_i64) { s_i64 = intern_str("i64"); s_u64 = intern_str("u64"); }
+            return v->is_unsigned ? s_u64 : s_i64;
     }
 }
 static Value val_bool(int x) { Value v = {0}; v.type = VT_BOOL; v.b = !!x; return v; }
@@ -7438,7 +7461,14 @@ static long g_live_objects, g_live_arrays, g_live_enums, g_live_closures;
 
 static EnumDef *find_enum_fwd(const char *name);
 
-static void val_release(Value *v);
+static void val_release_slow(Value *v);
+static inline void val_release(Value *v) {
+    if (!v) return;
+    ValType t = v->type;
+    if (t == VT_INT || t == VT_FLOAT || t == VT_BOOL || t == VT_CHAR || t == VT_VOID)
+        return;
+    val_release_slow(v);
+}
 
 static void arr_release(ArrObj *a) {
     if (!a) return;
@@ -7493,7 +7523,7 @@ static JsonVal *json_parse_text(const char *text);
 static char *json_read_file(const char *path);
 static void json_write_file(const char *path, const char *text);
 
-static void val_release(Value *v) {
+static void val_release_slow(Value *v) {
     if (!v) return;
     if (v->type == VT_INT || v->type == VT_FLOAT || v->type == VT_BOOL ||
         v->type == VT_CHAR || v->type == VT_VOID)
@@ -7570,7 +7600,16 @@ static FuncDef *instantiate_lambda_subst(FuncDef *tmpl, char **params, char **ar
 static Value convert_generic_closure(const Value *v, const char *type_name, int *handled);
 static FuncDef *find_function(const char *name);
 
+static Value val_clone_slow(const Value *v);
 static inline Value val_clone(const Value *v) {
+    if (v->type == VT_INT || v->type == VT_FLOAT || v->type == VT_BOOL ||
+        v->type == VT_CHAR || v->type == VT_VOID) {
+        Value c = *v;
+        return c;
+    }
+    return val_clone_slow(v);
+}
+static Value val_clone_slow(const Value *v) {
     Value c = *v;
     if (v->type == VT_INT || v->type == VT_FLOAT || v->type == VT_BOOL ||
         v->type == VT_CHAR || v->type == VT_VOID)
@@ -7720,6 +7759,25 @@ static char *value_type_string(const Value *v) {
     return xstrdup(val_type_name(v->type));
 }
 
+/* Both values share one scalar type exactly (including int width /
+ * float signedness), so converting one to the other's type is a clone. */
+static int value_same_scalar_type(const Value *a, const Value *b) {
+    if (a->type != b->type) return 0;
+    switch (a->type) {
+        case VT_INT:
+            return a->width == b->width && a->is_unsigned == b->is_unsigned;
+        case VT_FLOAT:
+            return a->is_unsigned == b->is_unsigned;
+        case VT_BOOL:
+        case VT_CHAR:
+        case VT_VOID:
+        case VT_STRING:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 /* Split "Result[T,E]" into value type and error kind (malloc'd outputs).
  * The comma is found at bracket depth 0 inside the outer [ ]. */
 static int result_type_parts(const char *t, char **val_out, char **kind_out) {
@@ -7770,10 +7828,12 @@ static Value value_convert(const Value *v, const char *type_name, int line, cons
         return make_err_result(k, msg);
     }
     /* Fast path: scalar already of exactly the target type. */
-    if ((v->type == VT_INT || v->type == VT_FLOAT || v->type == VT_BOOL ||
-         v->type == VT_STRING || v->type == VT_CHAR || v->type == VT_VOID) &&
-        strcmp(type_name, val_width_name(v)) == 0)
-        return val_clone(v);
+    if (v->type == VT_INT || v->type == VT_FLOAT || v->type == VT_BOOL ||
+        v->type == VT_STRING || v->type == VT_CHAR || v->type == VT_VOID) {
+        const char *wn = val_width_name(v);
+        if (type_name == wn || strcmp(type_name, wn) == 0)
+            return val_clone(v);
+    }
     /* JSON values convert dynamically to scalar/text targets, and
      * plain values convert to json (the json import). */
     if (v->type == VT_JSON &&
@@ -7976,6 +8036,8 @@ typedef struct Scope {
     Binding *binds;
     int count, cap;
     struct Scope *parent;
+    unsigned long long serial;   /* unique per scope_new, for cache validation */
+    unsigned long long decl_gen; /* bumped by every scope_declare */
 } Scope;
 
 /* Interned strings for binding names/types: declared once, then
@@ -8001,10 +8063,26 @@ static const char *intern_str(const char *s) {
     return table[i];
 }
 
+/* Scopes are allocated from a per-thread pool (their binding arrays
+ * are retained for reuse): closures clone bindings rather than
+ * retaining scopes, so a freed scope is never referenced again. */
+static _Thread_local Scope *g_scope_pool = NULL;
+static _Thread_local unsigned long long g_scope_serial = 1;
+
 static Scope *scope_new(Scope *parent) {
-    Scope *s = xmalloc(sizeof(Scope));
+    Scope *s = g_scope_pool;
+    if (s) {
+        g_scope_pool = s->parent;
+        s->parent = parent;
+        s->count = 0;
+        s->decl_gen = 0;
+        s->serial = g_scope_serial++;
+        return s;
+    }
+    s = xmalloc(sizeof(Scope));
     memset(s, 0, sizeof(Scope));
     s->parent = parent;
+    s->serial = g_scope_serial++;
     return s;
 }
 
@@ -8013,9 +8091,11 @@ static void scope_free(Scope *s) {
     for (int i = 0; i < s->count; i++) {
         /* name/decl_type are interned (never freed). */
         val_free(&s->binds[i].val);
+        s->binds[i].shared_cell = NULL;
     }
-    free(s->binds);
-    free(s);
+    s->count = 0;
+    s->parent = g_scope_pool;
+    g_scope_pool = s;
 }
 
 static Binding *scope_find_local(Scope *s, const char *name) {
@@ -8029,6 +8109,7 @@ static Binding *scope_find_local(Scope *s, const char *name) {
  * clone of `val`. */
 static void scope_declare(Scope *s, const char *name, const Value *val,
                           int is_mutable, const char *decl_type) {
+    s->decl_gen++;
     Binding *old = scope_find_local(s, name);
     if (old) {
         val_free(&old->val);
@@ -8075,6 +8156,14 @@ typedef struct Frame {
     const char *debug_name;
     const char *debug_file;
     int debug_line;
+    /* lookup_binding memo (direct-mapped by name pointer; validated
+     * against the live scope chain by serial + decl generations). */
+    const char *lk_name[64];
+    Scope *lk_scope[64];
+    unsigned long long lk_serial[64];
+    unsigned long long lk_hash[64];
+    int lk_index[64];
+    int lk_depth[64];
 } Frame;
 
 static Program *g_prog;
@@ -8102,16 +8191,93 @@ static _Thread_local const char *g_rt_expected; /* expected-type hint (B10); per
 static _Thread_local int g_call_depth;
 #define MAX_CALL_DEPTH 1000
 
-static Binding *lookup_binding(Frame *fr, const char *name) {
-    for (Scope *s = fr ? fr->scope : NULL; s; s = s->parent) {
-        Binding *b = scope_find_local(s, name);
-        if (b) return b;
+/* Cache-hit probe for lookup_binding: the slot is keyed by the
+ * caller's name pointer (stable per Expr node); validity is proven by
+ * walking the live scope chain comparing serials and declaration
+ * generations, so scope entry/exit and shadowing declares all miss. */
+static inline Binding *lk_cache_hit(Frame *fr, const char *name) {
+    size_t slot = ((size_t)((uintptr_t)name >> 4)) & 63;
+    if (fr->lk_name[slot] != name || !fr->lk_scope[slot])
+        return NULL;
+    unsigned long long h = 1469598103934665603ULL;
+    int depth = 0;
+    int on_global = 0;
+    Scope *s = fr->scope;
+    while (s || !on_global) {
+        if (!s) {
+            if (!g_global_scope) break;
+            s = g_global_scope;
+            on_global = 1;
+        }
+        h = (h ^ s->serial) * 1099511628211ULL;
+        h = (h ^ s->decl_gen) * 1099511628211ULL;
+        if (s == fr->lk_scope[slot]) {
+            if (s->serial == fr->lk_serial[slot]
+                && depth == fr->lk_depth[slot] && h == fr->lk_hash[slot]) {
+                int idx = fr->lk_index[slot];
+                if (idx >= 0 && idx < s->count)
+                    return &s->binds[idx];
+            }
+            break;
+        }
+        if (on_global) break;
+        s = s->parent;
+        depth++;
     }
-    if (g_global_scope) {
-        Binding *b = scope_find_local(g_global_scope, name);
-        if (b) return b;
-    }
+    fr->lk_name[slot] = NULL;
     return NULL;
+}
+
+static Binding *lookup_binding_slow(Frame *fr, const char *name) {
+    Binding *found = NULL;
+    Scope *found_scope = NULL;
+    int found_idx = -1;
+    int found_depth = -1;
+    unsigned long long found_hash = 0;
+    unsigned long long h = 1469598103934665603ULL;
+    int depth = 0;
+    int on_global = 0;
+    Scope *s = fr ? fr->scope : NULL;
+    while (s || !on_global) {
+        if (!s) {
+            if (!g_global_scope) break;
+            s = g_global_scope;
+            on_global = 1;
+        }
+        h = (h ^ s->serial) * 1099511628211ULL;
+        h = (h ^ s->decl_gen) * 1099511628211ULL;
+        for (int i = 0; i < s->count; i++) {
+            if (s->binds[i].name == name || strcmp(s->binds[i].name, name) == 0) {
+                found = &s->binds[i];
+                found_scope = s;
+                found_idx = i;
+                found_depth = depth;
+                found_hash = h;
+                break;
+            }
+        }
+        if (found || on_global) break;
+        s = s->parent;
+        depth++;
+    }
+    if (found && fr && fr->scope && name) {
+        size_t slot = ((size_t)((uintptr_t)name >> 4)) & 63;
+        fr->lk_name[slot] = name;
+        fr->lk_scope[slot] = found_scope;
+        fr->lk_serial[slot] = found_scope->serial;
+        fr->lk_hash[slot] = found_hash;
+        fr->lk_index[slot] = found_idx;
+        fr->lk_depth[slot] = found_depth;
+    }
+    return found;
+}
+
+static inline Binding *lookup_binding(Frame *fr, const char *name) {
+    if (fr && fr->scope && name) {
+        Binding *b = lk_cache_hit(fr, name);
+        if (b) return b;
+    }
+    return lookup_binding_slow(fr, name);
 }
 
 static void prt_do(const char *name, Value *args, int argc, int line, FILE *out, int newline, const char *prefix);
@@ -16064,6 +16230,8 @@ static void assign_to_binding(Binding *b, const Value *newval, int line, const c
         free(vt);
     } else if (expected) {
         converted = value_convert(newval, expected, line, "assignment");
+    } else if (value_same_scalar_type(newval, &b->val)) {
+        converted = val_clone(newval);
     } else {
         /* Inferred variables keep their first type (int -> float widens). */
         char *inferred = value_type_string(&b->val);
@@ -16121,11 +16289,16 @@ static void assign_to_index(Expr *target, Frame *fr, const Value *newval, int li
     if (idx < 0 || idx >= base.arr->count)
         fail_at_code(5, line, "error[range]: index %lld out of bounds for array of length %d",
                      (long long)idx, base.arr->count);
-    char *et = value_type_string(&base.arr->elems[idx]);
-    Value converted = value_convert(newval, et, line, "element assignment");
-    free(et);
-    val_free(&base.arr->elems[idx]);
-    base.arr->elems[idx] = converted;
+    if (value_same_scalar_type(newval, &base.arr->elems[idx])) {
+        val_free(&base.arr->elems[idx]);
+        base.arr->elems[idx] = val_clone(newval);
+    } else {
+        char *et = value_type_string(&base.arr->elems[idx]);
+        Value converted = value_convert(newval, et, line, "element assignment");
+        free(et);
+        val_free(&base.arr->elems[idx]);
+        base.arr->elems[idx] = converted;
+    }
     val_free(&base);
 }
 
@@ -18685,8 +18858,16 @@ static int exec_stmt(Stmt *s, Frame *fr) {
             if (!b) fail_at(s->line, "undefined variable '%s' (declare it first with 'let')", s->name);
             const char *save_hint4 = g_rt_expected;
             char *hint_owned = NULL;
-            g_rt_expected = b->decl_type ? b->decl_type
-                : (hint_owned = value_type_string(&b->val));
+            if (b->decl_type) {
+                g_rt_expected = b->decl_type;
+            } else if (b->val.type == VT_INT || b->val.type == VT_FLOAT) {
+                g_rt_expected = val_width_name(&b->val);
+            } else if (b->val.type == VT_BOOL || b->val.type == VT_CHAR ||
+                       b->val.type == VT_VOID || b->val.type == VT_STRING) {
+                g_rt_expected = val_type_name(b->val.type);
+            } else {
+                g_rt_expected = (hint_owned = value_type_string(&b->val));
+            }
             Value rv = eval_expr(s->expr, fr);
             g_rt_expected = save_hint4;
             free(hint_owned);
@@ -25657,25 +25838,42 @@ static void lsp_emit_completions(StrBuf *sb, const char *txt, int *first_io) {
     for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++)
         lsp_emit_completion(sb, types[i], 25, "type", first_io);
 
-    struct { const char *import; int kind; const char *names[10]; } builtins[] = {
+    struct { const char *import; int kind; const char *names[24]; } builtins[] = {
         {"quickprt", 3, {"prt_", "prt", NULL}},
-        {"errors", 3, {"eprt_", "eprt", NULL}},
+        {"errors", 3, {"eprt_", "eprt", "ok", "err_assert", "err_parse", "err_file",
+                       "err_state", "err_network", "err_timeout", "err_range", "err_type",
+                       "err_divzero", "err_input", "err_permission", "err_math", "err_memory",
+                       "err_unknown", NULL}},
         {"io", 3, {"readln", "read_file", "read_text", "write_file", "file_exists", "parse_i64", "parse_f64", NULL}},
-        {"linux", 3, {"ex_cmd", "ex_cmd_", "ex_lang", "run", NULL}},
+        {"linux", 3, {"ex_cmd", "ex_cmd_", "ex_lang", "run", "ex_cmd_&_lang", NULL}},
         {"CLI", 14, {"cli", NULL}},
         {"GUI", 14, {"window", NULL}},
         {"socket", 3, {"set_client", "set_server", "hostname", "probe", "ask", "scan", NULL}},
+        {"socket", 14, {"connect", "accept", "send", "receive", "close", "timeout", "udp", NULL}},
         {"filesys", 3, {"create_file", "open_file", "write_file_newline", "close_file", "delete_file", "copy_file", "move_file", "rename_file", "list_files", NULL}},
         {"hashit", 14, {"hash", "start hash", "add to", "hex of", "digest of", NULL}},
         {"json", 14, {"to json", "from json", "read json file", "write json file", NULL}},
         {"thread/multiproc/asyncio", 14, {"start thread", "start process", "start task", "spawn", "wait for", "gather jobs", NULL}},
-        {"time", 14, {"now", "monotonic", "performance counter", "process time", "thread time", "format time", "parse time", "readable time", NULL}},
+        {"time", 14, {"now", "monotonic", "performance counter", "process time", "thread time",
+                       "format time", "parse time", "parse utc time", "readable time",
+                       "now in nanoseconds", "monotonic in nanoseconds", "year of", "month of",
+                       "day of", "hour of", "minute of", "second of", "weekday of", "yearday of",
+                       "daylight of", "timezone offset", "sleep for", NULL}},
         {"wifi", 3, {"name_and_start_wifi", "start_wifi_hotspot", "stop_wifi_hotspot", "wifi_hotspot_active", "create_password", NULL}},
         {"blues", 3, {"name_and_start_blues", "set_bluetooth_discoverable", "bluetooth_name", "create_password", NULL}},
         {"esp32", 14, {"pin", "led", "serial", "i2c", "spi", "wifi", "bluetooth", NULL}},
         {"arduino", 14, {"pin", "led", "serial", "i2c", "spi", "pwm", "adc", NULL}},
         {"raspberrypi", 14, {"pin", "led", "serial", "i2c", "spi", "gpio", NULL}},
         {"flipper", 14, {"flipper", "subghz", "rfid", "nfc", "infrared", NULL}},
+        {"sql", 3, {"open_database", "close_database", NULL}},
+        {"sql", 14, {"create table", "insert into", "select", "update", "delete from", NULL}},
+        {"ai", 14, {"ask", "stream", "embed", "similarity", "forget", "status", "set system", NULL}},
+        {"systemproc", 14, {"platform", "machine", "system name", "node name", "kernel release",
+                            "processor count", "process id", "arguments", "argument count",
+                            "environment", "set environment", "join path", "folder of",
+                            "file name of", "is file", "is folder", "run command",
+                            "rolang version", "home folder", "sleep", NULL}},
+        {"code", 3, {"start_coding", "end_code", NULL}},
     };
     for (size_t b = 0; b < sizeof(builtins) / sizeof(builtins[0]); b++) {
         if (txt && !lsp_doc_imports(txt, builtins[b].import)) continue;
@@ -25874,6 +26072,9 @@ static void lsp_emit_signature_help(StrBuf *sb, const char *txt, size_t cursor) 
         {"parse_f64", "parse_f64(s: str) -> Result[f64,parse]", {"s: str", NULL}},
         {"ex_cmd", "ex_cmd(cmd: str) -> i64", {"cmd: str", NULL}},
         {"ex_cmd", "ex_cmd?(cmd: str)", {"cmd: str", NULL}},
+        {"open_database", "open_database(path: str)", {"path: str", NULL}},
+        {"start_coding", "start_coding(name: str)", {"name: str", NULL}},
+        {"ok", "ok(value)", {"value", NULL}},
     };
     for (size_t k = 0; k < sizeof(known) / sizeof(known[0]); k++) {
         if (strcmp(callee, known[k].name) != 0) continue;

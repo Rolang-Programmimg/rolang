@@ -420,6 +420,14 @@ add("socket", "probe-statement", (
     '    probe "127.0.0.1:__PORT__" as open_later;\n'
     '    prt_("after_close={}", open_later);\n'
     '  }\n}\n'))
+add("socket", "flipper-scan-coexists", (
+    'rolang::import::<quickprt>\nrolang::import::<socket>\nrolang::mod::<flipper>\n'
+    'stack->main() {\n'
+    '    flipper {\n'
+    '        scan for bluetooth devices as ble_devices;\n'
+    '        prt_("ble={}", ble_devices);\n'
+    '      }\n    }\n'
+    '  }\n}\n'))
 add("socket", "ask-echo", (
     'rolang::import::<quickprt>\nrolang::import::<socket>\n'
     'rolang::import::<thread/multiproc/asyncio>\n'
