@@ -145,6 +145,9 @@ add("io", "empty-file", qp(
     'rolang::import::<errors>\nrolang::import::<io>\n'))
 
 # ---------------------------------------------------------------- linux
+add("linux", "run-statement", qp(
+    '    run "true";\n    prt_("done");',
+    'rolang::import::<linux>\n'))
 add("linux", "ex-cmd-true", qp(
     '    ex_cmd("true");\n    prt_("done");',
     'rolang::import::<linux>\n'))
@@ -397,6 +400,61 @@ add("socket", "probe-open-closed", (
     '        prt_("after_close={}", open_later);\n        close;\n'
     '      }\n    }\n'
     '    prt_("done");\n'
+    '  }\n}\n'))
+add("socket", "probe-statement", (
+    'rolang::import::<quickprt>\nrolang::import::<socket>\n'
+    'rolang::import::<thread/multiproc/asyncio>\n'
+    'make event listening;\n'
+    'build-> serve() -> i64 {\n'
+    '    set_server("127.0.0.1:__PORT__") {\n'
+    '        signal listening;\n'
+    '        accept;\n        close;\n'
+    '      }\n    }\n'
+    '    return 0;\n  }\n}\n'
+    'stack->main() {\n'
+    '    start thread serve() as srv;\n'
+    '    wait for signal listening;\n'
+    '    probe "127.0.0.1:__PORT__" as open_now;\n'
+    '    prt_("open={}", open_now);\n'
+    '    wait for srv;\n'
+    '    probe "127.0.0.1:__PORT__" as open_later;\n'
+    '    prt_("after_close={}", open_later);\n'
+    '  }\n}\n'))
+add("socket", "ask-echo", (
+    'rolang::import::<quickprt>\nrolang::import::<socket>\n'
+    'rolang::import::<thread/multiproc/asyncio>\n'
+    'make event listening;\n'
+    'build-> serve() -> i64 {\n'
+    '    set_server("127.0.0.1:__PORT__") {\n'
+    '        signal listening;\n'
+    '        accept;\n        receive as m;\n        send "pong";\n        close;\n'
+    '      }\n    }\n'
+    '    return 0;\n  }\n}\n'
+    'stack->main() {\n'
+    '    start thread serve() as srv;\n'
+    '    wait for signal listening;\n'
+    '    set_client("127.0.0.1:__PORT__") {\n'
+    '        timeout 2;\n        connect;\n        ask "ping" as reply;\n'
+    '        prt_("reply={}", reply);\n        close;\n'
+    '      }\n    }\n'
+    '    wait for srv;\n'
+    '  }\n}\n'))
+add("socket", "scan-ports", (
+    'rolang::import::<quickprt>\nrolang::import::<socket>\n'
+    'rolang::import::<thread/multiproc/asyncio>\n'
+    'make event listening;\n'
+    'build-> serve() -> i64 {\n'
+    '    set_server("127.0.0.1:__PORT__") {\n'
+    '        signal listening;\n'
+    '        accept;\n        close;\n'
+    '      }\n    }\n'
+    '    return 0;\n  }\n}\n'
+    'stack->main() {\n'
+    '    start thread serve() as srv;\n'
+    '    wait for signal listening;\n'
+    '    scan "127.0.0.1" __PORT__ - 2..__PORT__ + 2 as open_ports;\n'
+    '    prt_("count={} first={}", open_ports.len, open_ports[0]);\n'
+    '    wait for srv;\n'
     '  }\n}\n'))
 add("socket", "connect-order", sock_prog(
     '        accept;\n        receive as msg;\n        send msg;\n        close;\n',
@@ -688,6 +746,15 @@ def concp(body, helpers=""):
 
 
 SQ = ('build-> square(x: i64) -> i64 {\n    return x * x;\n  }\n}\n')
+add("concurrency", "spawn-square", (
+    'rolang::import::<quickprt>\nrolang::import::<thread/multiproc/asyncio>\n'
+    'build-> work(x: i64) -> i64 {\n'
+    '    return x * x;\n  }\n}\n'
+    'stack->main() {\n'
+    '    spawn work(9) as job;\n'
+    '    result of job as r;\n'
+    '    prt_("square={}", r);\n'
+    '  }\n}\n'))
 add("concurrency", "thread", concp(
     '    start thread square(7) as j;\n    result of j as r;\n    prt_("r={}", r);', SQ))
 add("concurrency", "process", concp(

@@ -90,6 +90,11 @@ module.exports = grammar({
     [$.esp_every, $.expression_statement],
     [$.socket_send, $.expression_statement],
     [$.socket_statement],
+    [$.ai_op, $.parenthesized_expression],
+    [$.socket_probe, $.expression_statement],
+    [$.socket_scan, $.expression_statement],
+    [$.socket_statement, $.parenthesized_expression],
+    [$.socket_scan, $.flipper_op],
   ],
 
   rules: {
@@ -286,6 +291,8 @@ module.exports = grammar({
       $.socket_send,
       $.socket_receive,
       $.socket_timeout,
+      $.socket_probe,
+      $.socket_scan,
       $.esp32_statement,
       $.esp_every,
       $.esp_op,
@@ -348,7 +355,7 @@ module.exports = grammar({
     socket_statement: $ => seq(
       choice('set_client', 'set_server'),
       optional('('),
-      $.string_literal,
+      $.expression,
       optional(')'),
       optional('udp'),
       '{',
@@ -373,6 +380,26 @@ module.exports = grammar({
     socket_timeout: $ => seq(
       'timeout',
       $.expression,
+      ';',
+    ),
+
+    socket_probe: $ => seq(
+      'probe',
+      choice(
+        seq('as', $.identifier),
+        seq($.expression, 'as', $.identifier),
+      ),
+      ';',
+    ),
+
+    socket_scan: $ => seq(
+      'scan',
+      choice($.string_literal, $.identifier),
+      $.expression,
+      choice('..', '..='),
+      $.expression,
+      'as',
+      $.identifier,
       ';',
     ),
 
@@ -522,7 +549,7 @@ module.exports = grammar({
     ),
 
     conc_op: $ => seq(
-      choice('start', 'wait', 'result', 'await', 'gather', 'cancel', 'sleep', 'shared',
+      choice('start', 'spawn', 'wait', 'result', 'await', 'gather', 'cancel', 'sleep', 'shared',
              'increase', 'decrease', 'set', 'read', 'make', 'lock', 'unlock', 'signal',
              'clear', 'acquire', 'release', 'put', 'take', 'size', 'worker', 'current',
              'is', 'run', 'broadcast'),

@@ -1340,6 +1340,14 @@
         },
         {
           "type": "SYMBOL",
+          "name": "socket_probe"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "socket_scan"
+        },
+        {
+          "type": "SYMBOL",
           "name": "esp32_statement"
         },
         {
@@ -1686,7 +1694,7 @@
         },
         {
           "type": "SYMBOL",
-          "name": "string_literal"
+          "name": "expression"
         },
         {
           "type": "CHOICE",
@@ -1781,6 +1789,109 @@
         {
           "type": "SYMBOL",
           "name": "expression"
+        },
+        {
+          "type": "STRING",
+          "value": ";"
+        }
+      ]
+    },
+    "socket_probe": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "probe"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "as"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "identifier"
+                }
+              ]
+            },
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "expression"
+                },
+                {
+                  "type": "STRING",
+                  "value": "as"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "identifier"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": ";"
+        }
+      ]
+    },
+    "socket_scan": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "scan"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "string_literal"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "identifier"
+            }
+          ]
+        },
+        {
+          "type": "SYMBOL",
+          "name": "expression"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": ".."
+            },
+            {
+              "type": "STRING",
+              "value": "..="
+            }
+          ]
+        },
+        {
+          "type": "SYMBOL",
+          "name": "expression"
+        },
+        {
+          "type": "STRING",
+          "value": "as"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "identifier"
         },
         {
           "type": "STRING",
@@ -4278,6 +4389,10 @@
             {
               "type": "STRING",
               "value": "start"
+            },
+            {
+              "type": "STRING",
+              "value": "spawn"
             },
             {
               "type": "STRING",
@@ -7897,6 +8012,26 @@
     ],
     [
       "socket_statement"
+    ],
+    [
+      "ai_op",
+      "parenthesized_expression"
+    ],
+    [
+      "socket_probe",
+      "expression_statement"
+    ],
+    [
+      "socket_scan",
+      "expression_statement"
+    ],
+    [
+      "socket_statement",
+      "parenthesized_expression"
+    ],
+    [
+      "socket_scan",
+      "flipper_op"
     ]
   ],
   "precedences": [],

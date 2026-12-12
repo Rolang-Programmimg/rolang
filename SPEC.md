@@ -586,6 +586,9 @@ ex_lang ={./run.sh};                     // bare-brace form
 ex_cmd_&_lang = ["ls", "{./hello.py}"];  // command(s), then file(s), in order
 ```
 
+- `run "<program>";` is the one-line statement form: it runs the
+  program like a one-string `ex_cmd` (element 0 is the program —
+  no shell splitting) and discards the exit code.
 - `ex_cmd` takes an argv array (or varargs strings, or one string):
   element 0 is the program, the rest its arguments, executed via
   `fork`/`execvp` with inherited stdin/stdout/stderr. Returns the
@@ -775,7 +778,14 @@ set_server("127.0.0.1:9000") {
   `false` when it refuses or times out — it never errors, which
   makes port scanning possible; on success the client stays
   connected. Servers reject `probe` at check time.
+- `ask <expr> as <name>;` sends a string and receives the reply
+  into `name` in one statement (`send` + `receive`).
 - `close;` closes the socket and leaves the block.
+- Outside any socket block, `probe "<host:port>" as <name>;`
+  declares a mutable `bool` with the same non-fatal connect test
+  (1s timeout), and `scan "<host>" <first>..<last> as <name>;`
+  declares a mutable `[i64]` of the open ports in the range
+  (`..=` includes the last port; 200 ms per port).
 - `hostname()` (no arguments) returns this machine's name as a
   `string`.
 - Failures (`error[network]`, exit 8; `error[state]`, exit 10 for
@@ -1116,6 +1126,7 @@ their result over a pipe (number/text/bool/char/json results).
 
 ```ro
 start thread square(7) as t1;        // background thread
+spawn square(7) as t0;                // shorthand for start thread
 start process square(9) as p1;       // child process
 start task square(11) as a1;         // async task
 result of t1 as a;                   // wait + collect

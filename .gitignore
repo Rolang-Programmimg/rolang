@@ -1,2 +1,6 @@
 /rolang
 *.ro~
+
+# dotnet build artifacts
+benchmarks/portscan/csharp/obj/
+benchmarks/portscan/csharp/bin/

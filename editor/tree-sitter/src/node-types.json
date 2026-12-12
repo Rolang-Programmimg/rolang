@@ -1762,6 +1762,25 @@
     }
   },
   {
+    "type": "socket_probe",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "expression",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "socket_receive",
     "named": true,
     "fields": {},
@@ -1771,6 +1790,29 @@
       "types": [
         {
           "type": "identifier",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "socket_scan",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "expression",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "string_literal",
           "named": true
         }
       ]
@@ -1800,11 +1842,11 @@
       "required": true,
       "types": [
         {
-          "type": "statement",
+          "type": "expression",
           "named": true
         },
         {
-          "type": "string_literal",
+          "type": "statement",
           "named": true
         }
       ]
@@ -2016,7 +2058,15 @@
           "named": true
         },
         {
+          "type": "socket_probe",
+          "named": true
+        },
+        {
           "type": "socket_receive",
+          "named": true
+        },
+        {
+          "type": "socket_scan",
           "named": true
         },
         {
@@ -3011,6 +3061,10 @@
     "extra": true
   },
   {
+    "type": "probe",
+    "named": false
+  },
+  {
     "type": "process",
     "named": false
   },
@@ -3196,6 +3250,10 @@
   },
   {
     "type": "sleep",
+    "named": false
+  },
+  {
+    "type": "spawn",
     "named": false
   },
   {

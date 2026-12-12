@@ -31,6 +31,7 @@ syn keyword roType i8 i16 i32 i64 u8 u16 u32 u64 isize usize f32 f64 bool string
 " Imports: builtin names, and module paths (rolang::import::<./path>)
 syn match roImport "rolang::\(import\|mod\)::<[a-zA-Z0-9_./-]*\ze>"
 syn keyword roKeyword pin led pwm analog touch hall serial i2c spi wifi bluetooth simulate camera display watchdog deep sleep restart setup loop every uart gpio adc dac
+syn keyword roKeyword connect accept send receive timeout probe scan ask spawn
 syn keyword roKeyword flipper subghz rfid nfc mifare infrared ibutton badusb listen analyze record replay emulate scan capture inject terminal ssh wireguard openvpn ikev2 hotspot nvme sdr cellular satellite kodi plex
 " ex_lang brace paths: {./file.py}, {/abs/path}, {script.sh}
 syn match roBracePath "{[A-Za-z0-9_./-]\+}"

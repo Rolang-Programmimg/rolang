@@ -1955,6 +1955,106 @@ stack->main() {
 EOF
 expect_error "socket: probe in a server block is rejected" "$TMP/sock_probe_bad.ro" \
     "'probe as ...;' is for clients (inside set_client)"
+cat > "$TMP/sock_stmtforms.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<socket>
+rolang::import::<thread/multiproc/asyncio>
+make event listening;
+make event ready2;
+build-> serve() -> i64 {
+    set_server("127.0.0.1:24981") {
+        signal listening;
+        accept;
+        close;
+      }
+    }
+    set_server("127.0.0.1:24981") {
+        signal ready2;
+        accept;
+        receive as m;
+        send "pong";
+        close;
+      }
+    }
+    return 0;
+  }
+}
+stack->main() {
+    start thread serve() as srv;
+    wait for signal listening;
+    probe "127.0.0.1:24981" as open_now;
+    prt_("stmt_probe_open={}", open_now);
+    probe "127.0.0.1:24982" as open_never;
+    prt_("stmt_probe_closed={}", open_never);
+    wait for signal ready2;
+    set_client("127.0.0.1:24981") {
+        timeout 2;
+        connect;
+        ask "ping" as reply;
+        prt_("ask_reply={}", reply);
+        close;
+      }
+    }
+    wait for srv;
+    scan "127.0.0.1" 24980..24983 as open_ports;
+    prt_("scan_count={}", open_ports.len);
+  }
+}
+EOF
+printf 'stmt_probe_open=true\nstmt_probe_closed=false\nask_reply=pong\nscan_count=0\n' > "$TMP/sock_stmtforms.expected"
+"$BIN" compile "$TMP/sock_stmtforms.ro" -o "$TMP/sock_stmtforms.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/sock_stmtforms.ro" >"$TMP/sf_i.out" 2>"$TMP/sf_i.err" \
+   && timeout 20 "$TMP/sock_stmtforms.bin" >"$TMP/sf_n.out" 2>"$TMP/sf_n.err" \
+   && diff -q "$TMP/sock_stmtforms.expected" "$TMP/sf_i.out" >/dev/null \
+   && diff -q "$TMP/sf_i.out" "$TMP/sf_n.out" >/dev/null; then
+    pass "socket: statement probe + ask + scan interp==native"
+else
+    bad "socket: statement probe + ask + scan interp==native"
+    cat "$TMP/sf_i.out" "$TMP/sf_n.out" "$TMP/sf_i.err" "$TMP/sf_n.err" 2>/dev/null
+fi
+cat > "$TMP/linux_run.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<linux>
+stack->main() {
+    run "true";
+    prt_("done");
+  }
+}
+EOF
+"$BIN" compile "$TMP/linux_run.ro" -o "$TMP/linux_run.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/linux_run.ro" >"$TMP/lr_i.out" 2>&1 \
+   && timeout 20 "$TMP/linux_run.bin" >"$TMP/lr_n.out" 2>&1 \
+   && diff -q "$TMP/lr_i.out" "$TMP/lr_n.out" >/dev/null \
+   && grep -qF "done" "$TMP/lr_i.out"; then
+    pass "linux: run statement interp==native"
+else
+    bad "linux: run statement interp==native"
+    cat "$TMP/lr_i.out" "$TMP/lr_n.out" 2>/dev/null
+fi
+cat > "$TMP/spawn.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<thread/multiproc/asyncio>
+build-> work(x: i64) -> i64 {
+    return x * x;
+  }
+}
+stack->main() {
+    spawn work(9) as job;
+    result of job as r;
+    prt_("square={}", r);
+  }
+}
+EOF
+"$BIN" compile "$TMP/spawn.ro" -o "$TMP/spawn.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/spawn.ro" >"$TMP/sp_i.out" 2>&1 \
+   && timeout 20 "$TMP/spawn.bin" >"$TMP/sp_n.out" 2>&1 \
+   && diff -q "$TMP/sp_i.out" "$TMP/sp_n.out" >/dev/null \
+   && grep -qF "square=81" "$TMP/sp_i.out"; then
+    pass "concurrency: spawn shorthand interp==native"
+else
+    bad "concurrency: spawn shorthand interp==native"
+    cat "$TMP/sp_i.out" "$TMP/sp_n.out" 2>/dev/null
+fi
 cat > "$TMP/sock_noimport.ro" <<'EOF'
 stack->main() {
     set_client("127.0.0.1:9000") {

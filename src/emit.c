@@ -6607,6 +6607,81 @@ static void em_stmt(Stmt *s) {
             }
             return;
         }
+        case ST_PROBE_ADDR: {
+            em_ind(g_em->indent);
+            fprintf(g_em->out, "_Bool v_%s = ro_sock_probe_addr(", s->name);
+            em_expr(s->expr, "string");
+            fputs(", 1000);\n", g_em->out);
+            em_var_declare_mut(s->name, "bool", 1);
+            return;
+        }
+        case ST_ASK: {
+            em_ind(g_em->indent);
+            if (g_em->sock_depth > 0) {
+                fprintf(g_em->out, "ro_sock_send(&%s, ", g_em->sock_handles[g_em->sock_depth - 1]);
+                em_expr(s->expr, "string");
+                fputs(");\n", g_em->out);
+                em_ind(g_em->indent);
+                char vb[512];
+                snprintf(vb, sizeof vb, "v_%s", s->name);
+                fprintf(g_em->out, "char* v_%s = ro_sock_recv(&%s);\n",
+                        s->name, g_em->sock_handles[g_em->sock_depth - 1]);
+                em_var_declare_mut(s->name, "string", 1);
+                em_owned_add_force(vb, "string", 1);
+            }
+            return;
+        }
+        case ST_SCAN: {
+            em_emit_struct_for("[i64]");
+            int id = em_tmp();
+            em_ind(g_em->indent);
+            fprintf(g_em->out, "struct Arr_i64 *__sa%d = xmalloc(sizeof(struct Arr_i64));\n", id);
+            em_ind(g_em->indent);
+            fprintf(g_em->out, "__sa%d->count = 0; __sa%d->cap = 0; __sa%d->refcount = 1; __sa%d->elems = xmalloc(sizeof(int64_t));\n", id, id, id, id);
+            em_ind(g_em->indent);
+            fprintf(g_em->out, "struct Arr_i64* v_%s = __sa%d;\n", s->name, id);
+            em_ind(g_em->indent);
+            fprintf(g_em->out, "char *ro_shost%d = ", id);
+            em_expr(s->expr, "string");
+            fputs(";\n", g_em->out);
+            em_ind(g_em->indent);
+            fprintf(g_em->out, "int64_t __slo%d = ", id);
+            em_expr(s->range_start, "i64");
+            fputs(";\n", g_em->out);
+            em_ind(g_em->indent);
+            fprintf(g_em->out, "int64_t __shi%d = ", id);
+            em_expr(s->range_end, "i64");
+            fputs(";\n", g_em->out);
+            em_ind(g_em->indent);
+            fprintf(g_em->out, "int64_t __slast%d = __shi%d - %d;\n", id, id, s->inclusive ? 0 : 1);
+            em_ind(g_em->indent);
+            fprintf(g_em->out, "for (int64_t __sp%d = __slo%d; __sp%d <= __slast%d; __sp%d++) {\n", id, id, id, id, id);
+            em_ind(g_em->indent + 1);
+            fprintf(g_em->out, "char __saddr%d[512]; snprintf(__saddr%d, sizeof __saddr%d, \"%%s:%%lld\", ro_shost%d, (long long)__sp%d);\n", id, id, id, id, id);
+            em_ind(g_em->indent + 1);
+            fprintf(g_em->out, "if (ro_sock_probe_addr(__saddr%d, 200)) { int64_t __sv%d = __sp%d; ro_arr_push((void**)&v_%s->elems, &v_%s->count, &v_%s->cap, sizeof(int64_t), &__sv%d); }\n", id, id, id, s->name, s->name, s->name, id);
+            em_ind(g_em->indent + 1);
+            fprintf(g_em->out, "if (__sp%d == __slast%d) break; }\n", id, id);
+            em_var_declare_mut(s->name, "[i64]", 1);
+            { char vb[512]; snprintf(vb, sizeof vb, "v_%s", s->name); em_owned_add_force(vb, "[i64]", 1); }
+            return;
+        }
+        case ST_RUN_CMD: {
+            Expr *call = xmalloc(sizeof(Expr));
+            memset(call, 0, sizeof *call);
+            call->kind = EX_CALL;
+            call->name = "ex_cmd";
+            call->line = s->line;
+            call->args = xmalloc(sizeof(Expr *));
+            call->args[0] = s->expr;
+            call->argc = 1;
+            em_ind(g_em->indent);
+            em_expr(call, "i64");
+            fputs(";\n", g_em->out);
+            free(call->args);
+            free(call);
+            return;
+        }
         case ST_TIMEOUT: {
             em_ind(g_em->indent);
             if (g_em->sock_depth > 0) {
@@ -9368,6 +9443,7 @@ static const char EM_SOCK_PRELUDE[] =
 "    struct sockaddr_storage addr;\n"
 "    socklen_t addrlen;\n"
 "    int64_t timeout_secs;\n"
+"    int64_t timeout_ms;\n"
 "    int timeout_set;\n"
 "} RoSock;\n"
 "static _Noreturn void ro_sock_die(const char *kind, const char *msg) {\n"
@@ -9394,6 +9470,29 @@ static const char EM_SOCK_PRELUDE[] =
 "    memcpy(host, addr, hostlen);\n"
 "    host[hostlen] = 0;\n"
 "    const char *port = colon + 1;\n"
+"    {\n"
+"        struct sockaddr_in sin;\n"
+"        memset(&sin, 0, sizeof sin);\n"
+"        if (inet_pton(AF_INET, host, &sin.sin_addr) == 1) {\n"
+"            long pv = 0; int pok = *port != 0;\n"
+"            for (const char *pp = port; *pp; pp++) {\n"
+"                if (*pp < '0' || *pp > '9') { pok = 0; break; }\n"
+"                pv = pv * 10 + (*pp - '0');\n"
+"                if (pv > 65535) { pok = 0; break; }\n"
+"            }\n"
+"            if (pok) {\n"
+"                sin.sin_family = AF_INET;\n"
+"                sin.sin_port = htons((unsigned short)pv);\n"
+"                memcpy(&rt->addr, &sin, sizeof sin);\n"
+"                rt->addrlen = (socklen_t)sizeof sin;\n"
+"                rt->peerlen = rt->addrlen;\n"
+"                memcpy(&rt->peer, &rt->addr, rt->addrlen);\n"
+"                if (!rt->is_server) rt->has_peer = 1;\n"
+"                free(host);\n"
+"                return;\n"
+"            }\n"
+"        }\n"
+"    }\n"
 "    struct addrinfo hints;\n"
 "    memset(&hints, 0, sizeof hints);\n"
 "    hints.ai_family = AF_UNSPEC;\n"
@@ -9520,7 +9619,7 @@ static const char EM_SOCK_PRELUDE[] =
 "        pfd.fd = fd;\n"
 "        pfd.events = POLLOUT;\n"
 "        pfd.revents = 0;\n"
-"        int ms = rt->timeout_set ? (int)(rt->timeout_secs * 1000) : 1000;\n"
+"        int ms = rt->timeout_set ? (int)rt->timeout_ms : 1000;\n"
 "        if (poll(&pfd, 1, ms) > 0) {\n"
 "            int err = 0;\n"
 "            socklen_t elen = sizeof err;\n"
@@ -9534,6 +9633,19 @@ static const char EM_SOCK_PRELUDE[] =
 "    return 1;\n"
 "#endif\n"
 "}\n"
+"static void ro_sock_cleanup(RoSock *rt);\n"
+"static int ro_sock_probe_addr(const char *addr, int ms) {\n"
+"    RoSock rt;\n"
+"    memset(&rt, 0, sizeof rt);\n"
+"    rt.listen_fd = rt.conn_fd = rt.fd = -1;\n"
+"    ro_sock_parse_addr(&rt, addr);\n"
+"    rt.timeout_set = 1;\n"
+"    rt.timeout_ms = ms;\n"
+"    int ok = ro_sock_probe(&rt);\n"
+"    ro_sock_cleanup(&rt);\n"
+"    return ok;\n"
+"}\n"
+"\n"
 "static char *ro_sock_recv(RoSock *rt) {\n"
 "    int fd = ro_sock_active_fd(rt);\n"
 "    if (fd < 0 || (!rt->connected && !(rt->udp && (rt->is_server || rt->has_peer)))) {\n"
@@ -9563,6 +9675,7 @@ static const char EM_SOCK_PRELUDE[] =
 "static void ro_sock_set_timeout(RoSock *rt, int64_t secs) {\n"
 "    if (secs < 0) secs = 0;\n"
 "    rt->timeout_secs = secs;\n"
+"    rt->timeout_ms = secs * 1000;\n"
 "    rt->timeout_set = 1;\n"
 "    struct timeval tv;\n"
 "    tv.tv_sec = (time_t)secs;\n"

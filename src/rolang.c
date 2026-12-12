@@ -1106,7 +1106,7 @@ typedef enum {
     ST_BLOCK, ST_LET, ST_ASSIGN, ST_INCDEC, ST_IF, ST_WHILE,
     ST_FOR_C, ST_FOR_RANGE, ST_FOR_EACH, ST_RETURN, ST_BREAK, ST_CONTINUE,
     ST_DEFER, ST_EXPR, ST_EMPTY, ST_CONSULTATE, ST_CLI, ST_GUI, ST_CLOSE,
-    ST_SOCKET, ST_CONNECT, ST_ACCEPT, ST_SEND, ST_RECEIVE, ST_PROBE, ST_SOCK_CLOSE, ST_TIMEOUT,
+    ST_SOCKET, ST_CONNECT, ST_ACCEPT, ST_SEND, ST_RECEIVE, ST_PROBE, ST_PROBE_ADDR, ST_ASK, ST_SCAN, ST_RUN_CMD, ST_SOCK_CLOSE, ST_TIMEOUT,
     ST_ESP32, ST_ESP_OP, ST_EVERY, ST_SETUP, ST_LOOPDEV, ST_FILESYS_OP, ST_AI_OP,
     ST_SQL_RAW, ST_SQL_INSERT, ST_SQL_SELECT, ST_SYSPROC_OP, ST_CODE_BLOCK, ST_END_CODE,
     ST_HASH_OP, ST_JSON_OP, ST_CONC_OP, ST_TIME_OP, ST_FLIPPER_OP
@@ -5716,6 +5716,15 @@ static Stmt *parse_conc_stmt(Parser *p, Token *kw) {
     const char *w = kw->text;
     advance(p);
     Stmt *s = new_stmt(ST_CONC_OP, kw);
+    if (strcmp(w, "spawn") == 0) {
+        /* spawn f(...) as job; -- shorthand for start thread */
+        s->conc_kind = CONC_K_THREAD;
+        s->conc_op = CONC_LAUNCH;
+        s->expr = parse_expr(p);
+        s->name = esp_parse_as_name(p);
+        expect(p, T_SEMI, "';' after spawn (spawn f(...) as job;)");
+        return s;
+    }
     if (strcmp(w, "start") == 0) {
         Token *kindtok = expect(p, T_IDENT, "'thread', 'process', 'task' or 'timer' after 'start'");
         if (strcmp(kindtok->text, "thread") == 0) s->conc_kind = CONC_K_THREAD;
@@ -6126,6 +6135,17 @@ static Stmt *parse_stmt(Parser *p) {
                     expect(p, T_SEMI, "';' after probe");
                     return s;
                 }
+                if (strcmp(t->text, "ask") == 0 && n1->type != T_ASSIGN &&
+                    !is_assign_op(n1->type) && n1->type != T_COLONEQ) {
+                    advance(p); /* ask */
+                    Stmt *s = new_stmt(ST_ASK, t);
+                    s->expr = parse_expr(p);
+                    { Token *as_tok = expect(p, T_IDENT, "'as' before the reply variable (ask \"...\" as reply;)");
+                      if (strcmp(as_tok->text, "as") != 0) fail_at(as_tok->line, "expected 'as' before the reply variable (ask \"...\" as reply;)"); }
+                    s->name = expect(p, T_IDENT, "a variable name after 'ask ... as'")->text;
+                    expect(p, T_SEMI, "';' after ask");
+                    return s;
+                }
                 if (strcmp(t->text, "timeout") == 0 && n1->type != T_ASSIGN &&
                     !is_assign_op(n1->type) && n1->type != T_COLONEQ) {
                     advance(p);
@@ -6134,6 +6154,45 @@ static Stmt *parse_stmt(Parser *p) {
                     expect(p, T_SEMI, "';' after the timeout");
                     return s;
                 }
+            }
+            if (p->prog->imported_socket && strcmp(t->text, "probe") == 0 &&
+                !(n1->type == T_IDENT && strcmp(n1->text, "as") == 0) && n1->type != T_LPAREN && n1->type != T_ASSIGN &&
+                !is_assign_op(n1->type) && n1->type != T_COLONEQ && n1->type != T_SEMI) {
+                advance(p); /* probe */
+                Stmt *s = new_stmt(ST_PROBE_ADDR, t);
+                s->expr = parse_expr(p);
+                { Token *as_tok = expect(p, T_IDENT, "'as' before the result variable (probe \"host:port\" as ok;)");
+                  if (strcmp(as_tok->text, "as") != 0) fail_at(as_tok->line, "expected 'as' before the result variable (probe \"host:port\" as ok;)"); }
+                s->name = expect(p, T_IDENT, "a variable name after 'probe ... as'")->text;
+                expect(p, T_SEMI, "';' after probe");
+                return s;
+            }
+            if (p->prog->imported_socket && strcmp(t->text, "scan") == 0 &&
+                n1->type != T_LPAREN && n1->type != T_ASSIGN &&
+                !is_assign_op(n1->type) && n1->type != T_COLONEQ) {
+                advance(p); /* scan */
+                Stmt *s = new_stmt(ST_SCAN, t);
+                s->expr = parse_expr(p);              /* host string */
+                s->range_start = parse_expr(p);       /* first port */
+                if (match(p, T_DOTDOT) || check(p, T_DOTDOTEQ)) {
+                    s->inclusive = match(p, T_DOTDOTEQ);
+                } else {
+                    fail_at(peek(p)->line, "expected '..' or '..=' in scan range (scan \"127.0.0.1\" 20000..25000 as open;)");
+                }
+                s->range_end = parse_expr(p);         /* last port */
+                { Token *as_tok = expect(p, T_IDENT, "'as' before the result variable (scan ... as open;)");
+                  if (strcmp(as_tok->text, "as") != 0) fail_at(as_tok->line, "expected 'as' before the result variable (scan ... as open;)"); }
+                s->name = expect(p, T_IDENT, "a variable name after 'scan ... as'")->text;
+                expect(p, T_SEMI, "';' after scan");
+                return s;
+            }
+            if (p->prog->imported_linux && strcmp(t->text, "run") == 0 &&
+                n1->type == T_STRING_LIT) {
+                advance(p); /* run */
+                Stmt *s = new_stmt(ST_RUN_CMD, t);
+                s->expr = parse_expr(p);
+                expect(p, T_SEMI, "';' after run");
+                return s;
             }
             {
                 const char *fw = t->text;
@@ -6289,7 +6348,8 @@ static Stmt *parse_stmt(Parser *p) {
                 (strcmp(t->text, "observes") == 0 && n1->type == T_IDENT &&
                  strcmp(n1->text, "daylight") == 0))
                 return parse_time_stmt(p, t);
-            if ((strcmp(t->text, "start") == 0 && n1->type == T_IDENT &&
+            if ((strcmp(t->text, "spawn") == 0 && n1->type == T_IDENT) ||
+                (strcmp(t->text, "start") == 0 && n1->type == T_IDENT &&
                  (strcmp(n1->text, "thread") == 0 || strcmp(n1->text, "process") == 0 ||
                   strcmp(n1->text, "task") == 0 || strcmp(n1->text, "timer") == 0)) ||
                 (strcmp(t->text, "wait") == 0 &&
@@ -10319,6 +10379,7 @@ typedef struct {
     struct sockaddr_storage addr;
     socklen_t addrlen;
     int64_t timeout_secs;
+    int64_t timeout_ms;
     int timeout_set;
 } SockRt;
 
@@ -10347,6 +10408,31 @@ static void sock_parse_addr(SockRt *rt, const char *addr) {
     rt->addr_str = xstrdup(addr);
     char *host = xstrndup(addr, (size_t)(colon - addr));
     const char *port = colon + 1;
+    /* Fast path: dotted-quad IPv4 literal -- no resolver call. */
+    {
+        struct sockaddr_in sin;
+        memset(&sin, 0, sizeof sin);
+        if (inet_pton(AF_INET, host, &sin.sin_addr) == 1) {
+            long pv = 0;
+            int pok = *port != '\0';
+            for (const char *pp = port; *pp; pp++) {
+                if (*pp < '0' || *pp > '9') { pok = 0; break; }
+                pv = pv * 10 + (*pp - '0');
+                if (pv > 65535) { pok = 0; break; }
+            }
+            if (pok) {
+                sin.sin_family = AF_INET;
+                sin.sin_port = htons((unsigned short)pv);
+                memcpy(&rt->addr, &sin, sizeof sin);
+                rt->addrlen = (socklen_t)sizeof sin;
+                rt->peerlen = rt->addrlen;
+                memcpy(&rt->peer, &rt->addr, rt->addrlen);
+                if (!rt->is_server) rt->has_peer = 1;   /* client UDP sends to addr */
+                free(host);
+                return;
+            }
+        }
+    }
     struct addrinfo hints;
     memset(&hints, 0, sizeof hints);
     hints.ai_family = AF_UNSPEC;
@@ -10449,7 +10535,7 @@ static int sock_probe(SockRt *rt) {
         pfd.fd = fd;
         pfd.events = POLLOUT;
         pfd.revents = 0;
-        int ms = rt->timeout_set ? (int)(rt->timeout_secs * 1000) : 1000;
+        int ms = rt->timeout_set ? (int)rt->timeout_ms : 1000;
         if (poll(&pfd, 1, ms) > 0) {
             int err = 0;
             socklen_t elen = sizeof err;
@@ -10462,6 +10548,22 @@ static int sock_probe(SockRt *rt) {
     rt->connected = 1;
     return 1;
 #endif
+}
+
+static void sock_cleanup(SockRt *rt);   /* defined below */
+
+/* One-shot TCP probe of "host:port" (statement probe / scan):
+ * builds a throwaway client socket, probes it, cleans up. */
+static int sock_probe_addr(const char *addr, int ms) {
+    SockRt rt;
+    memset(&rt, 0, sizeof rt);
+    rt.listen_fd = rt.conn_fd = rt.fd = -1;
+    sock_parse_addr(&rt, addr);
+    rt.timeout_set = 1;
+    rt.timeout_ms = ms;
+    int ok = sock_probe(&rt);
+    sock_cleanup(&rt);
+    return ok;
 }
 
 static void sock_do_accept(SockRt *rt) {
@@ -10528,6 +10630,7 @@ static char *sock_recv_str(SockRt *rt) {
 static void sock_set_timeout(SockRt *rt, int64_t secs) {
     if (secs < 0) secs = 0;
     rt->timeout_secs = secs;
+    rt->timeout_ms = secs * 1000;
     rt->timeout_set = 1;
     struct timeval tv;
     tv.tv_sec = (time_t)secs;
@@ -14585,6 +14688,68 @@ static Value eval_expr(Expr *e, Frame *fr) {
             }
             Value lv = eval_expr(e->left, fr);
             Value rv = eval_expr(e->right, fr);
+            /* Fast path: plain i64/f64 arithmetic and comparisons,
+             * mirroring apply_binary's promoted semantics exactly
+             * (IW_64 promotion, unsigned-wins comparisons, wrapping
+             * division). Anything else falls through to apply_binary. */
+            {
+                int li = lv.type == VT_INT && lv.width == IW_64;
+                int ri = rv.type == VT_INT && rv.width == IW_64;
+                int lf = lv.type == VT_FLOAT && !lv.is_unsigned;
+                int rf = rv.type == VT_FLOAT && !rv.is_unsigned;
+                int handled = 0;
+                Value fast = val_void();
+                if (li && ri) {
+                    int puns = lv.is_unsigned || rv.is_unsigned;
+                    uint64_t a = (uint64_t)lv.i, b = (uint64_t)rv.i;
+                    switch (e->op) {
+                        case T_PLUS: fast = val_int_typed((int64_t)(a + b), IW_64, puns); handled = 1; break;
+                        case T_MINUS: fast = val_int_typed((int64_t)(a - b), IW_64, puns); handled = 1; break;
+                        case T_STAR: fast = val_int_typed((int64_t)(a * b), IW_64, puns); handled = 1; break;
+                        case T_SLASH:
+                            if (rv.i == 0) fail_at_code(3, e->line, "error[divzero]: division by zero");
+                            if (!puns && lv.i == INT64_MIN && rv.i == -1) fast = val_int_typed(INT64_MIN, IW_64, puns);
+                            else fast = val_int_typed(puns ? (int64_t)(a / b) : lv.i / rv.i, IW_64, puns);
+                            handled = 1; break;
+                        case T_PERCENT:
+                            if (rv.i == 0) fail_at_code(3, e->line, "error[divzero]: division by zero (modulo)");
+                            if (!puns && lv.i == INT64_MIN && rv.i == -1) fast = val_int_typed(0, IW_64, puns);
+                            else fast = val_int_typed(puns ? (int64_t)(a % b) : lv.i % rv.i, IW_64, puns);
+                            handled = 1; break;
+                        case T_EQEQ: fast = val_bool(lv.i == rv.i); handled = 1; break;
+                        case T_NEQ: fast = val_bool(lv.i != rv.i); handled = 1; break;
+                        case T_LT: fast = val_bool(puns ? (a < b) : (lv.i < rv.i)); handled = 1; break;
+                        case T_LE: fast = val_bool(puns ? (a <= b) : (lv.i <= rv.i)); handled = 1; break;
+                        case T_GT: fast = val_bool(puns ? (a > b) : (lv.i > rv.i)); handled = 1; break;
+                        case T_GE: fast = val_bool(puns ? (a >= b) : (lv.i >= rv.i)); handled = 1; break;
+                        default: break;
+                    }
+                } else if ((li || lf) && (ri || rf)) {
+                    double x = as_double(&lv), y = as_double(&rv);
+                    switch (e->op) {
+                        case T_PLUS: fast = val_float(x + y); handled = 1; break;
+                        case T_MINUS: fast = val_float(x - y); handled = 1; break;
+                        case T_STAR: fast = val_float(x * y); handled = 1; break;
+                        case T_SLASH:
+                            if (y == 0.0) fail_at_code(3, e->line, "error[divzero]: division by zero");
+                            fast = val_float(x / y); handled = 1; break;
+                        case T_PERCENT:
+                            if (y == 0.0) fail_at_code(3, e->line, "error[divzero]: division by zero (modulo)");
+                            fast = val_float(fmod(x, y)); handled = 1; break;
+                        case T_EQEQ: fast = val_bool(x == y); handled = 1; break;
+                        case T_NEQ: fast = val_bool(x != y); handled = 1; break;
+                        case T_LT: fast = val_bool(x < y); handled = 1; break;
+                        case T_LE: fast = val_bool(x <= y); handled = 1; break;
+                        case T_GT: fast = val_bool(x > y); handled = 1; break;
+                        case T_GE: fast = val_bool(x >= y); handled = 1; break;
+                        default: break;
+                    }
+                }
+                if (handled) {
+                    val_free(&lv); val_free(&rv);
+                    return fast;
+                }
+            }
             return apply_binary(e->op, lv, rv, e->line);
         }
         case EX_ARRAY: {
@@ -18355,6 +18520,71 @@ static int exec_stmt(Stmt *s, Frame *fr) {
             val_free(&v);
             return FLOW_NORMAL;
         }
+        case ST_PROBE_ADDR: {
+            char *addr = esp_eval_string(s->expr, fr, s->line);
+            int ok = sock_probe_addr(addr, 1000);
+            free(addr);
+            Value v = val_bool(ok);
+            scope_declare(fr->scope, s->name, &v, 1, "bool");
+            val_free(&v);
+            return FLOW_NORMAL;
+        }
+        case ST_ASK: {
+            Value v = eval_expr(s->expr, fr);
+            Value cv = value_convert(&v, "string", s->line, "ask message");
+            val_free(&v);
+            if (g_cur_socket) sock_send_str(g_cur_socket, cv.s ? cv.s : "");
+            val_free(&cv);
+            char *msg = g_cur_socket ? sock_recv_str(g_cur_socket) : xstrdup("");
+            Value rv = val_string_take(msg);
+            scope_declare(fr->scope, s->name, &rv, 1, "string");
+            val_free(&rv);
+            return FLOW_NORMAL;
+        }
+        case ST_SCAN: {
+            char *host = esp_eval_string(s->expr, fr, s->line);
+            int64_t lo = esp_eval_int(s->range_start, fr);
+            int64_t hi = esp_eval_int(s->range_end, fr);
+            ArrObj *arr = xmalloc(sizeof(ArrObj));
+            arr->count = 0; arr->cap = 0; arr->refcount = 1;
+            g_live_arrays++;
+            arr->elems = NULL;
+            int64_t last = s->inclusive ? hi : hi - 1;
+            for (int64_t port = lo; port <= last; port++) {
+                char addrbuf[512];
+                snprintf(addrbuf, sizeof addrbuf, "%s:%lld", host, (long long)port);
+                if (sock_probe_addr(addrbuf, 200)) {
+                    if (arr->count >= arr->cap) {
+                        arr->cap = arr->cap ? arr->cap * 2 : 8;
+                        arr->elems = xrealloc(arr->elems, sizeof(Value) * (size_t)arr->cap);
+                    }
+                    arr->elems[arr->count++] = val_int(port);
+                }
+                if (port == last) break;   /* avoid lo..hi overflow wrap */
+            }
+            free(host);
+            Value v = val_void();
+            v.type = VT_ARRAY;
+            v.arr = arr;
+            scope_declare(fr->scope, s->name, &v, 1, "[i64]");
+            val_free(&v);
+            return FLOW_NORMAL;
+        }
+        case ST_RUN_CMD: {
+            Expr *call = xmalloc(sizeof(Expr));
+            memset(call, 0, sizeof *call);
+            call->kind = EX_CALL;
+            call->name = "ex_cmd";
+            call->line = s->line;
+            call->args = xmalloc(sizeof(Expr *));
+            call->args[0] = s->expr;
+            call->argc = 1;
+            Value r = eval_ex_call(call, fr);
+            val_free(&r);
+            free(call->args);
+            free(call);
+            return FLOW_NORMAL;
+        }
         case ST_TIMEOUT: {
             Value v = eval_expr(s->expr, fr);
             int64_t secs = (v.type == VT_INT || v.type == VT_CHAR) ? v.i : 0;
@@ -22059,6 +22289,52 @@ static void ct_check_stmt(Stmt *s) {
             cdeclare(s->name, "bool", 1);
             return;
         }
+        case ST_PROBE_ADDR: {
+            if (!g_prog->imported_socket)
+                fail_at(s->line, "'probe <address> as ...;' needs the socket import; add this line at the top of the file:\n"
+                                 "    rolang::import::<socket>");
+            char *t = ct_check_expr(s->expr);
+            ct_check_assignable_c(t, "string", s->line, s->col, "probe address");
+            free(t);
+            cdeclare(s->name, "bool", 1);
+            return;
+        }
+        case ST_ASK: {
+            if (!g_socket_kind)
+                fail_at(s->line, "'ask ... as ...;' can only be used inside set_client/set_server");
+            char *t = ct_check_expr(s->expr);
+            ct_check_assignable_c(t, "string", s->line, s->col, "ask message");
+            free(t);
+            cdeclare(s->name, "string", 1);
+            return;
+        }
+        case ST_SCAN: {
+            if (!g_prog->imported_socket)
+                fail_at(s->line, "'scan ... as ...;' needs the socket import; add this line at the top of the file:\n"
+                                 "    rolang::import::<socket>");
+            char *ht = ct_check_expr(s->expr);
+            ct_check_assignable_c(ht, "string", s->line, s->col, "scan host");
+            free(ht);
+            char *lt = ct_check_expr(s->range_start);
+            if (!ct_is_unknown(lt) && !ct_is_int_type(lt))
+                fail_atc_code(4, s->line, s->col, "error[type]: scan expects integer ports, got %s", lt);
+            free(lt);
+            char *rt2 = ct_check_expr(s->range_end);
+            if (!ct_is_unknown(rt2) && !ct_is_int_type(rt2))
+                fail_atc_code(4, s->line, s->col, "error[type]: scan expects integer ports, got %s", rt2);
+            free(rt2);
+            cdeclare(s->name, "[i64]", 1);
+            return;
+        }
+        case ST_RUN_CMD: {
+            if (!g_prog->imported_linux)
+                fail_at(s->line, "'run ...;' needs the linux import; add this line at the top of the file:\n"
+                                 "    rolang::import::<linux>");
+            char *t = ct_check_expr(s->expr);
+            ct_check_assignable_c(t, "string", s->line, s->col, "run command");
+            free(t);
+            return;
+        }
         case ST_SOCK_CLOSE: {
             if (!g_socket_kind)
                 fail_at(s->line, "'close;' can only be used inside a GUI button or a socket block");
@@ -25385,14 +25661,14 @@ static void lsp_emit_completions(StrBuf *sb, const char *txt, int *first_io) {
         {"quickprt", 3, {"prt_", "prt", NULL}},
         {"errors", 3, {"eprt_", "eprt", NULL}},
         {"io", 3, {"readln", "read_file", "read_text", "write_file", "file_exists", "parse_i64", "parse_f64", NULL}},
-        {"linux", 3, {"ex_cmd", "ex_cmd_", "ex_lang", NULL}},
+        {"linux", 3, {"ex_cmd", "ex_cmd_", "ex_lang", "run", NULL}},
         {"CLI", 14, {"cli", NULL}},
         {"GUI", 14, {"window", NULL}},
-        {"socket", 3, {"set_client", "set_server", "hostname", NULL}},
+        {"socket", 3, {"set_client", "set_server", "hostname", "probe", "ask", "scan", NULL}},
         {"filesys", 3, {"create_file", "open_file", "write_file_newline", "close_file", "delete_file", "copy_file", "move_file", "rename_file", "list_files", NULL}},
         {"hashit", 14, {"hash", "start hash", "add to", "hex of", "digest of", NULL}},
         {"json", 14, {"to json", "from json", "read json file", "write json file", NULL}},
-        {"thread/multiproc/asyncio", 14, {"start thread", "start process", "start task", "wait for", "gather jobs", NULL}},
+        {"thread/multiproc/asyncio", 14, {"start thread", "start process", "start task", "spawn", "wait for", "gather jobs", NULL}},
         {"time", 14, {"now", "monotonic", "performance counter", "process time", "thread time", "format time", "parse time", "readable time", NULL}},
         {"wifi", 3, {"name_and_start_wifi", "start_wifi_hotspot", "stop_wifi_hotspot", "wifi_hotspot_active", "create_password", NULL}},
         {"blues", 3, {"name_and_start_blues", "set_bluetooth_discoverable", "bluetooth_name", "create_password", NULL}},
