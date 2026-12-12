@@ -3073,9 +3073,16 @@ static void em_expr_raw(Expr *e, const char *expected) {
                 em_truthy(e->left);
                 fputs("))", g_em->out);
             } else {
+                char *ut = em_infer_type(e->left);
+                int narrow = ut && (strcmp(ut, "i8") == 0 || strcmp(ut, "i16") == 0 ||
+                                     strcmp(ut, "i32") == 0 || strcmp(ut, "u8") == 0 ||
+                                     strcmp(ut, "u16") == 0 || strcmp(ut, "u32") == 0);
                 fputs("(-(", g_em->out);
-                em_expr(e->left, NULL);
+                if (narrow) fprintf(g_em->out, "(%s)(", ut[0] == 'u' ? "uint64_t" : "int64_t");
+                em_expr(e->left, narrow ? ut : NULL);
+                if (narrow) fputc(')', g_em->out);
                 fputs("))", g_em->out);
+                free(ut);
             }
             return;
         }
@@ -3256,14 +3263,22 @@ static void em_expr_raw(Expr *e, const char *expected) {
             }
             /* Compute in the promoted type, then truncate back to it
              * (C promotes small integers to int, which would lose
-             * the RoLang width otherwise). */
+             * the RoLang width otherwise). Narrow integers are widened
+             * to 64 bits first (after conversion to the promoted type,
+             * preserving mixed-sign equality) so i32 arithmetic cannot
+             * overflow signed int before the truncating cast. */
             {
                 const char *rw = prom;
                 if (is_float && both_f32) rw = "f32";
+                int narrow = !is_float && strcmp(prom, "i64") != 0 && strcmp(prom, "u64") != 0;
                 fprintf(g_em->out, "(%s)(", em_ctype(rw));
+                if (narrow) fprintf(g_em->out, "(%s)(", puns ? "uint64_t" : "int64_t");
                 em_expr(e->left, is_float ? (both_f32 ? "f32" : "f64") : prom);
+                if (narrow) fputc(')', g_em->out);
                 fprintf(g_em->out, " %s ", em_binary_op(e->op));
+                if (narrow) fprintf(g_em->out, "(%s)(", puns ? "uint64_t" : "int64_t");
                 em_expr(e->right, is_float ? (both_f32 ? "f32" : "f64") : prom);
+                if (narrow) fputc(')', g_em->out);
                 fputs(")", g_em->out);
             }
             return;
@@ -7056,6 +7071,13 @@ static void em_stmt(Stmt *s) {
                 fputs(");\n", g_em->out);
                 return;
             }
+            if (vt && strcmp(vt, "i32") == 0 && s->op != T_SLASHEQ && s->op != T_PERCENTEQ) {
+                fprintf(g_em->out, "v_%s = (int32_t)((int64_t)v_%s %s (int64_t)(", s->name, s->name,
+                        em_binary_op(compound_op_to_binary(s->op)));
+                em_expr(s->expr, "i32");
+                fputs("));\n", g_em->out);
+                return;
+            }
             fprintf(g_em->out, "v_%s %s ", s->name, em_compound_suffix(s->op));
             {
                 const char *save_hint = g_em_expected;
@@ -7088,6 +7110,15 @@ static void em_stmt(Stmt *s) {
                 em_expr(s->target->left, bt);
                 fprintf(g_em->out, ")->f_%s%s;\n", s->target->name, s->delta > 0 ? "++" : "--");
                 return;
+            }
+            {
+                const char *vt = em_var_type(s->name);
+                if (vt && strcmp(vt, "i32") == 0) {
+                    em_ind(g_em->indent);
+                    fprintf(g_em->out, "v_%s = (int32_t)((int64_t)v_%s %s 1);\n",
+                            s->name, s->name, s->delta > 0 ? "+" : "-");
+                    return;
+                }
             }
             em_fmtln("v_%s%s;", s->name, s->delta > 0 ? "++" : "--");
             return;
