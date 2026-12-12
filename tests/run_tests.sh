@@ -130,8 +130,8 @@ cat > "$TMP/badimport.ro" <<'EOF'
 rolang::import::<fmt>
 stack->main() {}}
 EOF
-expect_error "unknown import is rejected (only quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi and blues exist)" "$TMP/badimport.ro" \
-    "seventeen imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi and blues"
+expect_error "unknown import is rejected (only quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi, blues, regex, compress, http and uuid exist)" "$TMP/badimport.ro" \
+    "twenty-one imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi, blues, regex, compress, http and uuid"
 
 # --- wifi/blues imports: name and start this machine's radios -------
 # The fake-tool tests stub nmcli/bluetoothctl, i.e. the Linux backends;
@@ -2055,6 +2055,178 @@ else
     bad "concurrency: spawn shorthand interp==native"
     cat "$TMP/sp_i.out" "$TMP/sp_n.out" 2>/dev/null
 fi
+cat > "$TMP/regex_main.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<regex>
+stack->main() {
+    prt_("m={} m2={}", regex_match("abc123def", "[0-9]+"), regex_match("abc", "^z"));
+    let all := regex_find("a1 b22 c333", "[0-9]+");
+    prt_("found={} n={}", all, all.len);
+    let g := regex_groups("2026-12-11", "([0-9]+)-([0-9]+)-([0-9]+)");
+    prt_("y={} mo={} d={}", g[1], g[2], g[3]);
+  }
+}
+EOF
+"$BIN" compile "$TMP/regex_main.ro" -o "$TMP/regex_main.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/regex_main.ro" >"$TMP/rx_i.out" 2>&1 \
+   && timeout 20 "$TMP/regex_main.bin" >"$TMP/rx_n.out" 2>&1 \
+   && diff -q "$TMP/rx_i.out" "$TMP/rx_n.out" >/dev/null \
+   && grep -qF "m=true m2=false" "$TMP/rx_i.out" \
+   && grep -qF "y=2026 mo=12 d=11" "$TMP/rx_i.out"; then
+    pass "regex: match/find/groups interp==native"
+else
+    bad "regex: match/find/groups interp==native"
+    cat "$TMP/rx_i.out" "$TMP/rx_n.out" 2>/dev/null
+fi
+cat > "$TMP/regex_bad.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<regex>
+stack->main() {
+    prt_("{}", regex_match("x", "(["));
+  }
+}
+EOF
+"$BIN" compile "$TMP/regex_bad.ro" -o "$TMP/regex_bad.bin" >/dev/null 2>&1
+"$BIN" run "$TMP/regex_bad.ro" >"$TMP/rxb_i.out" 2>"$TMP/rxb_i.err"; brc_i=$?
+timeout 20 "$TMP/regex_bad.bin" >"$TMP/rxb_n.out" 2>"$TMP/rxb_n.err"; brc_n=$?
+if [ "$brc_i" = 6 ] && [ "$brc_n" = 6 ] && diff -q "$TMP/rxb_i.err" "$TMP/rxb_n.err" >/dev/null \
+   && grep -qF "error[parse]: invalid regular expression" "$TMP/rxb_i.err"; then
+    pass "regex: invalid pattern is error[parse] exit 6 in both engines"
+else
+    bad "regex: invalid pattern is error[parse] exit 6 in both engines (i=$brc_i n=$brc_n)"
+    cat "$TMP/rxb_i.err" "$TMP/rxb_n.err" 2>/dev/null
+fi
+cat > "$TMP/regex_noimport.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    prt_("{}", regex_match("x", "y"));
+  }
+}
+EOF
+expect_error "regex: regex_match without import is rejected" "$TMP/regex_noimport.ro" \
+    "'regex_match' needs the regex import"
+cat > "$TMP/compress_main.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<compress>
+stack->main() {
+    let msg := "hello hello hello, compressible world!";
+    let packed := compressed(msg);
+    prt_("smaller={}", packed.len < msg.len * 2);
+    prt_("roundtrip={}", decompressed(packed) == msg);
+  }
+}
+EOF
+"$BIN" compile "$TMP/compress_main.ro" -o "$TMP/compress_main.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/compress_main.ro" >"$TMP/cz_i.out" 2>&1 \
+   && timeout 20 "$TMP/compress_main.bin" >"$TMP/cz_n.out" 2>&1 \
+   && diff -q "$TMP/cz_i.out" "$TMP/cz_n.out" >/dev/null \
+   && grep -qF "roundtrip=true" "$TMP/cz_i.out"; then
+    pass "compress: compressed/decompressed round trip interp==native"
+else
+    bad "compress: compressed/decompressed round trip interp==native"
+    cat "$TMP/cz_i.out" "$TMP/cz_n.out" 2>/dev/null
+fi
+cat > "$TMP/compress_bad.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<compress>
+stack->main() {
+    prt_("{}", decompressed("!!!not-base64!!!"));
+  }
+}
+EOF
+"$BIN" compile "$TMP/compress_bad.ro" -o "$TMP/compress_bad.bin" >/dev/null 2>&1
+"$BIN" run "$TMP/compress_bad.ro" >"$TMP/czb_i.out" 2>"$TMP/czb_i.err"; brc_i=$?
+timeout 20 "$TMP/compress_bad.bin" >"$TMP/czb_n.out" 2>"$TMP/czb_n.err"; brc_n=$?
+if [ "$brc_i" = 6 ] && [ "$brc_n" = 6 ] && diff -q "$TMP/czb_i.err" "$TMP/czb_n.err" >/dev/null; then
+    pass "compress: corrupt data is error[parse] exit 6 in both engines"
+else
+    bad "compress: corrupt data is error[parse] exit 6 in both engines (i=$brc_i n=$brc_n)"
+    cat "$TMP/czb_i.err" "$TMP/czb_n.err" 2>/dev/null
+fi
+cat > "$TMP/compress_noimport.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    prt_("{}", compressed("x"));
+  }
+}
+EOF
+expect_error "compress: compressed without import is rejected" "$TMP/compress_noimport.ro" \
+    "'compressed' needs the compress import"
+printf 'hello-from-file\n' > "$TMP/httpdata.txt"
+cat > "$TMP/http_main.ro" <<EOF
+rolang::import::<quickprt>
+rolang::import::<http>
+stack->main() {
+    prt_("body={}", http_get("file://$TMP/httpdata.txt").trim());
+  }
+}
+EOF
+"$BIN" compile "$TMP/http_main.ro" -o "$TMP/http_main.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/http_main.ro" >"$TMP/ht_i.out" 2>&1 \
+   && timeout 20 "$TMP/http_main.bin" >"$TMP/ht_n.out" 2>&1 \
+   && diff -q "$TMP/ht_i.out" "$TMP/ht_n.out" >/dev/null \
+   && grep -qF "body=hello-from-file" "$TMP/ht_i.out"; then
+    pass "http: http_get over file:// interp==native"
+else
+    bad "http: http_get over file:// interp==native"
+    cat "$TMP/ht_i.out" "$TMP/ht_n.out" 2>/dev/null
+fi
+cat > "$TMP/http_bad.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<http>
+stack->main() {
+    prt_("{}", http_get("http://127.0.0.1:29998/nope"));
+  }
+}
+EOF
+"$BIN" compile "$TMP/http_bad.ro" -o "$TMP/http_bad.bin" >/dev/null 2>&1
+"$BIN" run "$TMP/http_bad.ro" >"$TMP/htb_i.out" 2>"$TMP/htb_i.err"; brc_i=$?
+timeout 20 "$TMP/http_bad.bin" >"$TMP/htb_n.out" 2>"$TMP/htb_n.err"; brc_n=$?
+if [ "$brc_i" = 8 ] && [ "$brc_n" = 8 ] && diff -q "$TMP/htb_i.err" "$TMP/htb_n.err" >/dev/null \
+   && grep -qF "error[network]: http request to" "$TMP/htb_i.err"; then
+    pass "http: unreachable URL is error[network] exit 8 in both engines"
+else
+    bad "http: unreachable URL is error[network] exit 8 in both engines (i=$brc_i n=$brc_n)"
+    cat "$TMP/htb_i.err" "$TMP/htb_n.err" 2>/dev/null
+fi
+cat > "$TMP/http_noimport.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    prt_("{}", http_get("http://127.0.0.1:9/"));
+  }
+}
+EOF
+expect_error "http: http_get without import is rejected" "$TMP/http_noimport.ro" \
+    "'http_get' needs the http import"
+cat > "$TMP/uuid_main.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<uuid>
+stack->main() {
+    let u := make_uuid();
+    let v := make_uuid();
+    prt_("shape={} {} {} {} {}", u.len == 36, u[8] == '-' && u[13] == '-' && u[18] == '-' && u[23] == '-', u[14] == '4', u[19] == '8' || u[19] == '9' || u[19] == 'a' || u[19] == 'b', u != v);
+  }
+}
+EOF
+"$BIN" compile "$TMP/uuid_main.ro" -o "$TMP/uuid_main.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/uuid_main.ro" >"$TMP/uu_i.out" 2>&1 \
+   && timeout 20 "$TMP/uuid_main.bin" >"$TMP/uu_n.out" 2>&1 \
+   && diff -q "$TMP/uu_i.out" "$TMP/uu_n.out" >/dev/null \
+   && grep -qF "shape=true true true true true" "$TMP/uu_i.out"; then
+    pass "uuid: make_uuid shape (36 chars, dashes, v4, variant, unique)"
+else
+    bad "uuid: make_uuid shape (36 chars, dashes, v4, variant, unique)"
+    cat "$TMP/uu_i.out" "$TMP/uu_n.out" 2>/dev/null
+fi
+cat > "$TMP/uuid_noimport.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    prt_("{}", make_uuid());
+  }
+}
+EOF
+expect_error "uuid: make_uuid without import is rejected" "$TMP/uuid_noimport.ro" \
+    "'make_uuid' needs the uuid import"
 cat > "$TMP/sock_noimport.ro" <<'EOF'
 stack->main() {
     set_client("127.0.0.1:9000") {

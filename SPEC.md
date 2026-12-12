@@ -1,6 +1,6 @@
 # RoLang Language Specification
 
-**Version 1.0.5** — this document is the definition of the language.
+**Version 1.1.0** — this document is the definition of the language.
 The syntax frozen here is the 1.0 series syntax: changing it requires
 updating this file, the tests, and the examples together.
 
@@ -1478,6 +1478,73 @@ Breakpoints and modes can also be supplied by environment:
   innermost frame's stack/variables and the error text, so the
   front-end can inspect, evaluate, fix values with `set`, and
   then continue (the error then exits with its usual code).
+
+
+### 10.24 Regex — POSIX extended regular expressions
+
+Requires `rolang::import::<regex>`. Patterns are POSIX ERE
+(`<regex.h>`, `REG_EXTENDED`); matching is partial (search
+anywhere) unless anchored. All three take `(text, pattern)`
+`string` arguments:
+
+- `regex_match(text, pattern) -> bool` — true when the pattern
+  matches anywhere in the text.
+- `regex_find(text, pattern) -> [string]` — every non-overlapping
+  whole match, left to right. An empty match advances one byte
+  (byte-wise; on UTF-8 text prefer patterns that match whole
+  characters).
+- `regex_groups(text, pattern) -> [string]` — the first match and
+  its capture groups: index 0 is the whole match, indexes 1..n
+  the groups (unmatched groups are `""`); empty when nothing
+  matches. At most 16 entries are returned.
+
+An invalid pattern is `error[parse]` (exit 6) with the
+`regerror` detail, identical in both engines.
+
+### 10.25 Compress — zlib, as base64 text
+
+Requires `rolang::import::<compress>`. `libz` is loaded with
+`dlopen` at first use; if it cannot be loaded the call dies with
+`error[state]`.
+
+- `compressed(s) -> string` — zlib-compresses `s` and returns
+  the bytes base64-encoded, so the result is safe text for
+  files, variables and wire formats.
+- `decompressed(s) -> string` — inverse. Invalid base64 or
+  corrupt/uncompressible data is `error[parse]` (exit 6).
+
+Inputs and outputs are text (`string`); decompressed data with
+embedded NUL bytes reads as text up to the first NUL, like every
+RoLang string.
+
+### 10.26 Http — libcurl client
+
+Requires `rolang::import::<http>`. `libcurl` is loaded with
+`dlopen` at first use; if it cannot be loaded the call dies with
+`error[state]`. Redirects are followed; every request times out
+after 30 seconds.
+
+- `http_get(url) -> string` — response body.
+- `http_post(url, data) -> string` — POSTs `data` as the body
+  (libcurl's default form content type) and returns the body.
+- `http_status(url) -> i64` — the HTTP status code (the body is
+  fetched and discarded). Any reached server answers, including
+  404/500; only transport failures die.
+
+Transport failures (unreachable host, DNS, timeout) are
+`error[network]` (exit 8) with libcurl's error text, identical
+messages in both engines. Any URL libcurl supports works,
+including `file://` for local files.
+
+### 10.27 Uuid — random identifiers
+
+Requires `rolang::import::<uuid>`.
+
+- `make_uuid() -> string` — a random RFC 4122 version-4 UUID in
+  canonical lowercase text form
+  (`xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`, `y` one of
+  `8/9/a/b`), read from `/dev/urandom` where available (a
+  time/pid/counter mix elsewhere).
 
 ## 11. Static checking (`rolang check`)
 

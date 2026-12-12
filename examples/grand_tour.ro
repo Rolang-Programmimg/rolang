@@ -1,0 +1,294 @@
+// grand_tour.ro -- every RoLang import and mod in one English-style program.
+//
+// Imports (21): quickprt, errors, io, linux, CLI, GUI, socket, filesys,
+// ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time,
+// wifi, blues, regex, compress, http, uuid.
+// Mods (5): esp32, arduino, raspberrypi, flipper, code.
+//
+// Run it:  ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 rolang run examples/grand_tour.ro
+// (GUI/AI sections need the flags above — or a display + a local Ollama.)
+// The CLI block runs last: pass `status` to print the final line instead
+// of the usage text.
+rolang::import::<quickprt>
+rolang::import::<errors>
+rolang::import::<io>
+rolang::import::<linux>
+rolang::import::<CLI>
+rolang::import::<GUI>
+rolang::import::<socket>
+rolang::import::<filesys>
+rolang::import::<ai>
+rolang::import::<sql>
+rolang::import::<systemproc>
+rolang::import::<hashit>
+rolang::import::<json>
+rolang::import::<thread/multiproc/asyncio>
+rolang::import::<time>
+rolang::import::<wifi>
+rolang::import::<blues>
+rolang::import::<regex>
+rolang::import::<compress>
+rolang::import::<http>
+rolang::import::<uuid>
+rolang::mod::<esp32>
+rolang::mod::<arduino>
+rolang::mod::<raspberrypi>
+rolang::mod::<flipper>
+rolang::mod::<code>
+
+make event tour_listening;
+let mut tour_blinks: i64 = 0;
+
+build-> square(x: i64) -> i64 {
+    return x * x;
+  }
+}
+
+build-> echo_server() -> i64 {
+    set_server("127.0.0.1:24993") {
+        signal tour_listening;
+        accept;
+        receive as msg;
+        send "pong";
+        close;
+      }
+    }
+    return 0;
+  }
+}
+
+build-> device_esp() {
+    esp32 {
+        pin 2 as output;
+        led on pin 2;
+        read pin 2 as level;
+        prt_("esp led={}", level);
+        set analog pin 34 to 3000;
+        read analog pin 34 as raw;
+        prt_("esp analog={}", raw);
+        set temperature to 31.5;
+        read temperature as temp;
+        prt_("esp temp={}", temp);
+      }
+    }
+  }
+}
+
+build-> device_arduino() {
+    arduino {
+        setup {
+            pin 13 as output;
+            serial begin 9600;
+          }
+        }
+        loop {
+            led on pin 13;
+            wait 1 milliseconds;
+            led off pin 13;
+            tour_blinks += 1;
+            if tour_blinks >= 2 {
+                deep sleep;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+build-> device_pi() {
+    raspberrypi {
+        pin 17 as output;
+        led on pin 17;
+        read temperature as cpu;
+        prt_("pi cpu={}", cpu);
+        camera capture "shot1.jpg";
+        camera last as shot;
+        prt_("pi shot={}", shot);
+      }
+    }
+  }
+}
+
+build-> device_flipper() {
+    flipper {
+        listen for subghz signal as heard;
+        prt_("flipper heard={}", heard);
+        set subghz frequency to 433920000;
+        read subghz frequency as freq;
+        prt_("flipper freq={}", freq);
+        create garage test signal as gate_sig;
+        test garage door signal gate_sig as gate_ok;
+        prt_("flipper garage test={}", gate_ok);
+      }
+    }
+  }
+}
+
+build-> foreign_python() -> code {
+    start_coding("python") {
+        print("hello from python", 20 + 22)
+    }
+    end_code();
+  }
+}
+
+stack->main() {
+    prt_("== grand tour: printing, errors, io ==");
+    let bad := parse_i64("not-a-number");
+    prt_("bad parse ok={} kind={}", bad.ok, bad.kind);
+    eprt_state("grand tour warning (non-fatal)");
+    let wrote := write_file("grand_tour_io.txt", "tour data");
+    let read_back := read_file("grand_tour_io.txt");
+    prt_("io wrote={} read={}", wrote.ok, read_back.value);
+
+    prt_("== linux ==");
+    run "true";
+    ex_cmd(["echo", "via-ex_cmd"]);
+    prt_("linux done");
+
+    prt_("== filesys ==");
+    create_file("grand_tour_notes.txt");
+    write_file("note one");
+    write_file_newline(" note two");
+    close_file;
+    read_text("grand_tour_notes.txt") as notes;
+    prt_("notes={} exists={}", notes, file_exists("grand_tour_notes.txt"));
+    delete_file("grand_tour_notes.txt");
+    delete_file("grand_tour_io.txt");
+
+    prt_("== systemproc ==");
+    platform as plat;
+    processor count as cpus;
+    working folder as here;
+    prt_("platform={} cpus>0={} here>0={}", plat, cpus > 0, here.len > 0);
+    set environment "GRAND_TOUR" to "on";
+    environment "GRAND_TOUR" as envv;
+    prt_("env={}", envv);
+
+    prt_("== json ==");
+    from json "{\"service\": \"grand-tour\", \"port\": 24993, \"tags\": [\"a\", \"b\"]}" as cfg;
+    let service: string = cfg.service;
+    let port: i64 = cfg.port;
+    prt_("service={} port={} first_tag={}", service, port, cfg.tags[0]);
+    to json cfg as cfg_text;
+    prt_("json roundtrip has service={}", cfg_text.contains("grand-tour"));
+
+    prt_("== hashit ==");
+    hash "sha256" of "grand tour" as digest;
+    prt_("sha256={}", digest);
+    derive key from "tour-password" with salt "salt" for 1000 rounds as key;
+    prt_("derived key bytes={}", key.len);
+
+    prt_("== regex ==");
+    prt_("match={} nomatch={}", regex_match("abc123def", "[0-9]+"), regex_match("abc", "^z"));
+    let all := regex_find("a1 b22 c333", "[0-9]+");
+    prt_("found={} n={}", all, all.len);
+    let g := regex_groups("2026-12-11", "([0-9]+)-([0-9]+)-([0-9]+)");
+    prt_("date y={} mo={} d={}", g[1], g[2], g[3]);
+
+    prt_("== compress ==");
+    let msg := "hello hello hello, compressible grand tour!";
+    let packed := compressed(msg);
+    let len_diff: i64 = packed.len - msg.len;
+    let smaller: bool = len_diff < 0;
+    let same: bool = decompressed(packed) == msg;
+    prt_("packed smaller={} roundtrip={}", smaller, same);
+
+    prt_("== uuid ==");
+    let u := make_uuid();
+    prt_("uuid shape={} version={}", u.len == 36 && u[14] == '4', u[8] == '-' && u[23] == '-');
+
+    prt_("== http (file://) ==");
+    let wrote_http := write_file("grand_tour_http.txt", "hello from file");
+    let page := http_get("file://" + here + "/grand_tour_http.txt");
+    prt_("http wrote={} body={}", wrote_http.ok, page.trim());
+    delete_file("grand_tour_http.txt");
+
+    prt_("== socket ==");
+    start thread echo_server() as srv;
+    wait for signal tour_listening;
+    set_client("127.0.0.1:24993") {
+        timeout 2;
+        connect;
+        ask "ping" as reply;
+        prt_("socket reply={}", reply);
+        close;
+      }
+    }
+    wait for srv;
+    scan "127.0.0.1" 24990..24996 as open_ports;
+    prt_("scan found={}", open_ports.len);
+
+    prt_("== sql ==");
+    open_database(":memory:");
+    create table jobs(id integer primary key, name text, done integer);
+    insert into jobs(id, name, done) values(1, "build", 1);
+    insert into jobs(id, name, done) values(2, "test", 0);
+    select count(*) as n from jobs where done = 1 {
+        prt_("done count={}", n);
+      }
+    }
+    close_database;
+
+    prt_("== time ==");
+    parse time "%Y-%m-%d" from "2026-12-11" as t;
+    year of t as y;
+    format time "%Y-%m-%d" from t as ds;
+    now as n;
+    monotonic as m1;
+    sleep for 1 milliseconds;
+    monotonic as m2;
+    prt_("date={} now>0={} monotonic rising={}", ds, n > 0 && y == 2026, m2 >= m1);
+
+    prt_("== wifi and blues (invalid names: validated, no radio touched) ==");
+    prt_("wifi bad name={}", name_and_start_wifi("this-name-is-way-too-long-for-an-ssid"));
+    prt_("wifi chain bad={}", name_and_start_wifi("this-name-is-way-too-long-for-an-ssid").create_password("password123"));
+    prt_("blues empty name={}", name_and_start_blues(""));
+
+    prt_("== concurrency ==");
+    spawn square(9) as spawned;
+    result of spawned as sr;
+    start process square(3) as pj;
+    wait for pj as pr;
+    start task square(5) as ta;
+    await ta as ar;
+    prt_("jobs thread={} process={} task={}", sr, pr, ar);
+
+    prt_("== ai (simulated with ROLANG_AI_SIM=1) ==");
+    status as st;
+    ask "Say hello in one word" as reply2;
+    embed "the cat sat on the mat" as v1;
+    embed "the cat sat on the mat" as v2;
+    similarity between v1 and v2 as score;
+    prt_("ai status={} reply_len={} dims={} self={:.4}", st, reply2.len, v1.len, score);
+    forget;
+
+    prt_("== gui (headless transcript with ROLANG_GUI_HEADLESS=1) ==");
+    window "Grand Tour" about "all imports, one window" {
+        label "Welcome to the grand tour" as greeting
+        button "Finish" {
+            close;
+          }
+        }
+      }
+    }
+
+    prt_("== devices and foreign code ==");
+    device_esp();
+    device_arduino();
+    device_pi();
+    device_flipper();
+    let src: code = foreign_python();
+    prt_("foreign python source chars={}", src.len);
+
+    cli "grand-tour" about "every import and mod in one program" {
+        command "status" about "report completion" {
+            prt_("grand tour complete");
+          }
+        }
+      }
+    }
+  }
+}

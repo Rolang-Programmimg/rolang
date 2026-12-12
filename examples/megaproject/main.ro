@@ -1,8 +1,9 @@
 // megaproject/main.ro -- one large systems program using every
 // RoLang import and mod: quickprt, errors, io, linux, CLI, GUI,
 // socket, filesys, ai, sql, systemproc, hashit, json,
-// thread/multiproc/asyncio, time, and the esp32, arduino,
-// raspberrypi, code and flipper mods, plus the ./report module.
+// thread/multiproc/asyncio, time, wifi, blues, regex, compress,
+// http, uuid, and the esp32, arduino, raspberrypi, code and
+// flipper mods, plus the ./report module.
 //
 // Run it (headless GUI + simulated AI, as in CI):
 //   ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 rolang run examples/megaproject/main.ro status
@@ -23,6 +24,12 @@ rolang::import::<hashit>
 rolang::import::<json>
 rolang::import::<thread/multiproc/asyncio>
 rolang::import::<time>
+rolang::import::<wifi>
+rolang::import::<blues>
+rolang::import::<regex>
+rolang::import::<compress>
+rolang::import::<http>
+rolang::import::<uuid>
 rolang::import::<./report>
 rolang::mod::<esp32>
 rolang::mod::<arduino>
@@ -288,7 +295,27 @@ stack->main() {
     }
     prt_("window closed");
 
+    prt_("{}", section_title("regex compress uuid"));
+    let nums := regex_find("status ok=200 errors=0", "[0-9]+");
+    prt_("numbers={}", nums);
+    prt_("date match={}", regex_match("2026-12-11", "[0-9]{4}-[0-9]{2}-[0-9]{2}"));
+    let packed := compressed("megaproject megaproject megaproject");
+    prt_("compress roundtrip={}", decompressed(packed) == "megaproject megaproject megaproject");
+    let mid := make_uuid();
+    prt_("uuid len={} v4={}", mid.len, mid[14] == '4');
+
+    prt_("{}", section_title("http"));
+    working folder as here;
+    let hw := write_file("examples/megaproject/work/http.txt", "mega over http");
+    let page := http_get("file://" + here + "/examples/megaproject/work/http.txt");
+    prt_("http wrote={} page={}", hw.ok, page.trim());
+
+    prt_("{}", section_title("wifi and blues (validated names only)"));
+    prt_("wifi bad name={}", name_and_start_wifi("this-name-is-way-too-long-for-an-ssid"));
+    prt_("blues empty name={}", name_and_start_blues(""));
+
     delete_file("examples/megaproject/work/hello.py");
+    delete_file("examples/megaproject/work/http.txt");
     delete_file("examples/megaproject/work/notes.txt");
     delete_file("examples/megaproject/work/io.txt");
     remove_folder("examples/megaproject/work");

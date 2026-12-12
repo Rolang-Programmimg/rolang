@@ -317,7 +317,7 @@ static int win32_munmap(void *addr, size_t len) {
 #define munmap win32_munmap
 #endif
 
-#define ROLANG_VERSION "1.0.5"
+#define ROLANG_VERSION "1.1.0"
 
 /* REPL interrupt flag: SIGINT sets it; exec_stmt converts it into a
  * trapped "interrupted" error so the REPL can recover. */
@@ -654,6 +654,7 @@ typedef struct {
     int64_t int_val;
     double float_val;
     int line, col;
+    int interned;        /* text is an intern_str() canonical pointer */
 } Token;
 
 typedef struct {
@@ -745,6 +746,8 @@ static char *code_dedent_block(const char *raw) {
     free(lines);
     return sb.buf ? sb.buf : xstrdup("");
 }
+
+static const char *intern_str(const char *s);   /* defined with the scopes */
 
 static TokenVec lex(const char *src) {
     TokenVec v = {0};
@@ -905,7 +908,10 @@ static TokenVec lex(const char *src) {
             TokType t = T_IDENT;
             for (size_t k = 0; k < sizeof(KEYWORDS)/sizeof(KEYWORDS[0]); k++)
                 if (strcmp(word, KEYWORDS[k].word) == 0) { t = KEYWORDS[k].type; break; }
-            EMIT(t, word, 0, 0);
+            { const char *iw = intern_str(word);
+              free(word);
+              EMIT(t, (char *)iw, 0, 0);
+              v.toks[v.count - 1].interned = 1; }
             continue;
         }
 
@@ -7786,7 +7792,7 @@ static char *value_type_string(const Value *v) {
 
 /* Both values share one scalar type exactly (including int width /
  * float signedness), so converting one to the other's type is a clone. */
-static int value_same_scalar_type(const Value *a, const Value *b) {
+static inline int value_same_scalar_type(const Value *a, const Value *b) {
     if (a->type != b->type) return 0;
     switch (a->type) {
         case VT_INT:
@@ -8070,6 +8076,15 @@ typedef struct Scope {
  * scope_declare call from every function invocation. */
 static const char *intern_str(const char *s) {
     if (!s) return NULL;
+    static _Thread_local const char *ic_in[16];
+    static _Thread_local const char *ic_out[16];
+    size_t slot = ((size_t)(uintptr_t)s >> 4) & 15;
+    /* Content-validated: a transient caller buffer may reuse a freed
+     * buffer's address, so pointer identity alone is not enough. */
+    if (ic_out[slot] && strcmp(ic_out[slot], s) == 0) {
+        ic_in[slot] = s;
+        return ic_out[slot];
+    }
     static char **table = NULL;
     static size_t mask = 0;
     if (!table) {
@@ -8081,10 +8096,14 @@ static const char *intern_str(const char *s) {
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) h = h * 33 + *p;
     size_t i = h & mask;
     while (table[i]) {
-        if (strcmp(table[i], s) == 0) return table[i];
+        if (strcmp(table[i], s) == 0) {
+            ic_in[slot] = s; ic_out[slot] = table[i];
+            return table[i];
+        }
         i = (i + 1) & mask;
     }
     table[i] = xstrdup(s);
+    ic_in[slot] = s; ic_out[slot] = table[i];
     return table[i];
 }
 
@@ -24834,7 +24853,7 @@ static int do_fmt(const char *path, int check_only, int to_stdout) {
     /* Lexical validation (unterminated string/comment/char errors). */
     g_entry_path = path;
     TokenVec tv = lex(src);
-    for (int i = 0; i < tv.count; i++) free(tv.toks[i].text);
+    for (int i = 0; i < tv.count; i++) if (!tv.toks[i].interned) free(tv.toks[i].text);
     free(tv.toks);
 
     int err_line = 0, err_open = 0;

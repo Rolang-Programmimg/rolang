@@ -34,31 +34,30 @@ Rust is also looked up in `~/.cargo/bin/rustc`, and Java in
 
 Measured on the development machine (Intel Core i7-5557U, Linux
 x86_64), medians of 11 fresh processes per entry, three rounds two
-minutes apart (latest rerun after the BOM/UDP fixes; the machine
-carried parallel-session load during rounds 1-2, load average ~2,
-which inflates every entry roughly equally). RoLang-compiled ranked
-3rd, 1st, 3rd — top 3 in every round, 3rd by median-of-medians.
+minutes apart (latest rerun after the regex/compress/http/uuid
+imports and the interpreter speed rounds; machine load was low,
+load average ~0.4-1.5). RoLang-compiled ranked 3rd, 3rd, 1st —
+top 3 in every round, 3rd by median-of-medians within 0.7 ms of
+the leader.
 
-Final round (quiet machine, RoLang #3 of 9):
+Final round (RoLang #1 of 9):
 
 | # | Language | Mode | Median |
 |---|----------|------|--------|
-| 1 | C | `cc -O3` | 62.2 ms |
-| 2 | C++ | `c++ -O3` | 62.3 ms |
-| 3 | **RoLang** | `rolang compile -O3` | **63.2 ms** |
-| 4 | Rust | `rustc -O3` | 64.7 ms |
-| 5 | Go | `go build` | 73.7 ms |
-| 6 | C# | dotnet Release, cold JIT | 111.1 ms |
-| 7 | JavaScript | Node, cold JIT | 154.6 ms |
-| 8 | Java | javac + java, cold JIT | 159.0 ms |
-| 9 | Python | script | 2469 ms |
-| — | RoLang | `rolang run` (interpreted, unranked) | ~26,800 ms |
+| 1 | **RoLang** | `rolang compile -O3` | **63.0 ms** |
+| 2 | C | `cc -O3` | 63.0 ms |
+| 3 | C++ | `c++ -O3` | 63.6 ms |
+| 4 | Rust | `rustc -O3` | 65.8 ms |
+| 5 | Go | `go build` | 74.1 ms |
+| 6 | C# | dotnet Release, cold JIT | 112.1 ms |
+| 7 | JavaScript | Node, cold JIT | 154.5 ms |
+| 8 | Java | javac + java, cold JIT | 157.6 ms |
+| 9 | Python | script | 2466 ms |
+| — | RoLang | `rolang run` (interpreted, unranked) | ~14,200 ms |
 
-Median of the three round medians (load-inflated rounds 1-2):
-C 102.1 ms, Rust 102.3 ms, RoLang 104.2 ms, Go 117.4 ms,
-C++ 120.3 ms, C# 174.9 ms, JavaScript 199.6 ms, Java 240.2 ms,
-Python 2761 ms. On an idle machine the compiled cluster sits at
-62-66 ms, as round 3 shows.
+Median of the three round medians: C++ 62.4 ms, C 63.0 ms,
+RoLang 63.1 ms, Rust 65.8 ms, Go 75.3 ms, C# 112.1 ms,
+JavaScript 152.0 ms, Java 157.7 ms, Python 2463 ms.
 
 The RoLang entries reflect emitter optimizations made for these
 tests — `bool` values are stored as C `_Bool` (1 byte, not 4, which

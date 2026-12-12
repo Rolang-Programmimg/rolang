@@ -2,7 +2,7 @@
 
 Start with **[The RoLang Book](The_RoLang_Book.md)** — a complete,
 illustrated tour of the language built from the runnable programs
-in [`../examples/`](../examples): core syntax, all seventeen imports,
+in [`../examples/`](../examples): core syntax, all twenty-one imports,
 all five mods, the all-in-one megaproject, and how RoLang stays
 fast. Every example program is reprinted in full in its appendix.
 
@@ -21,13 +21,13 @@ The rest of the documentation set:
 Quick start:
 
 ```sh
-make install                                # build + install rolang 1.0.4
+make install                                # build + install rolang 1.1.0
 rolang run examples/hello.ro                # first program
 rolang run examples/concurrency.ro          # threads/processes/tasks
 ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 \
   rolang run examples/megaproject/main.ro status   # everything at once
-make test                                   # 261-test parity suite
-python3 tests/run_ten_each.py               # 233 programs (22 areas), interp == native
+make test                                   # 272-test parity suite
+python3 tests/run_ten_each.py               # 272 programs (26 areas), interp == native
 python3 documentation/tools/build_appendix.py  # regenerate the book's example appendix
 python3 benchmarks/run_benchmarks.py --rounds 3 --every 120 --reps 11
 ```

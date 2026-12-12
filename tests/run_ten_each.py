@@ -24,11 +24,12 @@ BIN = os.environ.get("ROLANG_BIN") or os.path.join(ROOT, "rolang")
 CASES = []
 
 
-def add(area, name, src, args=None, stdin="", tool=None, timeout=30, fake_wireless=False):
+def add(area, name, src, args=None, stdin="", tool=None, timeout=30, fake_wireless=False, http_server=False):
     CASES.append({
         "area": area, "name": name, "src": src,
         "args": args or [], "stdin": stdin, "tool": tool,
         "timeout": timeout, "fake_wireless": fake_wireless,
+        "http_server": http_server,
     })
 
 
@@ -325,6 +326,128 @@ def sock_prog(server_body, client_body, udp=False, server_first=True):
             '    prt_("done");\n'
             '  }\n}\n')
 
+
+# ---------------------------------------------------------------- regex
+def rxp(body):
+    return qp(body, 'rolang::import::<regex>\n')
+
+add("regex", "match-basic", rxp(
+    '    prt_("{}", regex_match("abc123def", "[0-9]+"));'))
+add("regex", "match-anchor-false", rxp(
+    '    prt_("{}", regex_match("abc", "^z"));'))
+add("regex", "match-empty-pattern", rxp(
+    '    prt_("{}", regex_match("abc", ""));'))
+add("regex", "find-numbers", rxp(
+    '    let all := regex_find("a1 b22 c333", "[0-9]+");\n'
+    '    prt_("{} n={}", all, all.len);'))
+add("regex", "find-empty-matches", rxp(
+    '    let all := regex_find("abc", "z*");\n'
+    '    prt_("n={}", all.len);'))
+add("regex", "groups-date", rxp(
+    '    let g := regex_groups("2026-12-11", "([0-9]+)-([0-9]+)-([0-9]+)");\n'
+    '    prt_("{} {} {}", g[1], g[2], g[3]);'))
+add("regex", "groups-optional-missing", rxp(
+    '    let g := regex_groups("a", "(a)(b)?");\n'
+    '    prt_("g1={} g2len={}", g[1], g[2].len);'))
+add("regex", "groups-nomatch", rxp(
+    '    let g := regex_groups("xyz", "([0-9]+)");\n'
+    '    prt_("n={}", g.len);'))
+add("regex", "find-words", rxp(
+    '    let w := regex_find("the quick brown fox", "[a-z]+");\n'
+    '    prt_("{} first={}", w.len, w[0]);'))
+add("regex", "invalid-pattern", rxp(
+    '    prt_("{}", regex_match("x", "(["));'))
+
+# ---------------------------------------------------------------- compress
+def czp(body):
+    return qp(body, 'rolang::import::<compress>\n')
+
+add("compress", "roundtrip-small", czp(
+    '    let m := "hello hello hello";\n'
+    '    prt_("{}", decompressed(compressed(m)) == m);'))
+add("compress", "roundtrip-empty", czp(
+    '    prt_("len={} back={}", decompressed(compressed("")).len, decompressed(compressed("")) == "");'))
+add("compress", "roundtrip-single", czp(
+    '    prt_("{}", decompressed(compressed("x")) == "x");'))
+add("compress", "roundtrip-unicode", czp(
+    '    let m := "héllo wörld ☃ 日本語";\n'
+    '    prt_("{}", decompressed(compressed(m)) == m);'))
+add("compress", "double-compress", czp(
+    '    let m := "pack me twice please";\n'
+    '    prt_("{}", decompressed(decompressed(compressed(compressed(m)))) == m);'))
+add("compress", "packed-is-text", czp(
+    '    let p := compressed("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");\n'
+    '    prt_("len={} has_space={}", p.len > 0, p.contains(" "));'))
+add("compress", "roundtrip-long", czp(
+    '    let mut m := "";\n    let mut i: i64 = 0;\n'
+    '    while i < 200 {\n        m += "abc123";\n        i += 1;\n      }\n    }\n'
+    '    prt_("{}", decompressed(compressed(m)) == m);'))
+add("compress", "corrupt-data", czp(
+    '    prt_("{}", decompressed("aGVsbG8gd29ybGQ="));'))
+add("compress", "invalid-base64", czp(
+    '    prt_("{}", decompressed("!!!bad!!!"));'))
+add("compress", "packed-deterministic", czp(
+    '    prt_("{}", compressed("same input") == compressed("same input"));'))
+
+# ---------------------------------------------------------------- http
+def httpp(body):
+    return qp(body, 'rolang::import::<http>\n')
+
+add("http", "get-file", httpp(
+    '    prt_("body={}", http_get("http://127.0.0.1:__PORT__/hello.txt").trim());'),
+    http_server=True)
+add("http", "status-ok", httpp(
+    '    prt_("status={}", http_status("http://127.0.0.1:__PORT__/hello.txt"));'),
+    http_server=True)
+add("http", "status-404", httpp(
+    '    prt_("status={}", http_status("http://127.0.0.1:__PORT__/missing.txt"));'),
+    http_server=True)
+add("http", "get-404-body", httpp(
+    '    let b := http_get("http://127.0.0.1:__PORT__/missing.txt");\n'
+    '    prt_("has404={}", b.contains("404"));'),
+    http_server=True)
+add("http", "get-root-listing", httpp(
+    '    let b := http_get("http://127.0.0.1:__PORT__/");\n'
+    '    prt_("lists={}", b.contains("hello.txt"));'),
+    http_server=True)
+add("http", "post-rejected-501", httpp(
+    '    let b := http_post("http://127.0.0.1:__PORT__/hello.txt", "a=1");\n'
+    '    prt_("has501={}", b.contains("501"));'),
+    http_server=True)
+add("http", "get-query-string", httpp(
+    '    prt_("body={}", http_get("http://127.0.0.1:__PORT__/hello.txt?x=1").trim());'),
+    http_server=True)
+add("http", "unreachable-error", httpp(
+    '    prt_("{}", http_get("http://127.0.0.1:29998/nope"));'))
+
+# ---------------------------------------------------------------- uuid
+def uup(body):
+    return qp(body, 'rolang::import::<uuid>\n')
+
+add("uuid", "len36", uup(
+    '    prt_("{}", make_uuid().len);'))
+add("uuid", "dashes", uup(
+    '    let u := make_uuid();\n'
+    '    prt_("{}", u[8] == \'-\' && u[13] == \'-\' && u[18] == \'-\' && u[23] == \'-\');'))
+add("uuid", "version4", uup(
+    '    prt_("{}", make_uuid()[14] == \'4\');'))
+add("uuid", "variant-bits", uup(
+    '    let c := make_uuid()[19];\n'
+    '    prt_("{}", c == \'8\' || c == \'9\' || c == \'a\' || c == \'b\');'))
+add("uuid", "two-differ", uup(
+    '    prt_("{}", make_uuid() != make_uuid());'))
+add("uuid", "prefix-len", uup(
+    '    let u := make_uuid();\n    prt_("{}", u[0..8].len);'))
+add("uuid", "suffix-len", uup(
+    '    let u := make_uuid();\n    prt_("{}", u[24..36].len);'))
+add("uuid", "no-spaces", uup(
+    '    prt_("{}", !make_uuid().contains(" "));'))
+add("uuid", "many-unique", uup(
+    '    let a := make_uuid();\n    let b := make_uuid();\n    let c := make_uuid();\n'
+    '    prt_("{}", a != b && b != c && a != c);'))
+add("uuid", "lowercase-hex", uup(
+    '    let u := make_uuid();\n'
+    '    prt_("{}", u == u.to_lower());'))
 
 add("socket", "tcp-echo", sock_prog(
     '        accept;\n        receive as msg;\n        send "pong";\n        close;\n',
@@ -1195,8 +1318,9 @@ def run_one(case, idx):
             pass
         return (case, "SKIP", f"tool {tool} not found", 0.0, 0.0)
     src = case["src"]
+    port = 24000 + idx * 13
     if "__PORT__" in src:
-        src = src.replace("__PORT__", str(24000 + idx * 13))
+        src = src.replace("__PORT__", str(port))
     tmp = tempfile.mkdtemp(prefix="rolang_ten_")
     env = dict(os.environ)
     env["ROLANG_GUI_HEADLESS"] = "1"
@@ -1215,6 +1339,20 @@ def run_one(case, idx):
         env["WIRELESS_LOG"] = os.path.join(tmp, "wireless.log")
         open(env["WIRELESS_LOG"], "w").close()
         env["PATH"] = fakebin + os.pathsep + env["PATH"]
+    http_proc = None
+    if case.get("http_server"):
+        with open(os.path.join(tmp, "hello.txt"), "w") as f:
+            f.write("hello-from-server\n")
+        http_proc = subprocess.Popen(
+            [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1",
+             "--directory", tmp],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(50):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                    break
+            except OSError:
+                time.sleep(0.1)
     prog = os.path.join(tmp, "prog.ro")
     with open(prog, "w") as f:
         f.write(src)
@@ -1252,10 +1390,14 @@ def run_one(case, idx):
 
     if (interp[0] == native[0] and interp[1] == native[1]
             and norm(interp[2]) == norm(native[2])):
+        if http_proc:
+            http_proc.kill()
         return (case, "ok", "", t_interp, t_native)
     detail = (f"exit i={interp[0]} n={native[0]}; "
               f"stdout i={interp[1][:200]!r} n={native[1][:200]!r}; "
               f"stderr i={norm(interp[2])[:200]!r} n={norm(native[2])[:200]!r}")
+    if http_proc:
+        http_proc.kill()
     return (case, "FAIL", detail, t_interp, t_native)
 
 

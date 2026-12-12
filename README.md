@@ -1,7 +1,7 @@
 # ![RoLang icon](assets/rolang.svg) RoLang
 
 A tiny programming language **built in C**, mixing the best syntax of
-**C, Rust and Go** — with just **seventeen imports** in the whole language:
+**C, Rust and Go** — with just **twenty-one imports** in the whole language:
 
 ```ro
 rolang::import::<quickprt>  // enables prt_ printing
@@ -21,6 +21,10 @@ rolang::import::<thread/multiproc/asyncio> // enables start thread/process/task,
 rolang::import::<time>       // enables now/monotonic/performance counter/format time statements
 rolang::import::<wifi>       // enables name_and_start_wifi(name) — this machine's own Wi-Fi hotspot
 rolang::import::<blues>      // enables name_and_start_blues(name) — this machine's own Bluetooth
+rolang::import::<regex>      // enables regex_match/regex_find/regex_groups (POSIX ERE)
+rolang::import::<compress>   // enables compressed/decompressed (zlib, base64 text)
+rolang::import::<http>       // enables http_get/http_post/http_status (libcurl)
+rolang::import::<uuid>       // enables make_uuid()
 ```
 
 `quickprt` enables formatted printing with the `prt_` builtins, and
@@ -608,7 +612,7 @@ $ cat bad.ro
 rolang::import::<fmt>
 stack->main() {}
 $ rolang run bad.ro
-bad.ro:1: error: unknown import 'fmt': RoLang has seventeen imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi and blues (write: rolang::import::<quickprt>, rolang::import::<errors>, rolang::import::<io>, rolang::import::<linux>, rolang::import::<CLI>, rolang::import::<GUI>, rolang::import::<socket>, rolang::import::<filesys>, rolang::import::<ai>, rolang::import::<sql>, rolang::import::<systemproc>, rolang::import::<hashit>, rolang::import::<json>, rolang::import::<thread/multiproc/asyncio>, rolang::import::<time>, rolang::import::<wifi> and/or rolang::import::<blues>)
+bad.ro:1: error: unknown import 'fmt': RoLang has twenty-one imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi, blues, regex, compress, http and uuid (write: rolang::import::<quickprt>, rolang::import::<errors>, rolang::import::<io>, rolang::import::<linux>, rolang::import::<CLI>, rolang::import::<GUI>, rolang::import::<socket>, rolang::import::<filesys>, rolang::import::<ai>, rolang::import::<sql>, rolang::import::<systemproc>, rolang::import::<hashit>, rolang::import::<json>, rolang::import::<thread/multiproc/asyncio>, rolang::import::<time>, rolang::import::<wifi>, rolang::import::<blues>, rolang::import::<regex>, rolang::import::<compress>, rolang::import::<http> and/or rolang::import::<uuid>)
 ```
 
 ## Neovim support
@@ -743,7 +747,7 @@ carry the same recursion-depth guard as the interpreter.
 - Smaller tooling polish next: incremental LSP sync, REPL ergonomics
 - ~~A native code generator (compile `.ro` to a standalone binary instead
   of interpreting)~~ (done in 0.5.0 — `rolang compile`, via C transpilation)
-~~More imports~~ (done — seventeen imports and five mods now, each small
+~~More imports~~ (done — twenty-one imports and five mods now, each small
   and focused; see above)
 - More imports — maybe, later: each new import stays small and focused.
   prt_ may grow more formatting helpers instead.

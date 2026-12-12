@@ -1,8 +1,8 @@
 # The RoLang Book
 
-### Learn RoLang by running it: core syntax, seventeen imports, five mods, and one very large program
+### Learn RoLang by running it: core syntax, twenty-one imports, five mods, and one very large program
 
-*RoLang 1.0.4 — a tiny language built in C, mixing the best syntax of C, Rust and Go.*
+*RoLang 1.1.0 — a tiny language built in C, mixing the best syntax of C, Rust and Go.*
 
 ![RoLang at a glance: core, imports, mods](images/language-map.svg)
 
@@ -29,7 +29,7 @@ is one `rolang run` away.
 ```sh
 make -C ~/Projects/rolang        # builds ./rolang (single C11 file, src/rolang.c)
 make -C ~/Projects/rolang install # installs ~/.local/bin/rolang
-rolang --version                 # rolang 1.0.4
+rolang --version                 # rolang 1.1.0
 ```
 
 ---
@@ -336,7 +336,7 @@ megaproject uses a `./report` module exactly like this.
 
 ---
 
-## Chapter 4 — The seventeen imports
+## Chapter 4 — The twenty-one imports
 
 ![Core, imports and mods](images/language-map.svg)
 
@@ -777,6 +777,66 @@ pairable modes. As with `wifi`, macOS (via `blueutil`) and Windows are
 best-effort and say so instead of faking it.
 
 
+### 4.18 `regex` — POSIX regular expressions
+
+`rolang::import::<regex>` wraps `<regex.h>` ERE matching:
+
+```ro
+rolang::import::<regex>
+
+let ok: bool = regex_match("abc123def", "[0-9]+");   // true
+let all := regex_find("a1 b22 c333", "[0-9]+");      // ["1", "22", "333"]
+let g := regex_groups("2026-12-11", "([0-9]+)-([0-9]+)-([0-9]+)");
+prt_("{} {} {}", g[1], g[2], g[3]);                  // 2026 12 11
+```
+
+`regex_find` returns whole matches left to right; `regex_groups`
+returns the whole match plus capture groups (`""` for a group that
+did not participate, empty array when nothing matches). An invalid
+pattern is `error[parse]` (exit 6) in both engines.
+
+### 4.19 `compress` — zlib as text
+
+`rolang::import::<compress>` loads `libz` with `dlopen` and wraps
+compressed bytes in base64, so they stay ordinary RoLang text:
+
+```ro
+rolang::import::<compress>
+
+let packed := compressed("hello hello hello, world!");
+prt_("same={}", decompressed(packed) == "hello hello hello, world!");
+```
+
+Corrupt or non-base64 input to `decompressed` is `error[parse]`.
+
+### 4.20 `http` — a libcurl client
+
+`rolang::import::<http>` loads `libcurl` with `dlopen`:
+
+```ro
+rolang::import::<http>
+
+let page := http_get("https://example.com/");
+let code: i64 = http_status("https://example.com/");
+let reply := http_post("https://example.com/api", "a=1");
+```
+
+Redirects are followed with a 30-second timeout; transport
+failures are `error[network]` (exit 8). Any libcurl URL works,
+including `file://` for local files — the grand tour uses that to
+stay offline-safe.
+
+### 4.21 `uuid` — random identifiers
+
+`rolang::import::<uuid>` makes RFC 4122 version-4 UUIDs from
+`/dev/urandom`:
+
+```ro
+rolang::import::<uuid>
+
+let id := make_uuid();   // e.g. "3f8a1c2e-....-4xxx-[89ab]xxx-............"
+```
+
 ## Chapter 5 — The five mods
 
 Mods are broader than imports: `rolang::mod::<name>`. Exactly
@@ -1081,7 +1141,7 @@ and `examples/flipper_one.ro`.
 ## Chapter 6 — The megaproject: everything at once
 
 [`examples/megaproject/main.ro`](../examples/megaproject/main.ro)
-is a large systems program that uses **all seventeen imports, all
+is a large systems program that uses **all twenty-one imports, all
 five mods, and a local module** (`./report`) in one program:
 configuration from JSON, hashing, SQLite, a socket loopback
 between a worker thread and the main thread, threads/processes/
@@ -1121,14 +1181,14 @@ emitter (`src/emit.c`) for `rolang compile`. The checker runs
 before *both* engines, and the test suite treats
 stdout/stderr/exit-code equality between them as a hard rule:
 
-- **261 suite tests** (`make test`) — language, every
+- **272 suite tests** (`make test`) — language, every
   import/mod, error cases, and compile-parity for every example.
 - **Seeded parity fuzzing** (`tests/fuzz_parity.py`) — hundreds
   of generated programs across integer widths, floats, strings,
   classes, `Result`/`?` and error exits; latest spot check:
   60/60 agreeing (seed 20261211).
 - **Ten programs per import and mod** (`tests/run_ten_each.py`) —
-  233 programs across 22 areas, each run interpreted and compiled;
+  272 programs across 26 areas, each run interpreted and compiled;
   all 227 agree.
 
 ### The speed test
@@ -1143,20 +1203,20 @@ three rounds two minutes apart
 
 | # | Language | Mode | Median-of-medians |
 |---|----------|------|-------------------|
-| 1 | C | `cc -O3` | 102.1 ms |
-| 2 | Rust | `rustc -O3` | 102.3 ms |
-| 3 | **RoLang** | `rolang compile -O3` | **104.2 ms** |
-| 4 | Go | `go build` | 117.4 ms |
-| 5 | C++ | `c++ -O3` | 120.3 ms |
-| 6 | C# | dotnet Release, cold JIT | 174.9 ms |
-| 7 | JavaScript | Node, cold JIT | 199.6 ms |
-| 8 | Java | javac + java, cold JIT | 240.2 ms |
-| 9 | Python | script | 2760.6 ms |
+| 1 | C++ | `c++ -O3` | 62.4 ms |
+| 2 | C | `cc -O3` | 63.0 ms |
+| 3 | **RoLang** | `rolang compile -O3` | **63.1 ms** |
+| 4 | Rust | `rustc -O3` | 65.8 ms |
+| 5 | Go | `go build` | 75.3 ms |
+| 6 | C# | dotnet Release, cold JIT | 112.1 ms |
+| 7 | JavaScript | Node, cold JIT | 152.0 ms |
+| 8 | Java | javac + java, cold JIT | 157.7 ms |
+| 9 | Python | script | 2462.8 ms |
 
-RoLang ranked **3rd, 1st and 3rd** by round — top 3 every round,
-3rd by median-of-medians. (Rounds 1-2 ran on a machine carrying
-parallel-session load, inflating every entry; the quiet final
-round had C at 62.2 ms, C++ 62.3 ms and RoLang 63.2 ms.) The compiled
+RoLang ranked **3rd, 3rd and 1st** by round — top 3 every round,
+3rd by median-of-medians, 0.7 ms behind the leader; the final
+round had RoLang first at 63.0 ms. (The interpreter, unranked,
+ran the workload in ~14.2 s.) The compiled
 cluster (C, C++, Rust, Go, RoLang) trades places with machine
 load on every rerun; the full tables live in
 [`../benchmarks/README.md`](../benchmarks/README.md). The
@@ -1199,7 +1259,7 @@ Every program in [`../examples/`](../examples), with the one-line purpose from i
 | [`examples/errors.ro`](../examples/errors.ro) | errors.ro -- the errors import: categorized error printing |
 | [`examples/errors_io.ro`](../examples/errors_io.ro) | errors_io.ro -- Result/? propagation and the io builtins |
 | [`examples/esp32.ro`](../examples/esp32.ro) | esp32.ro -- the ESP32 device vocabulary: GPIO, PWM, analog, touch, sensors, buses, WiFi, Bluetooth |
-| [`examples/everything.ro`](../examples/everything.ro) | everything.ro -- EVERYTHING RoLang 1.0 can do, in one program |
+| [`examples/everything.ro`](../examples/everything.ro) | everything.ro -- EVERYTHING RoLang can do, in one program |
 | [`examples/features.ro`](../examples/features.ro) | A tour of the RoLang mix: C operators and semicolons, |
 | [`examples/fib.ro`](../examples/fib.ro) | Recursive Fibonacci: build-> functions, a Rust range loop, |
 | [`examples/filesys.ro`](../examples/filesys.ro) | filesys.ro -- create, write, read, list, copy and move files (filesys import) |
@@ -1207,6 +1267,7 @@ Every program in [`../examples/`](../examples), with the one-line purpose from i
 | [`examples/flipper_zero.ro`](../examples/flipper_zero.ro) | flipper_zero.ro -- Flipper Zero in English (flipper mod) |
 | [`examples/formats.ro`](../examples/formats.ro) | formats.ro -- every prt_ placeholder kind |
 | [`examples/generics.ro`](../examples/generics.ro) | generics.ro -- generic classes/functions/methods/interfaces and bounds |
+| [`examples/grand_tour.ro`](../examples/grand_tour.ro) | grand_tour.ro -- every RoLang import and mod in one English-style program |
 | [`examples/gui.ro`](../examples/gui.ro) | gui.ro -- build a little window with English-like syntax (GUI import) |
 | [`examples/hashit.ro`](../examples/hashit.ro) | hashit.ro -- hashes in plain English (hashlib, reimagined) |
 | [`examples/hello.ro`](../examples/hello.ro) | Hello from RoLang! Run it with: rolang run examples/hello.ro |
@@ -2073,16 +2134,21 @@ stack->main() {
 ```
 </details>
 
-<details><summary><code>examples/everything.ro</code> — everything.ro -- EVERYTHING RoLang 1.0 can do, in one program</summary>
+<details><summary><code>examples/everything.ro</code> — everything.ro -- EVERYTHING RoLang can do, in one program</summary>
 
 ```ro
-// everything.ro -- EVERYTHING RoLang 1.0 can do, in one program.
+// everything.ro -- EVERYTHING RoLang can do, in one program.
 //
-// Imports (all seven), functions, classes + roply, generics (interfaces,
-// bounds, generic methods), closures, enums + consultate::, arrays,
-// strings, loops in all forms, defer, Result + `?` propagation, io
-// builtins, linux execution, CLI blocks, GUI windows, error kinds,
-// formatting placeholders.
+// Imports (all seventeen: quickprt, errors, io, linux, CLI, GUI,
+// socket, filesys, ai, sql, systemproc, hashit, json,
+// thread/multiproc/asyncio, time, wifi, blues) and mods (code, esp32,
+// arduino, raspberrypi, flipper); functions, classes + roply,
+// generics (interfaces, bounds, generic methods), closures, enums +
+// consultate::, arrays, strings, loops in all forms, defer,
+// Result + `?` propagation, io builtins, linux execution, CLI blocks,
+// GUI windows, socket probe/scan/ask, spawn, error kinds, formatting
+// placeholders. Device/network demos are defined, not called below
+// (the runnable versions live in their own example files).
 //
 // Run interpreted:  rolang run examples/everything.ro
 // Run compiled:     rolang compile examples/everything.ro -o everything && ./everything
@@ -2101,10 +2167,13 @@ rolang::import::<hashit>
 rolang::import::<json>
 rolang::import::<thread/multiproc/asyncio>
 rolang::import::<time>
+rolang::import::<wifi>
+rolang::import::<blues>
 rolang::mod::<code>
 rolang::mod::<esp32>
 rolang::mod::<arduino>
 rolang::mod::<raspberrypi>
+rolang::mod::<flipper>
 
 // ---------- globals ----------
 let mut score: i64 = 0;               // Rust-style let mut global
@@ -2263,6 +2332,23 @@ build-> sock_demo() {
   }
 }
 
+// Socket probe/scan/ask demo (defined, not called: runnable versions
+// are socket.ro and the socket tour cases in tests/run_ten_each.py).
+build-> socket_probe_demo() {
+    probe "127.0.0.1:9000" as open_now;
+    scan "127.0.0.1" 9000..9002 as open_ports;
+    prt_("open={} ports={}", open_now, open_ports);
+    set_client("127.0.0.1:9000") {
+        probe as peer_open;
+        connect;
+        ask "ping" as reply;
+        prt_("peer={} reply={}", peer_open, reply);
+        close;
+      }
+    }
+  }
+}
+
 // ESP32 demo (defined, not called: runnable version is esp32.ro).
 build-> esp_demo() {
     esp32 {
@@ -2304,6 +2390,21 @@ build-> pi_demo() {
   }
 }
 
+// Flipper demo (defined, not called: runnable version is
+// flipper_zero.ro / flipper_one.ro).
+build-> flipper_demo() {
+    flipper {
+        listen for subghz signal as heard;
+        prt_("heard={}", heard);
+        run hardware debug as report;
+        prt_("debug={}", report);
+        scan for bluetooth devices as ble_devices;
+        prt_("ble={}", ble_devices);
+      }
+    }
+  }
+}
+
 // Filesys demo (defined, not called: runnable version is filesys.ro).
 build-> filesys_demo() {
     create_file("/tmp/opencode/filesys_demo/demo.txt");
@@ -2320,6 +2421,23 @@ build-> filesys_demo() {
 build-> ai_demo() {
     ask "Say hello" as reply;
     prt_("AI: {}", reply);
+  }
+}
+
+// Wi-Fi + Bluetooth demos (defined, not called: runnable version is
+// wifi_blues.ro).
+build-> wifi_demo() {
+    let open_ok := name_and_start_wifi("Home Net");
+    let secured := name_and_start_wifi("Cafe").create_password("password123");
+    prt_("wifi {} {} active={}", open_ok, secured, wifi_hotspot_active());
+    prt_("hotspot={}", start_wifi_hotspot("Home Net", "password123"));
+    prt_("stopped={}", stop_wifi_hotspot());
+  }
+}
+build-> blues_demo() {
+    let bt := name_and_start_blues("My Blues").create_password("1234");
+    prt_("bluetooth={} name={}", bt, bluetooth_name());
+    prt_("discoverable={}", set_bluetooth_discoverable(true));
   }
 }
 
@@ -2365,8 +2483,10 @@ build-> conc_square(x: i64) -> i64 {
 }
 build-> conc_demo() {
     start thread conc_square(3) as j;
+    spawn conc_square(7) as t0;
     result of j as r;
-    prt_("square={}", r);
+    result of t0 as sr;
+    prt_("square={} spawn={}", r, sr);
   }
 }
 // Time demo (defined, not called: runnable version is time.ro).
@@ -3268,6 +3388,305 @@ stack->main() {
 ```
 </details>
 
+<details><summary><code>examples/grand_tour.ro</code> — grand_tour.ro -- every RoLang import and mod in one English-style program</summary>
+
+```ro
+// grand_tour.ro -- every RoLang import and mod in one English-style program.
+//
+// Imports (21): quickprt, errors, io, linux, CLI, GUI, socket, filesys,
+// ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time,
+// wifi, blues, regex, compress, http, uuid.
+// Mods (5): esp32, arduino, raspberrypi, flipper, code.
+//
+// Run it:  ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 rolang run examples/grand_tour.ro
+// (GUI/AI sections need the flags above — or a display + a local Ollama.)
+// The CLI block runs last: pass `status` to print the final line instead
+// of the usage text.
+rolang::import::<quickprt>
+rolang::import::<errors>
+rolang::import::<io>
+rolang::import::<linux>
+rolang::import::<CLI>
+rolang::import::<GUI>
+rolang::import::<socket>
+rolang::import::<filesys>
+rolang::import::<ai>
+rolang::import::<sql>
+rolang::import::<systemproc>
+rolang::import::<hashit>
+rolang::import::<json>
+rolang::import::<thread/multiproc/asyncio>
+rolang::import::<time>
+rolang::import::<wifi>
+rolang::import::<blues>
+rolang::import::<regex>
+rolang::import::<compress>
+rolang::import::<http>
+rolang::import::<uuid>
+rolang::mod::<esp32>
+rolang::mod::<arduino>
+rolang::mod::<raspberrypi>
+rolang::mod::<flipper>
+rolang::mod::<code>
+
+make event tour_listening;
+let mut tour_blinks: i64 = 0;
+
+build-> square(x: i64) -> i64 {
+    return x * x;
+  }
+}
+
+build-> echo_server() -> i64 {
+    set_server("127.0.0.1:24993") {
+        signal tour_listening;
+        accept;
+        receive as msg;
+        send "pong";
+        close;
+      }
+    }
+    return 0;
+  }
+}
+
+build-> device_esp() {
+    esp32 {
+        pin 2 as output;
+        led on pin 2;
+        read pin 2 as level;
+        prt_("esp led={}", level);
+        set analog pin 34 to 3000;
+        read analog pin 34 as raw;
+        prt_("esp analog={}", raw);
+        set temperature to 31.5;
+        read temperature as temp;
+        prt_("esp temp={}", temp);
+      }
+    }
+  }
+}
+
+build-> device_arduino() {
+    arduino {
+        setup {
+            pin 13 as output;
+            serial begin 9600;
+          }
+        }
+        loop {
+            led on pin 13;
+            wait 1 milliseconds;
+            led off pin 13;
+            tour_blinks += 1;
+            if tour_blinks >= 2 {
+                deep sleep;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+build-> device_pi() {
+    raspberrypi {
+        pin 17 as output;
+        led on pin 17;
+        read temperature as cpu;
+        prt_("pi cpu={}", cpu);
+        camera capture "shot1.jpg";
+        camera last as shot;
+        prt_("pi shot={}", shot);
+      }
+    }
+  }
+}
+
+build-> device_flipper() {
+    flipper {
+        listen for subghz signal as heard;
+        prt_("flipper heard={}", heard);
+        set subghz frequency to 433920000;
+        read subghz frequency as freq;
+        prt_("flipper freq={}", freq);
+        create garage test signal as gate_sig;
+        test garage door signal gate_sig as gate_ok;
+        prt_("flipper garage test={}", gate_ok);
+      }
+    }
+  }
+}
+
+build-> foreign_python() -> code {
+    start_coding("python") {
+        print("hello from python", 20 + 22)
+    }
+    end_code();
+  }
+}
+
+stack->main() {
+    prt_("== grand tour: printing, errors, io ==");
+    let bad := parse_i64("not-a-number");
+    prt_("bad parse ok={} kind={}", bad.ok, bad.kind);
+    eprt_state("grand tour warning (non-fatal)");
+    let wrote := write_file("grand_tour_io.txt", "tour data");
+    let read_back := read_file("grand_tour_io.txt");
+    prt_("io wrote={} read={}", wrote.ok, read_back.value);
+
+    prt_("== linux ==");
+    run "true";
+    ex_cmd(["echo", "via-ex_cmd"]);
+    prt_("linux done");
+
+    prt_("== filesys ==");
+    create_file("grand_tour_notes.txt");
+    write_file("note one");
+    write_file_newline(" note two");
+    close_file;
+    read_text("grand_tour_notes.txt") as notes;
+    prt_("notes={} exists={}", notes, file_exists("grand_tour_notes.txt"));
+    delete_file("grand_tour_notes.txt");
+    delete_file("grand_tour_io.txt");
+
+    prt_("== systemproc ==");
+    platform as plat;
+    processor count as cpus;
+    working folder as here;
+    prt_("platform={} cpus>0={} here>0={}", plat, cpus > 0, here.len > 0);
+    set environment "GRAND_TOUR" to "on";
+    environment "GRAND_TOUR" as envv;
+    prt_("env={}", envv);
+
+    prt_("== json ==");
+    from json "{\"service\": \"grand-tour\", \"port\": 24993, \"tags\": [\"a\", \"b\"]}" as cfg;
+    let service: string = cfg.service;
+    let port: i64 = cfg.port;
+    prt_("service={} port={} first_tag={}", service, port, cfg.tags[0]);
+    to json cfg as cfg_text;
+    prt_("json roundtrip has service={}", cfg_text.contains("grand-tour"));
+
+    prt_("== hashit ==");
+    hash "sha256" of "grand tour" as digest;
+    prt_("sha256={}", digest);
+    derive key from "tour-password" with salt "salt" for 1000 rounds as key;
+    prt_("derived key bytes={}", key.len);
+
+    prt_("== regex ==");
+    prt_("match={} nomatch={}", regex_match("abc123def", "[0-9]+"), regex_match("abc", "^z"));
+    let all := regex_find("a1 b22 c333", "[0-9]+");
+    prt_("found={} n={}", all, all.len);
+    let g := regex_groups("2026-12-11", "([0-9]+)-([0-9]+)-([0-9]+)");
+    prt_("date y={} mo={} d={}", g[1], g[2], g[3]);
+
+    prt_("== compress ==");
+    let msg := "hello hello hello, compressible grand tour!";
+    let packed := compressed(msg);
+    let smaller: bool = packed.len < msg.len;
+    let same: bool = decompressed(packed) == msg;
+    prt_("packed smaller={} roundtrip={}", smaller, same);
+
+    prt_("== uuid ==");
+    let u := make_uuid();
+    prt_("uuid shape={} version={}", u.len == 36 && u[14] == '4', u[8] == '-' && u[23] == '-');
+
+    prt_("== http (file://) ==");
+    let wrote_http := write_file("grand_tour_http.txt", "hello from file");
+    let page := http_get("file://" + here + "/grand_tour_http.txt");
+    prt_("http wrote={} body={}", wrote_http.ok, page.trim());
+    delete_file("grand_tour_http.txt");
+
+    prt_("== socket ==");
+    start thread echo_server() as srv;
+    wait for signal tour_listening;
+    set_client("127.0.0.1:24993") {
+        timeout 2;
+        connect;
+        ask "ping" as reply;
+        prt_("socket reply={}", reply);
+        close;
+      }
+    }
+    wait for srv;
+    scan "127.0.0.1" 24990..24996 as open_ports;
+    prt_("scan found={}", open_ports.len);
+
+    prt_("== sql ==");
+    open_database(":memory:");
+    create table jobs(id integer primary key, name text, done integer);
+    insert into jobs(id, name, done) values(1, "build", 1);
+    insert into jobs(id, name, done) values(2, "test", 0);
+    select count(*) as n from jobs where done = 1 {
+        prt_("done count={}", n);
+      }
+    }
+    close_database;
+
+    prt_("== time ==");
+    parse time "%Y-%m-%d" from "2026-12-11" as t;
+    year of t as y;
+    format time "%Y-%m-%d" from t as ds;
+    now as n;
+    monotonic as m1;
+    sleep for 1 milliseconds;
+    monotonic as m2;
+    prt_("date={} now>0={} monotonic rising={}", ds, n > 0 && y == 2026, m2 >= m1);
+
+    prt_("== wifi and blues (invalid names: validated, no radio touched) ==");
+    prt_("wifi bad name={}", name_and_start_wifi("this-name-is-way-too-long-for-an-ssid"));
+    prt_("wifi chain bad={}", name_and_start_wifi("this-name-is-way-too-long-for-an-ssid").create_password("password123"));
+    prt_("blues empty name={}", name_and_start_blues(""));
+
+    prt_("== concurrency ==");
+    spawn square(9) as spawned;
+    result of spawned as sr;
+    start process square(3) as pj;
+    wait for pj as pr;
+    start task square(5) as ta;
+    await ta as ar;
+    prt_("jobs thread={} process={} task={}", sr, pr, ar);
+
+    prt_("== ai (simulated with ROLANG_AI_SIM=1) ==");
+    status as st;
+    ask "Say hello in one word" as reply2;
+    embed "the cat sat on the mat" as v1;
+    embed "the cat sat on the mat" as v2;
+    similarity between v1 and v2 as score;
+    prt_("ai status={} reply_len={} dims={} self={:.4}", st, reply2.len, v1.len, score);
+    forget;
+
+    prt_("== gui (headless transcript with ROLANG_GUI_HEADLESS=1) ==");
+    window "Grand Tour" about "all imports, one window" {
+        label "Welcome to the grand tour" as greeting
+        button "Finish" {
+            close;
+          }
+        }
+      }
+    }
+
+    prt_("== devices and foreign code ==");
+    device_esp();
+    device_arduino();
+    device_pi();
+    device_flipper();
+    let src: code = foreign_python();
+    prt_("foreign python source chars={}", src.len);
+
+    cli "grand-tour" about "every import and mod in one program" {
+        command "status" about "report completion" {
+            prt_("grand tour complete");
+          }
+        }
+      }
+    }
+  }
+}
+```
+</details>
+
 <details><summary><code>examples/gui.ro</code> — gui.ro -- build a little window with English-like syntax (GUI import)</summary>
 
 ```ro
@@ -3542,8 +3961,9 @@ stack->main() {
 // megaproject/main.ro -- one large systems program using every
 // RoLang import and mod: quickprt, errors, io, linux, CLI, GUI,
 // socket, filesys, ai, sql, systemproc, hashit, json,
-// thread/multiproc/asyncio, time, and the esp32, arduino,
-// raspberrypi, code and flipper mods, plus the ./report module.
+// thread/multiproc/asyncio, time, wifi, blues, regex, compress,
+// http, uuid, and the esp32, arduino, raspberrypi, code and
+// flipper mods, plus the ./report module.
 //
 // Run it (headless GUI + simulated AI, as in CI):
 //   ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 rolang run examples/megaproject/main.ro status
@@ -3564,6 +3984,12 @@ rolang::import::<hashit>
 rolang::import::<json>
 rolang::import::<thread/multiproc/asyncio>
 rolang::import::<time>
+rolang::import::<wifi>
+rolang::import::<blues>
+rolang::import::<regex>
+rolang::import::<compress>
+rolang::import::<http>
+rolang::import::<uuid>
 rolang::import::<./report>
 rolang::mod::<esp32>
 rolang::mod::<arduino>
@@ -3829,7 +4255,27 @@ stack->main() {
     }
     prt_("window closed");
 
+    prt_("{}", section_title("regex compress uuid"));
+    let nums := regex_find("status ok=200 errors=0", "[0-9]+");
+    prt_("numbers={}", nums);
+    prt_("date match={}", regex_match("2026-12-11", "[0-9]{4}-[0-9]{2}-[0-9]{2}"));
+    let packed := compressed("megaproject megaproject megaproject");
+    prt_("compress roundtrip={}", decompressed(packed) == "megaproject megaproject megaproject");
+    let mid := make_uuid();
+    prt_("uuid len={} v4={}", mid.len, mid[14] == '4');
+
+    prt_("{}", section_title("http"));
+    working folder as here;
+    let hw := write_file("examples/megaproject/work/http.txt", "mega over http");
+    let page := http_get("file://" + here + "/examples/megaproject/work/http.txt");
+    prt_("http wrote={} page={}", hw.ok, page.trim());
+
+    prt_("{}", section_title("wifi and blues (validated names only)"));
+    prt_("wifi bad name={}", name_and_start_wifi("this-name-is-way-too-long-for-an-ssid"));
+    prt_("blues empty name={}", name_and_start_blues(""));
+
     delete_file("examples/megaproject/work/hello.py");
+    delete_file("examples/megaproject/work/http.txt");
     delete_file("examples/megaproject/work/notes.txt");
     delete_file("examples/megaproject/work/io.txt");
     remove_folder("examples/megaproject/work");
@@ -5196,7 +5642,7 @@ rolang debug <file.ro>      run under the RoStudio debugger protocol
                              ROSTUDIO_DEBUG_BREAKPOINTS,
                              ROSTUDIO_DEBUG_STOP_ON_ENTRY=1,
                              ROSTUDIO_DEBUG_BREAK_ON_ERROR=1)
-rolang --version            print the version (1.0.4)
+rolang --version            print the version (1.1.0)
 rolang --help               the built-in help, including the import list
 ```
 
