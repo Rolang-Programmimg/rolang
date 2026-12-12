@@ -1,0 +1,51 @@
+// sieve.ro -- Sieve of Eratosthenes in RoLang.
+// Odds-only sieve: index i represents the odd number 2*i+1, so
+// the marking loops and the counting pass touch half as many
+// cells as a full-range sieve. Prints the prime count, sum and
+// largest prime up to 50,000,000.
+// Run: rolang run benchmarks/sieve/sieve.ro
+rolang::import::<quickprt>
+
+stack->main() {
+    let n: i64 = 50000000;
+    let size: i64 = (n + 1) / 2;
+    let mut comp: [bool] = [];
+    let mut i: i64 = 0;
+    while i < size {
+        comp.push(false);
+        i += 1;
+      }
+    }
+    comp[0] = true;
+    let mut p: i64 = 3;
+    while p * p <= n {
+        if !comp[p / 2] {
+            let mut m: i64 = (p * p) / 2;
+            while m < size {
+                comp[m] = true;
+                m += p;
+              }
+            }
+          }
+        }
+        p += 2;
+      }
+    }
+    let mut count: i64 = 1;
+    let mut sum: u64 = 2;
+    let mut largest: i64 = 2;
+    let mut k: i64 = 1;
+    while k < size {
+        if !comp[k] {
+            let v: i64 = 2 * k + 1;
+            count += 1;
+            sum += v;
+            largest = v;
+          }
+        }
+        k += 1;
+      }
+    }
+    prt_("count={} sum={} largest={}", count, sum, largest);
+  }
+}

@@ -1,0 +1,89 @@
+// picalc.ro -- Pi hex digits via the BBP formula in RoLang.
+// Prints the first 1000 hexadecimal digits of pi's fractional
+// part (BBP digit extraction), then their SHA-256. The modular
+// exponentiations run in exact i64 arithmetic (values stay
+// below 8*1000+16, products far below 2^63).
+rolang::import::<quickprt>
+rolang::import::<hashit>
+
+build-> series(j: i64, n: i64) -> f64 {
+    let mut s: f64 = 0.0;
+    let mut k: i64 = 0;
+    while k <= n {
+        let mi: i64 = 8 * k + j;
+        let m: f64 = 8.0 * k + j;
+        let inv_m: f64 = 1.0 / m;
+        let mut res: i64 = 1;
+        let mut base: i64 = 16 % mi;
+        let mut e: i64 = n - k;
+        while e > 0 {
+            if e % 2 == 1 {
+                let prod: i64 = res * base;
+                let q: i64 = prod * inv_m;
+                res = prod - q * mi;
+                while res >= mi {
+                    res -= mi;
+                  }
+                }
+                while res < 0 {
+                    res += mi;
+                  }
+                }
+              }
+            }
+            let prod2: i64 = base * base;
+            let q2: i64 = prod2 * inv_m;
+            base = prod2 - q2 * mi;
+            while base >= mi {
+                base -= mi;
+              }
+            }
+            while base < 0 {
+                base += mi;
+              }
+            }
+            e /= 2;
+          }
+        }
+        s += res / m;
+        if s >= 1.0 {
+            s -= 1.0;
+          }
+        }
+        k += 1;
+      }
+    }
+    let mut p: f64 = 1.0 / 16.0;
+    k = n + 1;
+    while p >= 1.0e-17 {
+        let m: f64 = 8.0 * k + j;
+        s += p / m;
+        if s >= 1.0 {
+            s -= 1.0;
+          }
+        }
+        p /= 16.0;
+        k += 1;
+      }
+    }
+    return s;
+  }
+}
+
+stack->main() {
+    let hexd: string = "0123456789abcdef";
+    let mut out: string = "";
+    let mut n: i64 = 0;
+    while n < 1000 {
+        let x: f64 = 4.0 * series(1, n) - 2.0 * series(4, n) - series(5, n) - series(6, n);
+        let xf: f64 = x - floor(x);
+        let d: i64 = floor(16.0 * xf);
+        out += chr(ord(hexd[d]));
+        n += 1;
+      }
+    }
+    prt_("{}", out);
+    hash "sha256" of out as digest;
+    prt_("sha256={}", digest);
+  }
+}

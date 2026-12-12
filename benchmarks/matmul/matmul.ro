@@ -1,0 +1,60 @@
+// matmul.ro -- matrix multiplication in RoLang.
+// Builds two 250x250 wrapping-u64 matrices from an LCG, computes
+// C = A x B (i-k-j order), prints the wrapping total of all
+// entries plus the four corners.
+rolang::import::<quickprt>
+
+stack->main() {
+    let n: i64 = 250;
+    let mut state: u64 = 88172645463325252;
+    let mut a: [u64] = [];
+    let mut i: i64 = 0;
+    while i < n * n {
+        state = state * 6364136223846793005 + 1442695040888963407;
+        a.push((state / 8589934592) % 250);
+        i += 1;
+      }
+    }
+    let mut b: [u64] = [];
+    i = 0;
+    while i < n * n {
+        state = state * 6364136223846793005 + 1442695040888963407;
+        b.push((state / 8589934592) % 250);
+        i += 1;
+      }
+    }
+    let mut c: [u64] = [];
+    i = 0;
+    while i < n * n {
+        c.push(0);
+        i += 1;
+      }
+    }
+    let mut r: i64 = 0;
+    while r < n {
+        let mut k: i64 = 0;
+        while k < n {
+            let aik: u64 = a[r * n + k];
+            let mut j: i64 = 0;
+            while j < n {
+                c[r * n + j] += aik * b[k * n + j];
+                j += 1;
+              }
+            }
+            k += 1;
+          }
+        }
+        r += 1;
+      }
+    }
+    let mut sum: u64 = 0;
+    let mut t: i64 = 0;
+    while t < n * n {
+        sum += c[t];
+        t += 1;
+      }
+    }
+    let last: i64 = n * n - 1;
+    prt_("sum={} c00={} c01={} c10={} clast={}", sum, c[0], c[1], c[n], c[last]);
+  }
+}

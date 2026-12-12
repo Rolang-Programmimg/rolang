@@ -73,3 +73,18 @@ isolated runs): Mandelbrot at parity (~33 ms), recursive fib
 second (6.7 ms vs C 5.6 ms), sieve a few ms behind raw arrays
 (~34 ms vs ~28 ms) where bounds-checked dynamic arrays still trail
 `vector<char>`/`[]bool` storage slightly.
+
+## Company-program races
+
+Three company-style programs are raced the same way (median of
+5 fresh processes per race, rotating run order, byte-identical
+outputs verified before racing, every race recorded in each
+directory's `races.json`):
+
+- [`loglens/`](loglens/) — edge access-log analyzer: RoLang won
+  **10 in a row** vs Go, C, C++, Python, Rust (0.179s vs Rust
+  0.246s median-of-races).
+- [`metricrollup/`](metricrollup/) — telemetry CSV rollup:
+  RoLang won **50 in a row** (0.089s vs C 0.267s).
+- [`ticketmine/`](ticketmine/) — ticket-log miner: RoLang won
+  **50 in a row** (0.104s vs C++ 0.133s over the final streak).

@@ -1533,6 +1533,27 @@ static char *em_infer_call_type(Expr *e) {
         strcmp(e->name, "ex_cmd_&_lang") == 0) return xstrdup("i64");
     if (strcmp(e->name, "chr") == 0) return xstrdup("string");
     if (strcmp(e->name, "ord") == 0) return xstrdup("i64");
+    if (is_math_builtin(e->name) && !find_function(e->name)) {
+        if (strcmp(e->name, "abs") == 0) {
+            if (e->argc == 0) return xstrdup("i64");
+            char *at = em_infer_type(e->args[0]);
+            if (strcmp(at, "f64") == 0 || strcmp(at, "f32") == 0) { free(at); return xstrdup("f64"); }
+            if (strcmp(at, "u64") == 0) { free(at); return xstrdup("u64"); }
+            free(at);
+            return xstrdup("i64");
+        }
+        if (strcmp(e->name, "min") == 0 || strcmp(e->name, "max") == 0) {
+            if (e->argc < 2) return xstrdup("i64");
+            char *t0 = em_infer_type(e->args[0]);
+            char *t1 = em_infer_type(e->args[1]);
+            if (ct_is_unknown(t0) || ct_is_unknown(t1)) { free(t0); free(t1); return xstrdup("unknown"); }
+            const char *pr = ct_promote(t0, t1);
+            char *out = xstrdup(pr);
+            free(t0); free(t1);
+            return out;
+        }
+        return xstrdup("f64");
+    }
     if (strcmp(e->name, "ok") == 0) {
         if (e->argc == 0) return xstrdup("Result[unknown,unknown]");
         char *it = em_infer_type(e->args[0]);
@@ -1658,7 +1679,7 @@ static char *em_infer_type(Expr *e) {
         case EX_UNARY: {
             if (e->op == T_BANG) return xstrdup("bool");
             char *t = em_infer_type(e->left);
-            if (strcmp(t, "f64") == 0) return t;
+            if (strcmp(t, "f64") == 0 || strcmp(t, "f32") == 0 || strcmp(t, "u64") == 0) return t;
             return xstrdup("i64");
         }
         case EX_BINARY: {
@@ -1669,6 +1690,7 @@ static char *em_infer_type(Expr *e) {
                 e->op == T_GT || e->op == T_GE) return xstrdup("bool");
             if (strcmp(lt, "string") == 0 && strcmp(rt, "string") == 0 && e->op == T_PLUS)
                 return xstrdup("string");
+            if (e->op == T_SHL || e->op == T_SHR) return xstrdup(ct_promote(lt, lt));
             return xstrdup(ct_promote(lt, rt));
         }
         case EX_ARRAY: {
@@ -1746,6 +1768,7 @@ static char *em_infer_type(Expr *e) {
             if (em_is_array_type(bt)) {
                 if (strcmp(e->name, "pop") == 0) return ct_inner_type(bt);
                 if (strcmp(e->name, "join") == 0) return xstrdup("string");
+                if (strcmp(e->name, "contains") == 0) return xstrdup("bool");
                 return xstrdup("void");
             }
             if ((strcmp(bt, "string") == 0 || strcmp(bt, "code") == 0)) {
@@ -1926,7 +1949,10 @@ static const char *em_binary_op(TokType op) {
         case T_NEQ: return "!="; case T_LT: return "<";
         case T_LE: return "<="; case T_GT: return ">";
         case T_GE: return ">="; case T_ANDAND: return "&&";
-        case T_OROR: return "||"; default: return "+";
+        case T_OROR: return "||";
+        case T_BITAND: return "&"; case T_BITOR: return "|";
+        case T_BITXOR: return "^"; case T_SHL: return "<<";
+        case T_SHR: return ">>"; default: return "+";
     }
 }
 
@@ -3118,7 +3144,7 @@ static void em_expr_raw(Expr *e, const char *expected) {
                 int narrow = ut && (strcmp(ut, "i8") == 0 || strcmp(ut, "i16") == 0 ||
                                      strcmp(ut, "i32") == 0 || strcmp(ut, "u8") == 0 ||
                                      strcmp(ut, "u16") == 0 || strcmp(ut, "u32") == 0);
-                fputs("(-(", g_em->out);
+                fputs(e->op == T_BITNOT ? "(~(" : "(-(", g_em->out);
                 if (narrow) fprintf(g_em->out, "(%s)(", ut[0] == 'u' ? "uint64_t" : "int64_t");
                 em_expr(e->left, narrow ? ut : NULL);
                 if (narrow) fputc(')', g_em->out);
@@ -3277,6 +3303,19 @@ static void em_expr_raw(Expr *e, const char *expected) {
                 em_truthy(e->left);
                 fprintf(g_em->out, " %s ", e->op == T_ANDAND ? "&&" : "||");
                 em_truthy(e->right);
+                fputc(')', g_em->out);
+                return;
+            }
+            if (e->op == T_SHL || e->op == T_SHR) {
+                const char *lprom = ct_promote(lt, lt);
+                int luns = lprom[0] == 'u';
+                const char *cast64 = (e->op == T_SHL || luns) ? "uint64_t" : "int64_t";
+                fprintf(g_em->out, "(%s)(", em_ctype(lprom));
+                fprintf(g_em->out, "(%s)(", cast64);
+                em_expr(e->left, lprom);
+                fprintf(g_em->out, ") %s ((uint64_t)(", e->op == T_SHL ? "<<" : ">>");
+                em_expr(e->right, "i64");
+                fputs(" & 63))", g_em->out);
                 fputc(')', g_em->out);
                 return;
             }
@@ -3693,6 +3732,50 @@ static void em_expr_raw(Expr *e, const char *expected) {
                             id, id, id, id, id, id, id, id, id, id, id, id, id, id);
                     return;
                 }
+                if (strcmp(e->name, "sort") == 0) {
+                    const char *helper = NULL;
+                    if (strcmp(elem, "i8") == 0 || strcmp(elem, "i16") == 0 ||
+                        strcmp(elem, "i32") == 0 || strcmp(elem, "i64") == 0 ||
+                        strcmp(elem, "char") == 0) helper = strcmp(elem, "char") == 0 ? "ro_sort_i64" : NULL;
+                    {
+                        static const char *const snames[] = { "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "bool" };
+                        static const char *const shelp[] = { "ro_sort_i8", "ro_sort_i16", "ro_sort_i32", "ro_sort_i64", "ro_sort_u8", "ro_sort_u16", "ro_sort_u32", "ro_sort_u64", "ro_sort_f32", "ro_sort_f64", "ro_sort_bool" };
+                        if (!helper) {
+                            for (size_t si = 0; si < sizeof(snames) / sizeof(snames[0]); si++)
+                                if (strcmp(elem, snames[si]) == 0) helper = shelp[si];
+                        }
+                    }
+                    if (!helper && (strcmp(elem, "string") == 0 || strcmp(elem, "code") == 0)) helper = "ro_sort_str";
+                    if (!helper) helper = "ro_sort_i64";
+                    fprintf(g_em->out, "({ struct %s *__a%d = ", em_array_struct_name(bt), id);
+                    em_expr(e->left, bt);
+                    fprintf(g_em->out, "; %s(__a%d->elems, __a%d->count); 0; })", helper, id, id);
+                    return;
+                }
+                if (strcmp(e->name, "reverse") == 0) {
+                    fprintf(g_em->out, "({ struct %s *__a%d = ", em_array_struct_name(bt), id);
+                    em_expr(e->left, bt);
+                    fprintf(g_em->out, "; ro_arr_reverse((void *)__a%d->elems, __a%d->count, sizeof(%s)); 0; })",
+                            id, id, em_ctype(elem));
+                    return;
+                }
+                if (strcmp(e->name, "contains") == 0) {
+                    fprintf(g_em->out, "({ struct %s *__a%d = ", em_array_struct_name(bt), id);
+                    em_expr(e->left, bt);
+                    fprintf(g_em->out, "; %s __v%d = ", em_ctype(elem), id);
+                    if (e->argc > 0) em_expr(e->args[0], elem);
+                    else fputs("0", g_em->out);
+                    if (strcmp(elem, "string") == 0 || strcmp(elem, "code") == 0) {
+                        fprintf(g_em->out, "; ro_arr_contains_str(__a%d->elems, __a%d->count, __v%d); })", id, id, id);
+                    } else if (strcmp(elem, "f64") == 0 || strcmp(elem, "f32") == 0) {
+                        fprintf(g_em->out, "; ({ _Bool __r%d = 0; for (int64_t __ci%d = 0; __ci%d < __a%d->count; __ci%d++) if (__a%d->elems[__ci%d] == __v%d) { __r%d = 1; break; } __r%d; }); })",
+                                id, id, id, id, id, id, id, id, id, id);
+                    } else {
+                        fprintf(g_em->out, "; ro_arr_contains((const void *)__a%d->elems, __a%d->count, sizeof(%s), &__v%d); })",
+                                id, id, em_ctype(elem), id);
+                    }
+                    return;
+                }
                 if (strcmp(e->name, "pop") == 0) {
                     fprintf(g_em->out, "({ struct %s *__a%d = ", em_array_struct_name(bt), id);
                     em_expr(e->left, bt);
@@ -3710,10 +3793,19 @@ static void em_expr_raw(Expr *e, const char *expected) {
                 snprintf(sbuf, sizeof sbuf, "__sb%d", base);
                 snprintf(abuf, sizeof abuf, "__sa%d", base);
                 snprintf(bbuf, sizeof bbuf, "__sb2_%d", base);
+                if (strcmp(mname, "repeat") == 0) {
+                    fprintf(g_em->out, "({ char *%s = ", sbuf);
+                    em_expr(e->left, "string");
+                    fprintf(g_em->out, "; int64_t %s = ", abuf);
+                    if (e->argc > 0) em_expr(e->args[0], "i64");
+                    else fputs("0", g_em->out);
+                    fprintf(g_em->out, "; ro_str_repeat(%s, %s); })", sbuf, abuf);
+                    return;
+                }
                 if (strcmp(mname, "byte_len") == 0) {
                     fprintf(g_em->out, "({ char *%s = ", sbuf);
                     em_expr(e->left, "string");
-                    fprintf(g_em->out, "; (int64_t)strlen(%s); })", sbuf);
+                    fprintf(g_em->out, "; ((RoStrHdr *)((char *)%s - sizeof(RoStrHdr)))->len; })", sbuf);
                     return;
                 }
                 if (strcmp(mname, "byte_at") == 0) {
@@ -3735,7 +3827,7 @@ static void em_expr_raw(Expr *e, const char *expected) {
                         if (e->argc > 1) em_expr(e->args[1], "i64");
                         else fputs("0", g_em->out);
                         if (llen == 1) {
-                            fprintf(g_em->out, "; ({ int64_t __bl = ((RoStrHdr *)((char *)%s - sizeof(RoStrHdr)))->len; if (%s < 0 || %s > __bl) { fprintf(stderr, \"error[range]: byte index %%lld out of bounds for string of length %%lld bytes\\n\", (long long)%s, (long long)__bl); exit(5); } const char *__hit = memchr(%s + %s, %u, (size_t)(__bl - %s)); __hit ? (int64_t)(__hit - %s) : -1; }); })", sbuf, bbuf, bbuf, bbuf, sbuf, bbuf, (unsigned)(unsigned char)lit[0], bbuf, sbuf);
+                            fprintf(g_em->out, "; ({ int64_t __bl = ((RoStrHdr *)((char *)%s - sizeof(RoStrHdr)))->len; if (%s < 0 || %s > __bl) { fprintf(stderr, \"error[range]: byte index %%lld out of bounds for string of length %%lld bytes\\n\", (long long)%s, (long long)__bl); exit(5); } const char *__p = %s + %s; const char *__e = %s + __bl; const char *__lim = __p + 240 < __e ? __p + 240 : __e; uint64_t __bc = (uint64_t)%u * 0x0101010101010101ULL; while (__p + 8 <= __lim) { uint64_t __w; memcpy(&__w, __p, 8); uint64_t __x = __w ^ __bc; if ((__x - 0x0101010101010101ULL) & ~__x & 0x8080808080808080ULL) break; __p += 8; } while (__p < __lim && (unsigned char)*__p != %u) __p++; const char *__hit = NULL; if (__p < __lim) __hit = __p; else if (__p < __e) __hit = memchr(__p, %u, (size_t)(__e - __p)); __hit ? (int64_t)(__hit - %s) : -1; }); })", sbuf, bbuf, bbuf, bbuf, sbuf, bbuf, sbuf, (unsigned)(unsigned char)lit[0], (unsigned)(unsigned char)lit[0], (unsigned)(unsigned char)lit[0], sbuf);
                         } else {
                             fprintf(g_em->out, "; ({ int64_t __bl = ((RoStrHdr *)((char *)%s - sizeof(RoStrHdr)))->len; if (%s < 0 || %s > __bl) { fprintf(stderr, \"error[range]: byte index %%lld out of bounds for string of length %%lld bytes\\n\", (long long)%s, (long long)__bl); exit(5); } const char *__hit = strstr(%s + %s, ", sbuf, bbuf, bbuf, bbuf, sbuf, bbuf);
                             em_c_string(lit);
@@ -4113,6 +4205,76 @@ static void em_expr_raw(Expr *e, const char *expected) {
                 fputs("))", g_em->out);
                 return;
             }
+            if (is_math_builtin(e->name) && !find_function(e->name)) {
+                if (strcmp(e->name, "sqrt") == 0 || strcmp(e->name, "floor") == 0 ||
+                    strcmp(e->name, "ceil") == 0) {
+                    fprintf(g_em->out, "%s((double)(", e->name);
+                    if (e->argc > 0) em_expr(e->args[0], "f64");
+                    else fputs("0", g_em->out);
+                    fputs("))", g_em->out);
+                    return;
+                }
+                if (strcmp(e->name, "pow") == 0) {
+                    fputs("pow((double)(", g_em->out);
+                    if (e->argc > 0) em_expr(e->args[0], "f64");
+                    else fputs("0", g_em->out);
+                    fputs("), (double)(", g_em->out);
+                    if (e->argc > 1) em_expr(e->args[1], "f64");
+                    else fputs("0", g_em->out);
+                    fputs("))", g_em->out);
+                    return;
+                }
+                if (strcmp(e->name, "abs") == 0) {
+                    char *at = e->argc > 0 ? em_infer_type(e->args[0]) : xstrdup("i64");
+                    int isf = strcmp(at, "f64") == 0 || strcmp(at, "f32") == 0;
+                    int isu = strcmp(at, "u64") == 0;
+                    free(at);
+                    if (isf) {
+                        fputs("fabs((double)(", g_em->out);
+                        if (e->argc > 0) em_expr(e->args[0], "f64");
+                        fputs("))", g_em->out);
+                    } else if (isu) {
+                        if (e->argc > 0) em_expr(e->args[0], "u64");
+                        else fputs("0", g_em->out);
+                    } else {
+                        fputs("ro_abs_i64(", g_em->out);
+                        if (e->argc > 0) em_expr(e->args[0], "i64");
+                        else fputs("0", g_em->out);
+                        fputc(')', g_em->out);
+                    }
+                    return;
+                }
+                /* min/max */
+                {
+                    char *t0 = e->argc > 0 ? em_infer_type(e->args[0]) : xstrdup("i64");
+                    char *t1 = e->argc > 1 ? em_infer_type(e->args[1]) : xstrdup("i64");
+                    int isf = ct_is_float_type(t0) || ct_is_float_type(t1);
+                    const char *pr = ct_promote(t0, t1);
+                    int isu = pr[0] == 'u';
+                    free(t0); free(t1);
+                    int ism = strcmp(e->name, "min") == 0;
+                    if (isf) {
+                        fputs(ism ? "ro_min_f64((double)(" : "ro_max_f64((double)(", g_em->out);
+                        if (e->argc > 0) em_expr(e->args[0], "f64");
+                        fputs("), (double)(", g_em->out);
+                        if (e->argc > 1) em_expr(e->args[1], "f64");
+                        fputs("))", g_em->out);
+                    } else if (isu) {
+                        fputs(ism ? "ro_min_u64((uint64_t)(" : "ro_max_u64((uint64_t)(", g_em->out);
+                        if (e->argc > 0) em_expr(e->args[0], "u64");
+                        fputs("), (uint64_t)(", g_em->out);
+                        if (e->argc > 1) em_expr(e->args[1], "u64");
+                        fputs("))", g_em->out);
+                    } else {
+                        fputs(ism ? "ro_min_i64((int64_t)(" : "ro_max_i64((int64_t)(", g_em->out);
+                        if (e->argc > 0) em_expr(e->args[0], "i64");
+                        fputs("), (int64_t)(", g_em->out);
+                        if (e->argc > 1) em_expr(e->args[1], "i64");
+                        fputs("))", g_em->out);
+                    }
+                    return;
+                }
+            }
             if (strcmp(e->name, "ok") == 0) {
                 char *payload_type;
                 char *want_type = NULL;
@@ -4224,6 +4386,24 @@ static void em_expr_raw(Expr *e, const char *expected) {
                     em_expr(e->args[0], "map");
                     fprintf(g_em->out, ")); struct Arr_string *__a%d = xmalloc(sizeof(struct Arr_string)); __a%d->count = __l%d.count; __a%d->cap = __l%d.count; __a%d->refcount = 1; __a%d->elems = __l%d.items; __a%d; })",
                             id, id, id, id, id, id, id, id, id);
+                    return;
+                }
+                if ((strcmp(e->name, "map_get_or") == 0 || strcmp(e->name, "map_get") == 0) &&
+                    expected && (ct_is_int_type(expected) || strcmp(expected, "char") == 0) &&
+                    e->argc >= 2 &&
+                    (strcmp(e->name, "map_get") == 0 ||
+                     (e->argc > 2 && em_infer_type(e->args[2]) &&
+                      (ct_is_int_type(em_infer_type(e->args[2])) ||
+                       strcmp(em_infer_type(e->args[2]), "char") == 0)))) {
+                    fprintf(g_em->out, "ro_%s_i64((RoMap *)(", e->name);
+                    em_expr(e->args[0], "map");
+                    fputs("), ", g_em->out);
+                    em_expr(e->args[1], "string");
+                    if (e->argc > 2) {
+                        fputs(", ", g_em->out);
+                        em_expr(e->args[2], "i64");
+                    }
+                    fputc(')', g_em->out);
                     return;
                 }
                 {
@@ -4714,6 +4894,8 @@ static const char *em_compound_suffix(TokType op) {
         case T_STAREQ: return "*=";
         case T_SLASHEQ: return "/=";
         case T_PERCENTEQ: return "%=";
+        case T_ANDEQ: return "&="; case T_OREQ: return "|=";
+        case T_XOREQ: return "^=";
         default: return "=";
     }
 }
@@ -7099,8 +7281,12 @@ static void em_stmt(Stmt *s) {
                         char *rel = em_release_call(elem, oldbuf);
                         if (rel) { fprintf(g_em->out, "; %s", rel); free(rel); }
                     }
-                    fprintf(g_em->out, "; ro_arr_set((void **)&__a%d->elems, __a%d->count, __i%d, &__v%d, sizeof(%s)); ",
-                            id, id, id, id, em_ctype(elem));
+                    if (!em_is_owned_type(elem)) {
+                        fprintf(g_em->out, "; __a%d->elems[__i%d] = __v%d; ", id, id, id);
+                    } else {
+                        fprintf(g_em->out, "; ro_arr_set((void **)&__a%d->elems, __a%d->count, __i%d, &__v%d, sizeof(%s)); ",
+                                id, id, id, id, em_ctype(elem));
+                    }
                     fputs("0; });\n", g_em->out);
                     free(elem);
                     return;
@@ -7284,9 +7470,9 @@ static void em_stmt(Stmt *s) {
                     em_expr(s->target->left, bt);
                     fprintf(g_em->out, "; int64_t __i%d = ", id);
                     em_expr(s->target->right, "i64");
-                    fprintf(g_em->out, "; if (__i%d < 0 || __i%d >= __a%d->count) ro_index_err(__i%d, __a%d->count); %s __v%d = __a%d->elems[__i%d] %s 1; ro_arr_set((void **)&__a%d->elems, __a%d->count, __i%d, &__v%d, sizeof(%s)); 0; });\n",
-                            id, id, id, id, id, em_ctype(elem), id, id, id,
-                            s->delta > 0 ? "+" : "-", id, id, id, id, em_ctype(elem));
+                    fprintf(g_em->out, "; if (__i%d < 0 || __i%d >= __a%d->count) ro_index_err(__i%d, __a%d->count); __a%d->elems[__i%d] = (%s)(__a%d->elems[__i%d] %s 1); 0; });\n",
+                            id, id, id, id, id, id, id, em_ctype(elem), id, id,
+                            s->delta > 0 ? "+" : "-");
                     free(elem);
                     return;
                 }
@@ -14185,6 +14371,7 @@ static const char EM_MAP_PRELUDE[] =
 "    switch (v.tag) { case 0: case 6: case 2: case 3: return v.i; case 1: return (int64_t)v.f;\n"
 "        case 4: return v.s ? strtoll(v.s, NULL, 10) : 0; default: return 0; }\n"
 "}\n"
+"static int64_t ro_map_get_or_i64(RoMap *m, const char *key, int64_t fallback) {\n""    RoMapEntry *slot = ro_map_find_slot(m, key);\n""    if (!slot->used) return fallback;\n""    return ro_val_as_i64(slot->v);\n""}\n""static int64_t ro_map_get_i64(RoMap *m, const char *key) {\n""    RoMapEntry *slot = ro_map_find_slot(m, key);\n""    if (!slot->used) {\n""        char buf[640];\n""        snprintf(buf, sizeof buf, \"map key not found: '%s'\", key);\n""        ro_map_die(\"range\", buf);\n""    }\n""    return ro_val_as_i64(slot->v);\n""}\n"
 "static double ro_val_as_f64(RoVal v) {\n"
 "    switch (v.tag) { case 1: return v.f; case 0: case 6: case 2: case 3: return (double)v.i;\n"
 "        case 4: return v.s ? strtod(v.s, NULL) : 0; default: return 0; }\n"
@@ -14268,7 +14455,14 @@ static void em_prelude(void) {
 "        exit(5);\n"
 "    }\n"
 "    if (((RoStrHdr *)((char *)sub - sizeof(RoStrHdr)))->len == 1) {\n"
-"        const char *hit1 = memchr(s + from, (unsigned char)sub[0], (size_t)(len - from));\n"
+"        const char *sp = s + from, *se = s + len;\n"
+"        const char *sl = sp + 240 < se ? sp + 240 : se;\n"
+"        uint64_t bc = (uint64_t)(unsigned char)sub[0] * 0x0101010101010101ULL;\n"
+"        while (sp + 8 <= sl) { uint64_t w; memcpy(&w, sp, 8); uint64_t x = w ^ bc; if ((x - 0x0101010101010101ULL) & ~x & 0x8080808080808080ULL) break; sp += 8; }\n"
+"        while (sp < sl && (unsigned char)*sp != (unsigned char)sub[0]) sp++;\n"
+"        if (sp < sl) return (int64_t)(sp - s);\n"
+"        if (sp >= se) return -1;\n"
+"        const char *hit1 = memchr(sp, (unsigned char)sub[0], (size_t)(se - sp));\n"
 "        return hit1 ? (int64_t)(hit1 - s) : -1;\n"
 "    }\n"
 "    const char *hit = strstr(s + from, sub);\n"
@@ -14353,6 +14547,64 @@ static void em_prelude(void) {
           "static int64_t ro_div_i64(int64_t a, int64_t b) { if (b == 0) ro_divzero(); if (a == INT64_MIN && b == -1) return INT64_MIN; return a / b; }\n"
           "static double ro_div_f64(double a, double b) { if (b == 0.0) ro_divzero(); return a / b; }\n"
           "static int64_t ro_mod_i64(int64_t a, int64_t b) { if (b == 0) ro_divzero(); if (a == INT64_MIN && b == -1) return 0; return a % b; }\n"
+          "static int ro_cmp_i8(const void *a, const void *b) { int8_t x = *(const int8_t *)a; int8_t y = *(const int8_t *)b; return (x > y) - (x < y); }\n"
+          "static void ro_sort_i8(int8_t *a, int64_t n) { if (n > 1) qsort(a, (size_t)n, sizeof(int8_t), ro_cmp_i8); }\n"
+          "static int ro_cmp_i16(const void *a, const void *b) { int16_t x = *(const int16_t *)a; int16_t y = *(const int16_t *)b; return (x > y) - (x < y); }\n"
+          "static void ro_sort_i16(int16_t *a, int64_t n) { if (n > 1) qsort(a, (size_t)n, sizeof(int16_t), ro_cmp_i16); }\n"
+          "static int ro_cmp_i32(const void *a, const void *b) { int32_t x = *(const int32_t *)a; int32_t y = *(const int32_t *)b; return (x > y) - (x < y); }\n"
+          "static void ro_sort_i32(int32_t *a, int64_t n) { if (n > 1) qsort(a, (size_t)n, sizeof(int32_t), ro_cmp_i32); }\n"
+          "static int ro_cmp_i64(const void *a, const void *b) { int64_t x = *(const int64_t *)a; int64_t y = *(const int64_t *)b; return (x > y) - (x < y); }\n"
+          "static void ro_sort_i64(int64_t *a, int64_t n) { if (n > 1) qsort(a, (size_t)n, sizeof(int64_t), ro_cmp_i64); }\n"
+          "static int ro_cmp_u8(const void *a, const void *b) { uint8_t x = *(const uint8_t *)a; uint8_t y = *(const uint8_t *)b; return (x > y) - (x < y); }\n"
+          "static void ro_sort_u8(uint8_t *a, int64_t n) { if (n > 1) qsort(a, (size_t)n, sizeof(uint8_t), ro_cmp_u8); }\n"
+          "static int ro_cmp_u16(const void *a, const void *b) { uint16_t x = *(const uint16_t *)a; uint16_t y = *(const uint16_t *)b; return (x > y) - (x < y); }\n"
+          "static void ro_sort_u16(uint16_t *a, int64_t n) { if (n > 1) qsort(a, (size_t)n, sizeof(uint16_t), ro_cmp_u16); }\n"
+          "static int ro_cmp_u32(const void *a, const void *b) { uint32_t x = *(const uint32_t *)a; uint32_t y = *(const uint32_t *)b; return (x > y) - (x < y); }\n"
+          "static void ro_sort_u32(uint32_t *a, int64_t n) { if (n > 1) qsort(a, (size_t)n, sizeof(uint32_t), ro_cmp_u32); }\n"
+          "static int ro_cmp_u64(const void *a, const void *b) { uint64_t x = *(const uint64_t *)a; uint64_t y = *(const uint64_t *)b; return (x > y) - (x < y); }\n"
+          "static void ro_sort_u64(uint64_t *a, int64_t n) { if (n > 1) qsort(a, (size_t)n, sizeof(uint64_t), ro_cmp_u64); }\n"
+          "static int ro_cmp_bool(const void *a, const void *b) { _Bool x = *(const _Bool *)a; _Bool y = *(const _Bool *)b; return (x > y) - (x < y); }\n"
+          "static void ro_sort_bool(_Bool *a, int64_t n) { if (n > 1) qsort(a, (size_t)n, sizeof(_Bool), ro_cmp_bool); }\n"
+          "static int ro_cmp_f64(const void *a, const void *b) { double x = *(const double *)a; double y = *(const double *)b; int xn = isnan(x); int yn = isnan(y); if (xn || yn) return xn ? (yn ? 0 : 1) : -1; return (x > y) - (x < y); }\n"
+          "static void ro_sort_f64(double *a, int64_t n) { if (n > 1) qsort(a, (size_t)n, sizeof(double), ro_cmp_f64); }\n"
+          "static int ro_cmp_f32(const void *a, const void *b) { float x = *(const float *)a; float y = *(const float *)b; int xn = isnan(x); int yn = isnan(y); if (xn || yn) return xn ? (yn ? 0 : 1) : -1; return (x > y) - (x < y); }\n"
+          "static void ro_sort_f32(float *a, int64_t n) { if (n > 1) qsort(a, (size_t)n, sizeof(float), ro_cmp_f32); }\n"
+          "static int ro_cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }\n"
+          "static void ro_sort_str(char **a, int64_t n) { if (n > 1) qsort(a, (size_t)n, sizeof(char *), ro_cmp_str); }\n"
+          "static void ro_arr_reverse(void *elems, int64_t n, size_t esz) {\n"
+          "    char *e = elems;\n"
+          "    for (int64_t i = 0, j = n - 1; i < j; i++, j--) {\n"
+          "        char tmp[16];\n"
+          "        memcpy(tmp, e + (size_t)i * esz, esz);\n"
+          "        memcpy(e + (size_t)i * esz, e + (size_t)j * esz, esz);\n"
+          "        memcpy(e + (size_t)j * esz, tmp, esz);\n"
+          "    }\n"
+          "}\n"
+          "static _Bool ro_arr_contains(const void *elems, int64_t n, size_t esz, const void *needle) {\n"
+          "    const char *e = elems;\n"
+          "    for (int64_t i = 0; i < n; i++) if (!memcmp(e + (size_t)i * esz, needle, esz)) return 1;\n"
+          "    return 0;\n"
+          "}\n"
+          "static _Bool ro_arr_contains_str(char **elems, int64_t n, const char *needle) {\n"
+          "    for (int64_t i = 0; i < n; i++) if (!strcmp(elems[i], needle)) return 1;\n"
+          "    return 0;\n"
+          "}\n"
+          "static char *ro_str_repeat(const char *s, int64_t n) {\n"
+          "    if (n < 0) { fprintf(stderr, \"error[range]: repeat count %lld is negative\\n\", (long long)n); exit(5); }\n"
+          "    size_t len = ((RoStrHdr *)((char *)s - sizeof(RoStrHdr)))->len;\n"
+          "    RoStrHdr *h = xmalloc(sizeof(RoStrHdr) + len * (size_t)n + 1);\n"
+          "    h->refcount = 1; h->len = (int64_t)(len * (size_t)n);\n"
+          "    for (int64_t i = 0; i < n; i++) memcpy(h->data + (size_t)i * len, s, len);\n"
+          "    h->data[len * (size_t)n] = 0;\n"
+          "    return h->data;\n"
+          "}\n"
+          "static int64_t ro_abs_i64(int64_t x) { return x < 0 ? (int64_t)(0ULL - (uint64_t)x) : x; }\n"
+          "static int64_t ro_min_i64(int64_t a, int64_t b) { return a < b ? a : b; }\n"
+          "static int64_t ro_max_i64(int64_t a, int64_t b) { return a > b ? a : b; }\n"
+          "static uint64_t ro_min_u64(uint64_t a, uint64_t b) { return a < b ? a : b; }\n"
+          "static uint64_t ro_max_u64(uint64_t a, uint64_t b) { return a > b ? a : b; }\n"
+          "static double ro_min_f64(double a, double b) { return fmin(a, b); }\n"
+          "static double ro_max_f64(double a, double b) { return fmax(a, b); }\n"
           "static double ro_mod_f64(double a, double b) { if (b == 0.0) ro_divzero(); return fmod(a, b); }\n"
           "static void ro_arr_push(void **elems, int64_t *count, int64_t *cap, size_t esz, const void *v) {\n"
           "    if (*count >= *cap) { *cap = *cap ? *cap * 2 : 8; *elems = xrealloc(*elems, (size_t)(*cap) * esz); }\n"
@@ -14591,6 +14843,23 @@ static void em_io_definitions(void) {
     fputs("static struct Res_string read_file(const char *path) {\n"
           "    FILE *f = fopen(path, \"rb\");\n"
           "    if (!f) { char *m = xmalloc(strlen(path) + 40); sprintf(m, \"could not read file '%s'\", path); return (struct Res_string){ .ok = 0, .kind = \"file\", .message = ro_str_box_take(m), .val = 0 }; }\n"
+          "    long sz = -1;\n"
+          "    if (fseek(f, 0, SEEK_END) == 0) { sz = ftell(f); if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) sz = -1; }\n"
+          "    if (sz >= 0) {\n"
+          "        RoStrHdr *h = xmalloc(sizeof(RoStrHdr) + (size_t)sz + 1);\n"
+          "        h->refcount = 1; h->len = 0;\n"
+          "        size_t cap = (size_t)sz + 1, len = 0;\n"
+          "        for (;;) {\n"
+          "            if (len == cap) { cap *= 2; h = xrealloc(h, sizeof(RoStrHdr) + cap); }\n"
+          "            size_t got = fread(h->data + len, 1, cap - len, f);\n"
+          "            if (got == 0) break;\n"
+          "            len += got;\n"
+          "        }\n"
+          "        int bad2 = ferror(f); fclose(f);\n"
+          "        if (bad2) { char *m = xmalloc(strlen(path) + 40); sprintf(m, \"could not read file '%s'\", path); free(h); return (struct Res_string){ .ok = 0, .kind = \"file\", .message = ro_str_box_take(m), .val = 0 }; }\n"
+          "        h->len = (int64_t)len; h->data[len] = 0;\n"
+          "        return (struct Res_string){ .ok = 1, .kind = \"unknown\", .message = NULL, .val = h->data };\n"
+          "    }\n"
           "    StrBuf sb = {0}; char chunk[65536]; size_t n;\n"
           "    while ((n = fread(chunk, 1, sizeof chunk, f)) > 0) sb_putn(&sb, chunk, n);\n"
           "    int bad = ferror(f); fclose(f);\n"

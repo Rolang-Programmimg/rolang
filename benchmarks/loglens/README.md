@@ -19,12 +19,12 @@ harness before racing).
 
 | Language | Median-of-races | Fastest race | Slowest race |
 |---|---|---|---|
-| **RoLang (compiled)** | **0.179s** | 0.174s | 0.180s |
-| Rust | 0.246s | 0.244s | 0.265s |
-| Python | 1.596s | 1.553s | 1.661s |
-| C++ | 2.671s | 2.662s | 2.823s |
-| Go | 2.841s | 2.635s | 3.002s |
-| C | 5.114s | 5.007s | 5.162s |
+| **RoLang (compiled)** | **0.167s** | 0.161s | 0.213s |
+| Rust | 0.251s | 0.245s | 0.413s |
+| Python | 1.662s | 1.552s | 2.063s |
+| C++ | 2.672s | 2.659s | 3.644s |
+| Go | 2.813s | 2.373s | 3.002s |
+| C | 5.301s | 5.026s | 7.270s |
 
 Each "race" is the median of 5 fresh processes per language, run
 order rotating each race; RoLang won **10 races in a row** against

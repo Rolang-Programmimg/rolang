@@ -1,6 +1,6 @@
 # ![RoLang icon](assets/rolang.svg) RoLang Crash Course
 
-Learn RoLang 1.2.1 by running tiny programs. Every snippet below is a
+Learn RoLang 1.3.0 by running tiny programs. Every snippet below is a
 complete file you can copy, check, and run as-is — one snippet in the
 mutability section (§3) is *intentionally* wrong and shows the real
 compiler error, and one in §9 exits at runtime on purpose, because seeing
@@ -262,6 +262,13 @@ stack->main() {
     prt_("hp={}", hp);                                          // 75
   }}
 ```
+
+Bitwise operators work on integers (C precedence, counts modulo
+64): `a & b`, `a | b`, `a ^ b`, `~a`, `a << 2`, `a >> 2`, plus the
+compound forms `&=`, `|=`, `^=`. Math builtins need no import:
+`sqrt`, `pow`, `floor`, `ceil`, `abs`, `min`, `max`. Arrays have
+`xs.sort()` (in place, ascending), `xs.reverse()` and
+`xs.contains(v)`; strings have `s.repeat(n)`.
 
 Strings: `+` concatenates, `== != < <= > >=` compare. Bools only support
 `==`/`!=`. Objects and arrays support `==`/`!=` by identity.

@@ -5578,6 +5578,18 @@
             {
               "type": "STRING",
               "value": "%="
+            },
+            {
+              "type": "STRING",
+              "value": "&="
+            },
+            {
+              "type": "STRING",
+              "value": "|="
+            },
+            {
+              "type": "STRING",
+              "value": "^="
             }
           ]
         },
@@ -6548,7 +6560,7 @@
           "value": 3,
           "content": {
             "type": "SYMBOL",
-            "name": "equality_expression"
+            "name": "bitor_expression"
           }
         },
         {
@@ -6556,7 +6568,7 @@
           "value": 4,
           "content": {
             "type": "SYMBOL",
-            "name": "comparison_expression"
+            "name": "bitxor_expression"
           }
         },
         {
@@ -6564,7 +6576,7 @@
           "value": 5,
           "content": {
             "type": "SYMBOL",
-            "name": "additive_expression"
+            "name": "bitand_expression"
           }
         },
         {
@@ -6572,7 +6584,7 @@
           "value": 6,
           "content": {
             "type": "SYMBOL",
-            "name": "multiplicative_expression"
+            "name": "equality_expression"
           }
         },
         {
@@ -6580,12 +6592,44 @@
           "value": 7,
           "content": {
             "type": "SYMBOL",
-            "name": "unary_expression"
+            "name": "comparison_expression"
           }
         },
         {
           "type": "PREC",
           "value": 8,
+          "content": {
+            "type": "SYMBOL",
+            "name": "shift_expression"
+          }
+        },
+        {
+          "type": "PREC",
+          "value": 9,
+          "content": {
+            "type": "SYMBOL",
+            "name": "additive_expression"
+          }
+        },
+        {
+          "type": "PREC",
+          "value": 10,
+          "content": {
+            "type": "SYMBOL",
+            "name": "multiplicative_expression"
+          }
+        },
+        {
+          "type": "PREC",
+          "value": 11,
+          "content": {
+            "type": "SYMBOL",
+            "name": "unary_expression"
+          }
+        },
+        {
+          "type": "PREC",
+          "value": 12,
           "content": {
             "type": "SYMBOL",
             "name": "postfix_expression"
@@ -6648,6 +6692,99 @@
           {
             "type": "STRING",
             "value": "&&"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "expression"
+          }
+        ]
+      }
+    },
+    "bitor_expression": {
+      "type": "PREC_LEFT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "SYMBOL",
+            "name": "expression"
+          },
+          {
+            "type": "STRING",
+            "value": "|"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "expression"
+          }
+        ]
+      }
+    },
+    "bitxor_expression": {
+      "type": "PREC_LEFT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "SYMBOL",
+            "name": "expression"
+          },
+          {
+            "type": "STRING",
+            "value": "^"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "expression"
+          }
+        ]
+      }
+    },
+    "bitand_expression": {
+      "type": "PREC_LEFT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "SYMBOL",
+            "name": "expression"
+          },
+          {
+            "type": "STRING",
+            "value": "&"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "expression"
+          }
+        ]
+      }
+    },
+    "shift_expression": {
+      "type": "PREC_LEFT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "SYMBOL",
+            "name": "expression"
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "<<"
+              },
+              {
+                "type": "STRING",
+                "value": ">>"
+              }
+            ]
           },
           {
             "type": "SYMBOL",
@@ -6804,6 +6941,10 @@
               {
                 "type": "STRING",
                 "value": "!"
+              },
+              {
+                "type": "STRING",
+                "value": "~"
               }
             ]
           },

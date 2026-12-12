@@ -660,7 +660,7 @@ module.exports = grammar({
 
     assign_statement: $ => seq(
       field('target', $.expression),
-      choice('=', '+=', '-=', '*=', '/=', '%='),
+      choice('=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^='),
       field('value', $.expression),
       ';',
     ),
@@ -825,12 +825,16 @@ module.exports = grammar({
       prec(-1, $.try_expression),
       prec(1, $.or_expression),
       prec(2, $.and_expression),
-      prec(3, $.equality_expression),
-      prec(4, $.comparison_expression),
-      prec(5, $.additive_expression),
-      prec(6, $.multiplicative_expression),
-      prec(7, $.unary_expression),
-      prec(8, $.postfix_expression),
+      prec(3, $.bitor_expression),
+      prec(4, $.bitxor_expression),
+      prec(5, $.bitand_expression),
+      prec(6, $.equality_expression),
+      prec(7, $.comparison_expression),
+      prec(8, $.shift_expression),
+      prec(9, $.additive_expression),
+      prec(10, $.multiplicative_expression),
+      prec(11, $.unary_expression),
+      prec(12, $.postfix_expression),
       $.primary_expression,
     ),
 
@@ -845,6 +849,22 @@ module.exports = grammar({
 
     and_expression: $ => prec.left(seq(
       $.expression, '&&', $.expression,
+    )),
+
+    bitor_expression: $ => prec.left(seq(
+      $.expression, '|', $.expression,
+    )),
+
+    bitxor_expression: $ => prec.left(seq(
+      $.expression, '^', $.expression,
+    )),
+
+    bitand_expression: $ => prec.left(seq(
+      $.expression, '&', $.expression,
+    )),
+
+    shift_expression: $ => prec.left(seq(
+      $.expression, choice('<<', '>>'), $.expression,
     )),
 
     equality_expression: $ => prec.left(seq(
@@ -864,7 +884,7 @@ module.exports = grammar({
     )),
 
     unary_expression: $ => prec.right(seq(
-      choice('-', '!'),
+      choice('-', '!', '~'),
       $.expression,
     )),
 

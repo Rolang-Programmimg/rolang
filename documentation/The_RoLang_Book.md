@@ -2,7 +2,7 @@
 
 ### Learn RoLang by running it: core syntax, twenty-two imports, five mods, and one very large program
 
-*RoLang 1.2.1 — a tiny language built in C, mixing the best syntax of C, Rust and Go.*
+*RoLang 1.3.0 — a tiny language built in C, mixing the best syntax of C, Rust and Go.*
 
 ![RoLang at a glance: core, imports, mods](images/language-map.svg)
 
@@ -29,7 +29,7 @@ is one `rolang run` away.
 ```sh
 make -C ~/Projects/rolang        # builds ./rolang (single C11 file, src/rolang.c)
 make -C ~/Projects/rolang install # installs ~/.local/bin/rolang
-rolang --version                 # rolang 1.2.1
+rolang --version                 # rolang 1.3.0
 ```
 
 ---
@@ -138,6 +138,16 @@ Integer types: `i8 i16 i32 i64 u8 u16 u32 u64 isize usize`, floats
 the type and is mutable; `let` is immutable unless `mut`. See
 `examples/core.ro` for wrapping, precedence and truthiness
 (`0` and `""` are falsy).
+
+Bitwise operators (integers only, C precedence — `&` binds tighter
+than `|`, looser than `==`): `a & b`, `a | b`, `a ^ b`, `~a`,
+`a << 2`, `a >> 2`, with compound forms `&=`, `|=`, `^=`. Shift
+counts are taken modulo 64. The math builtins need no import:
+`sqrt`, `pow`, `floor`, `ceil`, `abs`, `min`, `max` (a user
+function of the same name shadows them; the names just can't be
+variables). Arrays sort in place with `xs.sort()`, reverse with
+`xs.reverse()`, and test membership with `xs.contains(v)`;
+strings repeat with `s.repeat(n)`.
 
 ### Control flow
 
@@ -1203,15 +1213,15 @@ emitter (`src/emit.c`) for `rolang compile`. The checker runs
 before *both* engines, and the test suite treats
 stdout/stderr/exit-code equality between them as a hard rule:
 
-- **279 suite tests** (`make test`) — language, every
+- **285 suite tests** (`make test`) — language, every
   import/mod, error cases, and compile-parity for every example.
 - **Seeded parity fuzzing** (`tests/fuzz_parity.py`) — hundreds
   of generated programs across integer widths, floats, strings,
   classes, `Result`/`?` and error exits; latest spot check:
   60/60 agreeing (seed 20261211).
 - **Ten programs per import and mod** (`tests/run_ten_each.py`) —
-  289 programs across 27 areas, each run interpreted and compiled;
-  all 289 agree.
+  293 programs across 27 areas, each run interpreted and compiled;
+  all 293 agree.
 
 ### The speed test
 
@@ -1302,14 +1312,14 @@ Every program in [`../examples/`](../examples), with the one-line purpose from i
 | [`examples/modules_lib.ro`](../examples/modules_lib.ro) | modules_lib.ro -- a module imported by modules.ro |
 | [`examples/port_scanner.ro`](../examples/port_scanner.ro) | port_scanner.ro -- simple TCP port scanner |
 | [`examples/raspberrypi.ro`](../examples/raspberrypi.ro) | raspberrypi.ro -- GPIO, camera and display on a Raspberry Pi, in English |
-| [`examples/sentinel.ro`](../examples/sentinel.ro) | sentinel.ro -- SENTINEL//NET network integrity monitor, in RoLang 1.0 |
+| [`examples/sentinel.ro`](../examples/sentinel.ro) | sentinel.ro -- SENTINEL//NET network integrity monitor, in RoLang 1.2 |
 | [`examples/showcase.ro`](../examples/showcase.ro) | showcase.ro -- everything RoLang can do so far, in one program |
 | [`examples/socket.ro`](../examples/socket.ro) | socket.ro -- a tiny TCP server with English-like socket syntax |
 | [`examples/socket_client.ro`](../examples/socket_client.ro) | socket_client.ro -- the client half of the socket demo (GUI-free zone: |
 | [`examples/socket_echo_client.ro`](../examples/socket_echo_client.ro) | socket_echo_client.ro -- TCP echo client (pair with socket_echo_server.ro) |
 | [`examples/socket_echo_server.ro`](../examples/socket_echo_server.ro) | socket_echo_server.ro -- TCP echo server (pair with socket_echo_client.ro) |
 | [`examples/sql.ro`](../examples/sql.ro) | sql.ro -- a tiny database in plain English (sql import, SQLite) |
-| [`examples/starwatch.ro`](../examples/starwatch.ro) | starwatch.ro -- STARWATCH orbital station integrity monitor, in RoLang 1.0 |
+| [`examples/starwatch.ro`](../examples/starwatch.ro) | starwatch.ro -- STARWATCH orbital station integrity monitor, in RoLang 1.2 |
 | [`examples/strings.ro`](../examples/strings.ro) | strings.ro -- string methods, slicing and Unicode codepoints |
 | [`examples/systemproc.ro`](../examples/systemproc.ro) | systemproc.ro -- Python's os/sys/platform, in English (one import) |
 | [`examples/time.ro`](../examples/time.ro) | time.ro -- telling time in English (Python's time library) |
@@ -4506,10 +4516,10 @@ stack->main() {
 ```
 </details>
 
-<details><summary><code>examples/sentinel.ro</code> — sentinel.ro -- SENTINEL//NET network integrity monitor, in RoLang 1.0</summary>
+<details><summary><code>examples/sentinel.ro</code> — sentinel.ro -- SENTINEL//NET network integrity monitor, in RoLang 1.2</summary>
 
 ```ro
-// sentinel.ro -- SENTINEL//NET network integrity monitor, in RoLang 1.0.
+// sentinel.ro -- SENTINEL//NET network integrity monitor, in RoLang 1.2.
 //
 // Rust original mapped to RoLang:
 //   enum SystemStatus        -> enum SystemStatus + consultate:: dispatch
@@ -5291,10 +5301,10 @@ stack->main() {
 ```
 </details>
 
-<details><summary><code>examples/starwatch.ro</code> — starwatch.ro -- STARWATCH orbital station integrity monitor, in RoLang 1.0</summary>
+<details><summary><code>examples/starwatch.ro</code> — starwatch.ro -- STARWATCH orbital station integrity monitor, in RoLang 1.2</summary>
 
 ```ro
-// starwatch.ro -- STARWATCH orbital station integrity monitor, in RoLang 1.0.
+// starwatch.ro -- STARWATCH orbital station integrity monitor, in RoLang 1.2.
 //
 // A companion to sentinel.ro (same syntax, different mission):
 //   enum StationStatus       -> enum StationStatus + consultate:: dispatch
@@ -5732,7 +5742,7 @@ rolang debug <file.ro>      run under the RoStudio debugger protocol
                              ROSTUDIO_DEBUG_BREAKPOINTS,
                              ROSTUDIO_DEBUG_STOP_ON_ENTRY=1,
                              ROSTUDIO_DEBUG_BREAK_ON_ERROR=1)
-rolang --version            print the version (1.2.1)
+rolang --version            print the version (1.3.0)
 rolang --help               the built-in help, including the import list
 ```
 

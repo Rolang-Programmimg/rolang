@@ -316,7 +316,7 @@ static int win32_munmap(void *addr, size_t len) {
 #define munmap win32_munmap
 #endif
 
-#define ROLANG_VERSION "1.2.1"
+#define ROLANG_VERSION "1.3.0"
 
 /* REPL interrupt flag: SIGINT sets it; exec_stmt converts it into a
  * trapped "interrupted" error so the REPL can recover. */
@@ -651,6 +651,8 @@ typedef enum {
     T_PLUS, T_MINUS, T_STAR, T_SLASH, T_PERCENT,
     T_EQEQ, T_NEQ, T_LT, T_LE, T_GT, T_GE,
     T_ANDAND, T_OROR, T_BANG,
+    T_BITAND, T_BITOR, T_BITXOR, T_BITNOT, T_SHL, T_SHR,
+    T_ANDEQ, T_OREQ, T_XOREQ,
     T_ASSIGN, T_PLUSEQ, T_MINUSEQ, T_STAREQ, T_SLASHEQ, T_PERCENTEQ, T_FATARROW, T_BAR,
     T_PLUSPLUS, T_MINUSMINUS,
     T_COLONEQ,          /* := */
@@ -1047,15 +1049,28 @@ static TokenVec lex(const char *src) {
                 if (s[i+1] == '=') { ADV(); ADV(); EMIT(T_NEQ, xstrdup("!="), 0, 0); }
                 else { ADV(); EMIT(T_BANG, xstrdup("!"), 0, 0); }
                 break;
-            case '<': ADV(); if (s[i] == '=') { ADV(); EMIT(T_LE, xstrdup("<="), 0, 0); } else EMIT(T_LT, xstrdup("<"), 0, 0); break;
+            case '<':
+                if (s[i + 1] == '<') { ADV(); ADV(); EMIT(T_SHL, xstrdup("<<"), 0, 0); }
+                else if (s[i + 1] == '=') { ADV(); ADV(); EMIT(T_LE, xstrdup("<="), 0, 0); }
+                else { ADV(); EMIT(T_LT, xstrdup("<"), 0, 0); }
+                break;
             case '>': ADV(); if (s[i] == '=') { ADV(); EMIT(T_GE, xstrdup(">="), 0, 0); } else EMIT(T_GT, xstrdup(">"), 0, 0); break;
             case '&':
                 if (s[i+1] == '&') { ADV(); ADV(); EMIT(T_ANDAND, xstrdup("&&"), 0, 0); }
-                else fail_at(start_line, "unexpected '&' (RoLang logic is '&&', there are no bitwise operators yet)");
+                else if (s[i+1] == '=') { ADV(); ADV(); EMIT(T_ANDEQ, xstrdup("&="), 0, 0); }
+                else { ADV(); EMIT(T_BITAND, xstrdup("&"), 0, 0); }
                 break;
             case '|':
                 if (s[i+1] == '|') { ADV(); ADV(); EMIT(T_OROR, xstrdup("||"), 0, 0); }
+                else if (s[i+1] == '=') { ADV(); ADV(); EMIT(T_OREQ, xstrdup("|="), 0, 0); }
                 else { ADV(); EMIT(T_BAR, xstrdup("|"), 0, 0); }
+                break;
+            case '^':
+                if (s[i+1] == '=') { ADV(); ADV(); EMIT(T_XOREQ, xstrdup("^="), 0, 0); }
+                else { ADV(); EMIT(T_BITXOR, xstrdup("^"), 0, 0); }
+                break;
+            case '~':
+                ADV(); EMIT(T_BITNOT, xstrdup("~"), 0, 0);
                 break;
             case '(' : ADV(); EMIT(T_LPAREN, xstrdup("("), 0, 0); break;
             case ')' : ADV(); EMIT(T_RPAREN, xstrdup(")"), 0, 0); break;
@@ -2281,6 +2296,12 @@ static int is_map_builtin(const char *name) {
 static int is_uuid_builtin(const char *name) {
     return strcmp(name, "make_uuid") == 0;
 }
+static int is_math_builtin(const char *name) {
+    return strcmp(name, "sqrt") == 0 || strcmp(name, "pow") == 0 ||
+           strcmp(name, "floor") == 0 || strcmp(name, "ceil") == 0 ||
+           strcmp(name, "abs") == 0 || strcmp(name, "min") == 0 ||
+           strcmp(name, "max") == 0;
+}
 static int is_io_builtin(const char *name) {
     return strcmp(name, "readln") == 0 || strcmp(name, "read_file") == 0 ||
            strcmp(name, "write_file") == 0 || strcmp(name, "file_exists") == 0 ||
@@ -2691,7 +2712,7 @@ static Expr *parse_primary(Parser *p) {
 
 static Expr *parse_unary(Parser *p) {
     Token *t = peek(p);
-    if (t->type == T_MINUS || t->type == T_BANG) {
+    if (t->type == T_MINUS || t->type == T_BANG || t->type == T_BITNOT) {
         advance(p);
         Expr *e = new_expr(EX_UNARY, t);
         e->op = t->type;
@@ -2825,7 +2846,7 @@ static Expr *parse_binary_level(Parser *p, LevelFn next,
         if (!hit) return left;
         Token *op = advance(p);
         Expr *e = new_expr(EX_BINARY, op);
-        e->op = op->type;
+        e->op = op->type == T_BAR ? T_BITOR : op->type;
         e->left = left;
         e->right = next(p);
         left = e;
@@ -2840,17 +2861,52 @@ static Expr *parse_add(Parser *p) {
     static const TokType ops[] = { T_PLUS, T_MINUS };
     return parse_binary_level(p, parse_mul, ops, 2);
 }
+static Expr *parse_shift(Parser *p) {
+    /* '>>' lexes as two '>' tokens (so nested generics like
+     * Box<Vec<i64>> close naturally); recognize the pair here. */
+    Expr *left = parse_add(p);
+    for (;;) {
+        TokType op;
+        Token *optok;
+        if (check(p, T_SHL)) {
+            optok = advance(p);
+            op = T_SHL;
+        } else if (check(p, T_GT) && peek_at(p, 1)->type == T_GT) {
+            optok = advance(p);
+            advance(p);
+            op = T_SHR;
+        } else break;
+        Expr *e = new_expr(EX_BINARY, optok);
+        e->op = op;
+        e->left = left;
+        e->right = parse_add(p);
+        left = e;
+    }
+    return left;
+}
 static Expr *parse_cmp(Parser *p) {
     static const TokType ops[] = { T_LT, T_LE, T_GT, T_GE };
-    return parse_binary_level(p, parse_add, ops, 4);
+    return parse_binary_level(p, parse_shift, ops, 4);
 }
 static Expr *parse_eq(Parser *p) {
     static const TokType ops[] = { T_EQEQ, T_NEQ };
     return parse_binary_level(p, parse_cmp, ops, 2);
 }
+static Expr *parse_bitand(Parser *p) {
+    static const TokType ops[] = { T_BITAND };
+    return parse_binary_level(p, parse_eq, ops, 1);
+}
+static Expr *parse_bitxor(Parser *p) {
+    static const TokType ops[] = { T_BITXOR };
+    return parse_binary_level(p, parse_bitand, ops, 1);
+}
+static Expr *parse_bitor(Parser *p) {
+    static const TokType ops[] = { T_BITOR, T_BAR };
+    return parse_binary_level(p, parse_bitxor, ops, 2);
+}
 static Expr *parse_and(Parser *p) {
     static const TokType ops[] = { T_ANDAND };
-    return parse_binary_level(p, parse_eq, ops, 1);
+    return parse_binary_level(p, parse_bitor, ops, 1);
 }
 static Expr *parse_expr(Parser *p) {
     static const TokType ops[] = { T_OROR };
@@ -2863,6 +2919,8 @@ static Stmt *parse_let_stmt(Parser *p, int go_style, Token *name_tok) {
     if (go_style) {
         if (is_reserved_print_name(name_tok->text))
             fail_at(name_tok->line, "'%s' is RoLang's printing builtin and cannot be a variable name", name_tok->text);
+        if (is_math_builtin(name_tok->text))
+            fail_at(name_tok->line, "'%s' is a math builtin and cannot be a variable name", name_tok->text);
         s->name = name_tok->text;
         s->is_mutable = 1;                 /* Go := variables are mutable */
         advance(p);                        /* the variable name */
@@ -2876,6 +2934,8 @@ static Stmt *parse_let_stmt(Parser *p, int go_style, Token *name_tok) {
     Token *name = expect(p, T_IDENT, "a variable name after 'let'");
     if (is_reserved_print_name(name->text))
         fail_at(name->line, "'%s' is RoLang's printing builtin and cannot be a variable name", name->text);
+    if (is_math_builtin(name->text))
+        fail_at(name->line, "'%s' is a math builtin and cannot be a variable name", name->text);
     s->name = name->text;
     if (check(p, T_COLON)) {
         advance(p);
@@ -2895,7 +2955,8 @@ static Stmt *parse_let_stmt(Parser *p, int go_style, Token *name_tok) {
 
 static int is_assign_op(TokType t) {
     return t == T_ASSIGN || t == T_PLUSEQ || t == T_MINUSEQ ||
-           t == T_STAREQ || t == T_SLASHEQ || t == T_PERCENTEQ;
+           t == T_STAREQ || t == T_SLASHEQ || t == T_PERCENTEQ ||
+           t == T_ANDEQ || t == T_OREQ || t == T_XOREQ;
 }
 
 /* Assignment / ++ / -- statement. consume_semi: statements end with ';',
@@ -6165,6 +6226,8 @@ static Stmt *parse_stmt(Parser *p) {
             Token *nm = expect(p, T_IDENT, "a variable name after 'const'");
             if (is_reserved_print_name(nm->text))
                 fail_at(nm->line, "'%s' is RoLang's printing builtin and cannot be a variable name", nm->text);
+            if (is_math_builtin(nm->text))
+                fail_at(nm->line, "'%s' is a math builtin and cannot be a variable name", nm->text);
             Stmt *s = new_stmt(ST_LET, t);
             s->name = nm->text;
             s->is_mutable = 0;
@@ -7168,6 +7231,8 @@ static FuncDef parse_class_method(Parser *p, const char *class_name) {
                 fail_at(pn->line, "'self' is only allowed as the first parameter of a method");
             if (is_reserved_print_name(pn->text))
                 fail_at(pn->line, "'%s' is RoLang's printing builtin and cannot be a parameter name", pn->text);
+            if (is_math_builtin(pn->text))
+                fail_at(pn->line, "'%s' is a math builtin and cannot be a parameter name", pn->text);
             expect(p, T_COLON, "':' before the parameter type (Rust style: build-> f(x: i64))");
             char *pt = parse_type(p);
             if (f.param_count >= f.param_cap) {
@@ -8649,6 +8714,60 @@ static int result_values_equal(const Value *a, const Value *b) {
 }
 
 /* Binary operators. Consumes (frees) both operands. */
+static Value apply_binary(TokType op, Value lv, Value rv, int line);
+
+static int val_sort_cmp(Value *a, Value *b, int line) {
+    /* NaN sorts last (mirrors the generated-code helpers). */
+    int anum = a->type == VT_INT || a->type == VT_FLOAT || a->type == VT_CHAR;
+    int bnum = b->type == VT_INT || b->type == VT_FLOAT || b->type == VT_CHAR;
+    if (anum && bnum && (a->type == VT_FLOAT || b->type == VT_FLOAT)) {
+        double x = as_double(a), y = as_double(b);
+        int xn = isnan(x), yn = isnan(y);
+        if (xn || yn) return xn ? (yn ? 0 : 1) : -1;
+    }
+    if (a->type == VT_BOOL && b->type == VT_BOOL)
+        return (a->b > b->b) - (a->b < b->b);
+    {
+        Value lt = apply_binary(T_LT, val_clone(a), val_clone(b), line);
+        int r = lt.b ? -1 : 0;
+        val_free(&lt);
+        if (!r) {
+            Value gt = apply_binary(T_GT, val_clone(a), val_clone(b), line);
+            r = gt.b ? 1 : 0;
+            val_free(&gt);
+        }
+        return r;
+    }
+}
+
+static void val_swap(Value *a, Value *b) { Value tmp = *a; *a = *b; *b = tmp; }
+
+static void val_sort_range(Value *v, int64_t lo, int64_t hi, int line) {
+    while (hi - lo > 1) {
+        int64_t mid = lo + (hi - lo) / 2;
+        int64_t last = hi - 1;
+        if (val_sort_cmp(&v[mid], &v[lo], line) < 0) val_swap(&v[mid], &v[lo]);
+        if (val_sort_cmp(&v[last], &v[mid], line) < 0) val_swap(&v[last], &v[mid]);
+        if (val_sort_cmp(&v[mid], &v[lo], line) < 0) val_swap(&v[mid], &v[lo]);
+        val_swap(&v[mid], &v[last]);
+        int64_t store = lo;
+        for (int64_t i = lo; i < last; i++) {
+            if (val_sort_cmp(&v[i], &v[last], line) < 0) {
+                val_swap(&v[i], &v[store]);
+                store++;
+            }
+        }
+        val_swap(&v[store], &v[last]);
+        if (store - lo < hi - (store + 1)) {
+            val_sort_range(v, lo, store, line);
+            lo = store + 1;
+        } else {
+            val_sort_range(v, store + 1, hi, line);
+            hi = store;
+        }
+    }
+}
+
 static Value apply_binary(TokType op, Value lv, Value rv, int line) {
     Value result;
     /* JSON operands: convert a lone json side to the other operand's
@@ -8878,6 +8997,29 @@ static Value apply_binary(TokType op, Value lv, Value rv, int line) {
                 }
             }
             result = val_bool(cmp);
+            break;
+        }
+        case T_BITAND: case T_BITOR: case T_BITXOR: case T_SHL: case T_SHR: {
+            if (!both_int)
+                fail_at_code(4, line, "error[type]: bitwise operator cannot be used on %s and %s values (integers only)",
+                             val_type_name(lv.type), val_type_name(rv.type));
+            uint64_t a = (uint64_t)lv.i, b = (uint64_t)rv.i;
+            uint64_t r;
+            IntWidth rw;
+            int runs;
+            if (op == T_SHL || op == T_SHR) {
+                /* Shifts: result type is the promoted left type; the
+                 * count is taken modulo the 64-bit width. */
+                rw = lv.type == VT_CHAR ? IW_8 : lv.width;
+                runs = lv.type == VT_CHAR ? 0 : lv.is_unsigned;
+                unsigned cnt = (unsigned)(b & 63);
+                if (op == T_SHL) r = a << cnt;
+                else r = runs ? (a >> cnt) : (uint64_t)(lv.i >> (int)cnt);
+            } else {
+                rw = pw; runs = puns;
+                r = op == T_BITAND ? (a & b) : op == T_BITOR ? (a | b) : (a ^ b);
+            }
+            result = val_int_typed((int64_t)r, rw, runs);
             break;
         }
         default:
@@ -10103,6 +10245,32 @@ static Value eval_io_call(Expr *e, Frame *fr) {
             char *msg = io_error_message("could not read file", path);
             free(path);
             return make_err_result("file", msg);
+        }
+        long sz = -1;
+        if (fseek(f, 0, SEEK_END) == 0) {
+            sz = ftell(f);
+            if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) sz = -1;
+        }
+        if (sz >= 0) {
+            char *buf = xmalloc((size_t)sz + 1);
+            size_t cap = (size_t)sz + 1, len = 0;
+            for (;;) {
+                if (len == cap) { cap *= 2; buf = xrealloc(buf, cap); }
+                size_t got = fread(buf + len, 1, cap - len, f);
+                if (got == 0) break;
+                len += got;
+            }
+            int bad = ferror(f);
+            fclose(f);
+            if (bad) {
+                char *msg = io_error_message("could not read file", path);
+                free(buf);
+                free(path);
+                return make_err_result("file", msg);
+            }
+            buf[len] = 0;
+            free(path);
+            return make_ok_result(val_string_take(buf));
         }
         StrBuf sb = {0};
         char chunk[65536];
@@ -15739,6 +15907,15 @@ static Value eval_expr(Expr *e, Frame *fr) {
                 val_free(&v);
                 return val_bool(r);
             }
+            if (e->op == T_BITNOT) {
+                if (v.type == VT_INT || v.type == VT_CHAR) {
+                    Value r = val_int_typed((int64_t)(~(uint64_t)v.i), v.width, v.is_unsigned);
+                    val_free(&v);
+                    return r;
+                }
+                fail_at_code(4, e->line, "error[type]: operator '~' cannot be used on %s values (integers only)",
+                             val_type_name(v.type));
+            }
             /* unary minus: preserves width/float-kind, wraps */
             if (v.type == VT_FLOAT) {
                 int f32 = v.is_unsigned;
@@ -15802,6 +15979,15 @@ static Value eval_expr(Expr *e, Frame *fr) {
                         case T_LE: fast = val_bool(puns ? (a <= b) : (lv.i <= rv.i)); handled = 1; break;
                         case T_GT: fast = val_bool(puns ? (a > b) : (lv.i > rv.i)); handled = 1; break;
                         case T_GE: fast = val_bool(puns ? (a >= b) : (lv.i >= rv.i)); handled = 1; break;
+                        case T_BITAND: fast = val_int_typed((int64_t)(a & b), IW_64, puns); handled = 1; break;
+                        case T_BITOR: fast = val_int_typed((int64_t)(a | b), IW_64, puns); handled = 1; break;
+                        case T_BITXOR: fast = val_int_typed((int64_t)(a ^ b), IW_64, puns); handled = 1; break;
+                        case T_SHL: fast = val_int_typed((int64_t)(a << (b & 63)), IW_64, lv.is_unsigned); handled = 1; break;
+                        case T_SHR: {
+                            unsigned cnt = (unsigned)(b & 63);
+                            fast = val_int_typed(lv.is_unsigned ? (int64_t)(a >> cnt) : (lv.i >> (int)cnt), IW_64, lv.is_unsigned);
+                            handled = 1; break;
+                        }
                         default: break;
                     }
                 } else if ((li || lf) && (ri || rf)) {
@@ -16209,6 +16395,52 @@ static Value eval_expr(Expr *e, Frame *fr) {
                     val_free(&base);
                     return r;
                 }
+                if (strcmp(e->name, "sort") == 0 || strcmp(e->name, "reverse") == 0) {
+                    (void)rwant_mutable_root(fr, root, e->line,
+                                             strcmp(e->name, "sort") == 0 ? "sort" : "reverse");
+                    if (e->argc != 0)
+                        fail_at(e->line, "function '%s' takes 0 argument(s) but %d were given",
+                                e->name, e->argc);
+                    ArrObj *a = base.arr;
+                    if (strcmp(e->name, "reverse") == 0) {
+                        for (int64_t i = 0, j = a->count - 1; i < j; i++, j--)
+                            val_swap(&a->elems[i], &a->elems[j]);
+                    } else {
+                        /* category check: one category for all elements */
+                        if (a->count > 1) {
+                            int cat0 = a->elems[0].type == VT_STRING ? 2 :
+                                       a->elems[0].type == VT_BOOL ? 3 : 1;
+                            for (int64_t i = 1; i < a->count; i++) {
+                                int c = a->elems[i].type == VT_STRING ? 2 :
+                                        a->elems[i].type == VT_BOOL ? 3 : 1;
+                                int num = a->elems[i].type == VT_INT ||
+                                          a->elems[i].type == VT_FLOAT ||
+                                          a->elems[i].type == VT_CHAR;
+                                if ((cat0 == 1 && !num) || (cat0 != 1 && c != cat0))
+                                    fail_at_code(4, e->line,
+                                                 "error[type]: 'sort' cannot sort a mixed-type array");
+                            }
+                        }
+                        val_sort_range(a->elems, 0, a->count, e->line);
+                    }
+                    val_free(&base);
+                    return val_void();
+                }
+                if (strcmp(e->name, "contains") == 0) {
+                    if (e->argc != 1)
+                        fail_at(e->line, "function 'contains' takes 1 argument(s) but %d were given", e->argc);
+                    Value needle = eval_expr(e->args[0], fr);
+                    int found = 0;
+                    for (int64_t i = 0; i < base.arr->count && !found; i++) {
+                        Value eq = apply_binary(T_EQEQ, val_clone(&base.arr->elems[i]),
+                                                val_clone(&needle), e->line);
+                        found = eq.b;
+                        val_free(&eq);
+                    }
+                    val_free(&needle);
+                    val_free(&base);
+                    return val_bool(found);
+                }
                 if (strcmp(e->name, "pop") == 0) {
                     (void)rwant_mutable_root(fr, root, e->line, "pop from");
                     if (e->argc != 0)
@@ -16221,7 +16453,7 @@ static Value eval_expr(Expr *e, Frame *fr) {
                     val_free(&base);
                     return r;
                 }
-                fail_at(e->line, "array has no method '%s' (methods: len, push, pop)", e->name);
+                fail_at(e->line, "array has no method '%s' (methods: len, push, pop, join, sort, reverse, contains)", e->name);
             }
             if (base.type == VT_STRING) {
                 /* String methods (B11): trim/case/contains/replace/split.
@@ -16284,6 +16516,21 @@ static Value eval_expr(Expr *e, Frame *fr) {
                         if (!base_borrowed) val_free(&base);
                         return r;
                     }
+                }
+                if (strcmp(e->name, "repeat") == 0) {
+                    if (e->argc != 1)
+                        fail_at(e->line, "function 'repeat' takes 1 argument(s) but %d were given", e->argc);
+                    Value av = eval_expr(e->args[0], fr);
+                    int64_t cnt = index_value(&av, e->line);
+                    val_free(&av);
+                    if (cnt < 0) {
+                        fprintf(stderr, "error[range]: repeat count %lld is negative\n", (long long)cnt);
+                        exit(5);
+                    }
+                    StrBuf sb = {0};
+                    for (int64_t i = 0; i < cnt; i++) sb_puts(&sb, s);
+                    val_free(&base);
+                    return val_string_take(sb.buf ? sb.buf : xstrdup(""));
                 }
                 int64_t slen = utf8_len(s);
                 if (strcmp(e->name, "len") == 0) {
@@ -16738,6 +16985,69 @@ static Value eval_expr(Expr *e, Frame *fr) {
                 int64_t cp = a.i;
                 val_free(&a);
                 return val_int(cp);
+            }
+            if (is_math_builtin(e->name) && !find_function(e->name) &&
+                !lookup_binding(fr, e->name)) {
+                int is_minmax = strcmp(e->name, "min") == 0 || strcmp(e->name, "max") == 0;
+                int is_powf = strcmp(e->name, "pow") == 0;
+                int want = (is_minmax || is_powf) ? 2 : 1;
+                if (e->argc != want)
+                    fail_at(e->line, "function '%s' takes %d argument(s) but %d were given",
+                            e->name, want, e->argc);
+                Value a = eval_expr(e->args[0], fr);
+                Value b = val_void();
+                if (want == 2) b = eval_expr(e->args[1], fr);
+                int anum = a.type == VT_INT || a.type == VT_FLOAT || a.type == VT_CHAR;
+                int bnum = 1;
+                if (want == 2)
+                    bnum = b.type == VT_INT || b.type == VT_FLOAT || b.type == VT_CHAR;
+                if (!anum || !bnum) {
+                    if (want == 2)
+                        fail_at_code(4, e->line, "error[type]: '%s' expects numeric arguments, got %s and %s",
+                                     e->name, val_type_name(a.type), val_type_name(b.type));
+                    fail_at_code(4, e->line, "error[type]: '%s' expects a number, got %s",
+                                 e->name, val_type_name(a.type));
+                }
+                Value r;
+                if (strcmp(e->name, "sqrt") == 0) {
+                    r = val_float(sqrt(as_double(&a)));
+                } else if (strcmp(e->name, "floor") == 0) {
+                    r = val_float(floor(as_double(&a)));
+                } else if (strcmp(e->name, "ceil") == 0) {
+                    r = val_float(ceil(as_double(&a)));
+                } else if (is_powf) {
+                    r = val_float(pow(as_double(&a), as_double(&b)));
+                } else if (strcmp(e->name, "abs") == 0) {
+                    if (a.type == VT_FLOAT) {
+                        double f = fabs(a.f);
+                        r = a.is_unsigned ? val_float32(f) : val_float(f);
+                    } else if (a.is_unsigned && a.width == IW_64 && a.type == VT_INT) {
+                        r = val_int_typed(a.i, IW_64, 1);
+                    } else {
+                        int64_t av = a.i < 0 ? (int64_t)(0ULL - (uint64_t)a.i) : a.i;
+                        r = val_int(av < 0 && a.i == INT64_MIN ? INT64_MIN : av);
+                    }
+                } else {
+                    /* min/max: floats win; else promoted integer type */
+                    int ismax = strcmp(e->name, "max") == 0;
+                    if (a.type == VT_FLOAT || b.type == VT_FLOAT) {
+                        double x = as_double(&a), y = as_double(&b);
+                        r = val_float(ismax ? fmax(x, y) : fmin(x, y));
+                    } else {
+                        IntWidth pw2 = a.width > b.width ? a.width : b.width;
+                        int puns2 = (a.width == pw2 && a.is_unsigned) ||
+                                    (b.width == pw2 && b.is_unsigned);
+                        Value x2 = val_int_typed(a.i, pw2, puns2);
+                        Value y2 = val_int_typed(b.i, pw2, puns2);
+                        int take_x = puns2 ? (ismax ? ((uint64_t)x2.i >= (uint64_t)y2.i)
+                                                    : ((uint64_t)x2.i <= (uint64_t)y2.i))
+                                           : (ismax ? (x2.i >= y2.i) : (x2.i <= y2.i));
+                        r = val_int_typed(take_x ? x2.i : y2.i, pw2, puns2);
+                    }
+                }
+                val_free(&a);
+                if (want == 2) val_free(&b);
+                return r;
             }
             if (strcmp(e->name, "ok") == 0) {
                 if (e->argc != 1)
@@ -17356,6 +17666,9 @@ static TokType compound_op_to_binary(TokType op) {
         case T_STAREQ: return T_STAR;
         case T_SLASHEQ: return T_SLASH;
         case T_PERCENTEQ: return T_PERCENT;
+        case T_ANDEQ: return T_BITAND;
+        case T_OREQ: return T_BITOR;
+        case T_XOREQ: return T_BITXOR;
         default: return T_PLUS;
     }
 }
@@ -20875,6 +21188,9 @@ static const char *ct_op_name(TokType op) {
         case T_NEQ: return "!="; case T_LT: return "<";
         case T_LE: return "<="; case T_GT: return ">";
         case T_GE: return ">="; case T_ANDAND: return "&&";
+        case T_BITAND: return "&"; case T_BITOR: return "|";
+        case T_BITXOR: return "^"; case T_BITNOT: return "~";
+        case T_SHL: return "<<"; case T_SHR: return ">>";
         case T_OROR: return "||"; default: return "?";
     }
 }
@@ -20951,6 +21267,17 @@ static char *ct_binary_type(TokType op, const char *lt, const char *rt, int line
                               "obj.method(...), xs[i] and .len to work with them)");
     }
     if (ct_is_numeric(lt) && ct_is_numeric(rt)) {
+        if (op == T_BITAND || op == T_BITOR || op == T_BITXOR ||
+            op == T_SHL || op == T_SHR) {
+            int lok = ct_is_int_type(lt) || strcmp(lt, "char") == 0;
+            int rok = ct_is_int_type(rt) || strcmp(rt, "char") == 0;
+            if (!lok || !rok)
+                fail_at_code(4, line, "error[type]: operator '%s' cannot be used on %s and %s values "
+                                     "(bitwise operators need integer operands)",
+                             ct_op_name(op), lt, rt);
+            if (op == T_SHL || op == T_SHR) return xstrdup(ct_promote(lt, lt));
+            return xstrdup(ct_promote(lt, rt));
+        }
         if (op == T_EQEQ || op == T_NEQ || op == T_LT || op == T_LE ||
             op == T_GT || op == T_GE) return xstrdup("bool");
         return xstrdup(ct_promote(lt, rt));
@@ -21562,6 +21889,12 @@ static char *ct_check_expr(Expr *e) {
                 return xstrdup("bool");
             }
             if (ct_is_unknown(t)) return xstrdup("unknown");
+            if (e->op == T_BITNOT) {
+                if (ct_is_int_type(t) || strcmp(t, "char") == 0)
+                    return xstrdup(ct_promote(t, t));
+                fail_at_code(4, e->line, "error[type]: operator '~' cannot be used on %s values "
+                                        "(integers only)", t);
+            }
             if (ct_is_float_type(t)) return xstrdup(t);
             if (ct_is_int_type(t) || strcmp(t, "char") == 0) return xstrdup(t);
             fail_at_code(4, e->line, "error[type]: cannot negate a %s value", t);
@@ -21912,6 +22245,35 @@ static char *ct_check_expr(Expr *e) {
                 if (!ct_is_unknown(at[0]) && strcmp(at[0], "char") != 0 && !ct_is_int_type(at[0]))
                     fail_at_code(4, e->line, "error[type]: 'ord' expects a char, got %s", at[0]);
                 return xstrdup("i64");
+            }
+            if (is_math_builtin(e->name) && !find_function(e->name) && !clookup(e->name)) {
+                int is_minmax = strcmp(e->name, "min") == 0 || strcmp(e->name, "max") == 0;
+                int is_powf = strcmp(e->name, "pow") == 0;
+                int want = (is_minmax || is_powf) ? 2 : 1;
+                if (e->argc != want)
+                    fail_at(e->line, "function '%s' takes %d argument(s) but %d were given",
+                            e->name, want, e->argc);
+                char **at = ct_check_args(e);
+                if (want == 2) {
+                    if ((!ct_is_unknown(at[0]) && !ct_is_numeric(at[0])) ||
+                        (!ct_is_unknown(at[1]) && !ct_is_numeric(at[1])))
+                        fail_at_code(4, e->line, "error[type]: '%s' expects numeric arguments, got %s and %s",
+                                     e->name, at[0], at[1]);
+                } else if (!ct_is_unknown(at[0]) && !ct_is_numeric(at[0])) {
+                    fail_at_code(4, e->line, "error[type]: '%s' expects a number, got %s",
+                                 e->name, at[0]);
+                }
+                if (strcmp(e->name, "abs") == 0) {
+                    if (ct_is_unknown(at[0])) return xstrdup("unknown");
+                    if (ct_is_float_type(at[0])) return xstrdup("f64");
+                    if (strcmp(at[0], "u64") == 0) return xstrdup("u64");
+                    return xstrdup("i64");
+                }
+                if (is_minmax && !is_powf) {
+                    if (ct_is_unknown(at[0]) || ct_is_unknown(at[1])) return xstrdup("unknown");
+                    return xstrdup(ct_promote(at[0], at[1]));
+                }
+                return xstrdup("f64");
             }
             if (strcmp(e->name, "ok") == 0) {
                 if (e->argc != 1)
@@ -22369,13 +22731,41 @@ static char *ct_check_expr(Expr *e) {
                         fail_at_code(4, e->line, "error[type]: 'join' needs an array of strings, got [%s]", elem);
                     return xstrdup("string");
                 }
+                if (is_arr && (strcmp(e->name, "sort") == 0 || strcmp(e->name, "reverse") == 0)) {
+                    if (e->argc != 0)
+                        fail_at(e->line, "function '%s' takes 0 argument(s) but %d were given",
+                                e->name, e->argc);
+                    ct_check_root_mutable(e->left, e->line,
+                                          strcmp(e->name, "sort") == 0 ? "sort" : "reverse");
+                    if (!ct_is_numeric(elem) && strcmp(elem, "bool") != 0 &&
+                        strcmp(elem, "string") != 0 && strcmp(elem, "code") != 0)
+                        fail_at_code(4, e->line, "error[type]: '%s' needs an array of numbers, bools or strings, got [%s]",
+                                     e->name, elem);
+                    return xstrdup("void");
+                }
+                if (is_arr && strcmp(e->name, "contains") == 0) {
+                    if (e->argc != 1)
+                        fail_at(e->line, "function 'contains' takes 1 argument(s) but %d were given", e->argc);
+                    if (!ct_is_numeric(elem) && strcmp(elem, "bool") != 0 &&
+                        strcmp(elem, "string") != 0 && strcmp(elem, "code") != 0)
+                        fail_at_code(4, e->line, "error[type]: 'contains' needs an array of numbers, bools or strings, got [%s]", elem);
+                    ct_check_assignable_c(argtypes[0], elem, e->line, e->col, "argument");
+                    return xstrdup("bool");
+                }
                 if (is_arr)
-                    fail_at(e->line, "array has no method '%s' (methods: len, push, pop, join)", e->name);
+                    fail_at(e->line, "array has no method '%s' (methods: len, push, pop, join, sort, reverse, contains)", e->name);
                 /* string methods (B11) */
                 if (strcmp(e->name, "byte_len") == 0) {
                     if (e->argc != 0)
                         fail_at(e->line, "function 'byte_len' takes 0 argument(s) but %d were given", e->argc);
                     return xstrdup("i64");
+                }
+                if (strcmp(e->name, "repeat") == 0) {
+                    if (e->argc != 1)
+                        fail_at(e->line, "function 'repeat' takes 1 argument(s) but %d were given", e->argc);
+                    if (!ct_is_unknown(argtypes[0]) && !ct_is_int_type(argtypes[0]) && strcmp(argtypes[0], "char") != 0)
+                        fail_atc_code(4, e->line, e->col, "error[type]: repeat expects an i64 count, got %s", argtypes[0]);
+                    return xstrdup("string");
                 }
                 if (strcmp(e->name, "byte_at") == 0) {
                     if (e->argc != 1)
@@ -24921,6 +25311,7 @@ static FmtTok *fmt_scan_tokens(const char *src, int *n_out) {
     static const char *multi_ops[] = {
         "..=", "==", "!=", "<=", ">=", "&&", "||", "++", "--",
         "+=", "-=", "*=", "/=", "%=", "->", "=>", ":=", "..", "::",
+        "<<", ">>", "&=", "|=", "^=",
     };
     FmtTok *arr = NULL;
     int n = 0, cap = 0;
@@ -25224,6 +25615,7 @@ static char *fmt_format_source(const char *src, int *err_line, int *err_open) {
     /* lambda bar roles + empty-lambda || */
     {
         int next_open = 1;
+        int in_lam_params = 0;
         int gen_lam_state = 0;   /* 0 none, 1 in <T>, 2 in lambda params */
         int gen_lam_depth = 0;
         for (int i = 0; i < n; i++) {
@@ -25234,11 +25626,33 @@ static char *fmt_format_source(const char *src, int *err_line, int *err_open) {
                     gen_lam_state = 2;   /* no separator bar: params follow */
             }
             if (toks[i].kind == FT_OP && fmt_tok_is(&toks[i], "|")) {
-                if (gen_lam_state == 1) { bar_role[i] = 2; gen_lam_state = 2; }
-                else if (gen_lam_state == 2) { bar_role[i] = 2; gen_lam_state = 0; }
-                else if (i + 1 < n && gen_open[i + 1]) { bar_role[i] = 1; gen_lam_state = 1; gen_lam_depth = 0; }
+                if (gen_lam_state == 1) { bar_role[i] = 2; gen_lam_state = 2; in_lam_params = 1; }
+                else if (gen_lam_state == 2) { bar_role[i] = 2; gen_lam_state = 0; in_lam_params = 0; }
+                else if (i + 1 < n && gen_open[i + 1]) { bar_role[i] = 1; gen_lam_state = 1; gen_lam_depth = 0; in_lam_params = 1; }
+                else if (!in_lam_params && i > 0) {
+                    /* binary '|': previous token ends an operand */
+                    FmtTok *pp = &toks[i - 1];
+                    int prev_operand =
+                        pp->kind == FT_NUMBER || pp->kind == FT_STRING ||
+                        pp->kind == FT_CHAR ||
+                        (pp->kind == FT_IDENT && (!fmt_is_keyword(pp->text) ||
+                         fmt_tok_is(pp, "true") || fmt_tok_is(pp, "false"))) ||
+                        (pp->kind == FT_OP &&
+                         (fmt_tok_is(pp, ")") || fmt_tok_is(pp, "]") ||
+                          fmt_tok_is(pp, "++") || fmt_tok_is(pp, "--") ||
+                          fmt_tok_is(pp, "?"))) ||
+                        gen_close[i - 1];
+                    if (prev_operand) {
+                        bar_role[i] = 0;   /* binary or: normal spacing */
+                    } else {
+                        bar_role[i] = next_open ? 1 : 2;
+                        in_lam_params = bar_role[i] == 1;
+                        next_open = !next_open;
+                    }
+                }
                 else {
                     bar_role[i] = next_open ? 1 : 2;
+                    in_lam_params = bar_role[i] == 1;
                     next_open = !next_open;
                 }
             }
@@ -25382,6 +25796,7 @@ static char *fmt_format_source(const char *src, int *err_line, int *err_open) {
             else if (prev->kind == FT_OP && fmt_tok_is(prev, "|") && bar_role[i - 1] == 1) space = 0;
             else if (prev->kind == FT_OP && fmt_tok_is(prev, "||") && empty_lam[i - 1]) space = 0;
             else if (prev->kind == FT_OP && fmt_tok_is(prev, "!")) space = 0;
+            else if (prev->kind == FT_OP && fmt_tok_is(prev, "~") && !prev_operand_end) space = 0;
             else if (prev->kind == FT_OP && fmt_tok_is(prev, "-") && !prev_operand_end) space = 0;
             else if (cur->kind == FT_OP && fmt_tok_is(cur, "(")) {
                 if (gen_close[i - 1]) space = 0;

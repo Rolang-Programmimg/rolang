@@ -1,6 +1,6 @@
 # RoLang Language Specification
 
-**Version 1.2.1** — this document is the definition of the language.
+**Version 1.3.0** — this document is the definition of the language.
 The syntax frozen here is the 1.0 series syntax: changing it requires
 updating this file, the tests, and the examples together.
 
@@ -72,12 +72,16 @@ target       := expr "." name                            (* a field *)
 block        := "{" { statement } "}}"
 expr         := or_expr
 or_expr      := and_expr { "||" and_expr }
-and_expr     := eq_expr { "&&" eq_expr }
+and_expr     := bitor_expr { "&&" bitor_expr }
+bitor_expr   := bitxor_expr { "|" bitxor_expr }
+bitxor_expr  := bitand_expr { "^" bitand_expr }
+bitand_expr  := eq_expr { "&" eq_expr }
 eq_expr      := cmp_expr { ("==" | "!=") cmp_expr }
-cmp_expr     := add_expr { ("<"|"<="|">"|">=") add_expr }
+cmp_expr     := shift_expr { ("<"|"<="|">"|">=") shift_expr }
+shift_expr   := add_expr { ("<<"|">>") add_expr }
 add_expr     := mul_expr { ("+"|"-") mul_expr }
 mul_expr     := unary { ("*"|"/"|"%") unary }
-unary        := ("-" | "!") unary | postfix
+unary        := ("-" | "!" | "~") unary | postfix
 try_postfix  := postfix { "?" }            (* Result unwrapping, see §10.3 *)
 postfix      := primary { "." name [ "(" args ")" ] | "[" expr "]" }
 primary      := literal | name | name "(" args ")"
@@ -108,8 +112,10 @@ Notes: braces are required for `if`/`while`/`for` bodies; conditions
 need no parentheses. Semicolons terminate simple statements (C-style).
 Every block closes with **two** closing braces (`}}`); the single
 exceptions are ex_lang brace paths (`{./file.py}`), which keep one.
-Precedence (low→high): `||`, `&&`, `== !=`, `< <= > >=`, `+ -`,
-`* / %`, unary, postfix `.`.
+Precedence (low→high): `||`, `&&`, `|`, `^`, `&`, `== !=`,
+`< <= > >=`, `<< >>`, `+ -`, `* / %`, unary, postfix `.`.
+Compound assignment operators are `+= -= *= /= %= &= |= ^=` (there
+are no `<<=`/`>>=` forms; write `x = x << n`).
 
 ## 3. Types and conversions
 
@@ -160,6 +166,25 @@ string comparisons, bool `==`/`!=` only, object `==`/`!=` by identity.
 `&&`/`||` short-circuit. Truthiness: `false`, `0`, `0.0`, `""` are
 falsy; every other scalar and every object is truthy; using a `void`
 value as a condition is an error.
+
+**Bitwise operators (1.3).** `&`, `|`, `^`, `<<`, `>>` and unary
+`~` work on integer/`char` operands; a float operand is
+`error[type]` (exit 4). `& | ^` promote both operands like
+arithmetic and wrap to the promoted width. Shifts promote the
+left operand (the result type), take the count modulo 64, and
+shift logically for unsigned types, arithmetically for signed.
+`&=`, `|=`, `^=` compound-assign like the other compound
+operators. Identical in both engines.
+
+**Math builtins (1.3).** No import needed (like `chr`/`ord`):
+`sqrt(x)`, `floor(x)`, `ceil(x)` take one numeric argument and
+return `f64`; `pow(x, y)` returns `f64`; `abs(x)` returns `f64`
+for floats, `u64` for `u64`, else `i64` (`abs(INT64_MIN)` wraps
+to `INT64_MIN`); `min(a, b)` / `max(a, b)` take two numeric
+arguments and return the promoted common type (`f64` if either
+is a float; NaN follows `fmin`/`fmax`). Wrong argument counts
+are compile errors; non-numeric arguments are `error[type]`
+(exit 4). Identical in both engines.
 
 ## 4. Variables, scope, and mutability
 
@@ -248,7 +273,12 @@ roply Point { build-> dist2(self) -> i64 {  // methods (behavior)
   are errors, never wrap-around.
 - `xs.len` and `xs.len()` give the length. `xs.push(v)` appends and
   `xs.pop()` removes/returns the last element (empty pop is
-  `error[range]`). Element assignment (`xs[i] = v;`, `+=`, `++`)
+  `error[range]`). `xs.sort()` sorts in place ascending (numbers,
+  bools `false < true`, strings bytewise; `f64` NaN sorts last),
+  `xs.reverse()` reverses in place, and `xs.contains(v)` tests
+  membership with `==` semantics — sort/reverse need a mutable
+  root variable, and all three need a number/bool/string element
+  type. Element assignment (`xs[i] = v;`, `+=`, `++`)
   and `push`/`pop` require the **root variable** of the access
   chain to be mutable (`let mut xs` or `xs := ...`); assigning to an
   element of an immutable array variable is a compile error.
@@ -281,7 +311,9 @@ roply Point { build-> dist2(self) -> i64 {  // methods (behavior)
   value 0–255 at byte index `i`), `s.find_byte(needle, from) -> i64`
   (byte index of the first match of the string `needle` at or after
   byte `from`, or -1), and `s.byte_slice(a, b) -> string` (the bytes
-  `a..b` as a new string). Out-of-range indices/bounds are
+  `a..b` as a new string), and `s.repeat(n) -> string` (the
+  string repeated `n` times; negative `n` is `error[range]`).
+  Out-of-range indices/bounds are
   `error[range]: ...` (exit 5), identically in both engines. Slices `s[a..b]`, `s[a..]`, `s[..b]`, `s[..]`
   (and `..=` inclusive) work on strings (by codepoint) and arrays
   (by element, copied); bounds are checked (`error[range]`).

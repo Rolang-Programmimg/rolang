@@ -2416,6 +2416,147 @@ else
     bad "byte methods: out-of-range byte_at/find_byte error[range] exit 5 both engines (i=$brc_i n=$brc_n i2=$brc2_i n2=$brc2_n)"
     cat "$TMP/bmb_i.err" "$TMP/bmb_n.err" "$TMP/bmb2_i.err" "$TMP/bmb2_n.err" 2>/dev/null
 fi
+cat > "$TMP/bitwise_main.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let a: i64 = 12;
+    let b: i64 = 10;
+    prt_("and={} or={} xor={} not={} shl={} shr={}", a & b, a | b, a ^ b, ~a, a << 2, a >> 2);
+    prt_("prec={} {} {} {}", 1 + 2 << 2, 8 >> 1 + 1, (5 & 3) == 1, 1 | 2 & 3);
+    let mut x: i64 = 12;
+    x &= 10;
+    x |= 3;
+    x ^= 5;
+    prt_("x={}", x);
+    let u: u64 = 18446744073709551615;
+    prt_("uand={} ushr={} notu={}", u & 255, u >> 60, ~u);
+    let s: i64 = -16;
+    prt_("sar={} shl64={} shlneg={}", s >> 2, 1 << 64, 255 << -1);
+    let small: i8 = 12;
+    prt_("narrow={}", small & 10);
+  }
+}
+EOF
+"$BIN" compile "$TMP/bitwise_main.ro" -o "$TMP/bitwise_main.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/bitwise_main.ro" >"$TMP/bw_i.out" 2>&1 \
+   && timeout 20 "$TMP/bitwise_main.bin" >"$TMP/bw_n.out" 2>&1 \
+   && diff -q "$TMP/bw_i.out" "$TMP/bw_n.out" >/dev/null \
+   && grep -qF "and=8 or=14 xor=6 not=-13 shl=48 shr=3" "$TMP/bw_i.out" \
+   && grep -qF "prec=12 2 true 3" "$TMP/bw_i.out" \
+   && grep -qF "x=14" "$TMP/bw_i.out" \
+   && grep -qF "sar=-4 shl64=1 shlneg=-9223372036854775808" "$TMP/bw_i.out"; then
+    pass "bitwise: & | ^ ~ << >>, precedence, compounds, narrow/u64 interp==native"
+else
+    bad "bitwise: & | ^ ~ << >>, precedence, compounds, narrow/u64 interp==native"
+    cat "$TMP/bw_i.out" "$TMP/bw_n.out" 2>/dev/null
+fi
+cat > "$TMP/bitwise_bad.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let f: f64 = 1.5;
+    prt_("{}", f & 1);
+  }
+}
+EOF
+"$BIN" run "$TMP/bitwise_bad.ro" >"$TMP/bwb_i.out" 2>"$TMP/bwb_i.err"; brc_i=$?
+"$BIN" compile "$TMP/bitwise_bad.ro" -o "$TMP/bitwise_bad.bin" >"$TMP/bwb_n.out" 2>"$TMP/bwb_n.err"; brc_n=$?
+if [ "$brc_i" = 4 ] && [ "$brc_n" = 4 ] && diff -q "$TMP/bwb_i.err" "$TMP/bwb_n.err" >/dev/null \
+   && grep -qF "error[type]: operator '&' cannot be used on f64 and i64 values" "$TMP/bwb_i.err"; then
+    pass "bitwise: float operand is error[type] exit 4 in both engines"
+else
+    bad "bitwise: float operand is error[type] exit 4 in both engines (i=$brc_i n=$brc_n)"
+    cat "$TMP/bwb_i.err" "$TMP/bwb_n.err" 2>/dev/null
+fi
+cat > "$TMP/math_main.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    prt_("sqrt={} pow={} floor={} ceil={}", sqrt(2), pow(2, 10), floor(3.7), ceil(3.2));
+    prt_("abs={} absf={} min={} max={} minf={}", abs(-42), abs(-2.5), min(7, 3), max(7, 3), min(2.5, 1.5));
+    let big: i64 = -9223372036854775807;
+    prt_("absbig={}", abs(big));
+    prt_("mixed={} sqrtint={}", max(1.5, 2), sqrt(16));
+  }
+}
+EOF
+"$BIN" compile "$TMP/math_main.ro" -o "$TMP/math_main.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/math_main.ro" >"$TMP/mm_i.out" 2>&1 \
+   && timeout 20 "$TMP/math_main.bin" >"$TMP/mm_n.out" 2>&1 \
+   && diff -q "$TMP/mm_i.out" "$TMP/mm_n.out" >/dev/null \
+   && grep -qF "sqrt=1.4142135623731 pow=1024 floor=3 ceil=4" "$TMP/mm_i.out" \
+   && grep -qF "abs=42 absf=2.5 min=3 max=7 minf=1.5" "$TMP/mm_i.out" \
+   && grep -qF "mixed=2 sqrtint=4" "$TMP/mm_i.out"; then
+    pass "math builtins: sqrt/pow/floor/ceil/abs/min/max interp==native"
+else
+    bad "math builtins: sqrt/pow/floor/ceil/abs/min/max interp==native"
+    cat "$TMP/mm_i.out" "$TMP/mm_n.out" 2>/dev/null
+fi
+cat > "$TMP/sort_main.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let mut xs: [i64] = [5, 2, 9, 1, 7, 2];
+    xs.sort();
+    prt_("sorted={}", xs);
+    xs.reverse();
+    prt_("rev={}", xs);
+    prt_("has={} {} {}", xs.contains(9), xs.contains(4), xs.contains(2));
+    let mut ss: [string] = ["pear", "apple", "kiwi"];
+    ss.sort();
+    prt_("strs={}", ss);
+    let mut fs: [f64] = [2.5, -1.0, 0.5];
+    fs.sort();
+    prt_("floats={}", fs);
+    prt_("rep={}", "ab".repeat(3));
+  }
+}
+EOF
+"$BIN" compile "$TMP/sort_main.ro" -o "$TMP/sort_main.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/sort_main.ro" >"$TMP/so_i.out" 2>&1 \
+   && timeout 20 "$TMP/sort_main.bin" >"$TMP/so_n.out" 2>&1 \
+   && diff -q "$TMP/so_i.out" "$TMP/so_n.out" >/dev/null \
+   && grep -qF "sorted=[1, 2, 2, 5, 7, 9]" "$TMP/so_i.out" \
+   && grep -qF "rev=[9, 7, 5, 2, 2, 1]" "$TMP/so_i.out" \
+   && grep -qF "strs=[apple, kiwi, pear]" "$TMP/so_i.out" \
+   && grep -qF "rep=ababab" "$TMP/so_i.out"; then
+    pass "sort/reverse/contains/repeat: int/string/float arrays interp==native"
+else
+    bad "sort/reverse/contains/repeat: int/string/float arrays interp==native"
+    cat "$TMP/so_i.out" "$TMP/so_n.out" 2>/dev/null
+fi
+cat > "$TMP/sort_bad.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    prt_("{}", "ab".repeat(-1));
+  }
+}
+EOF
+"$BIN" run "$TMP/sort_bad.ro" >"$TMP/sob_i.out" 2>"$TMP/sob_i.err"; brc_i=$?
+"$BIN" compile "$TMP/sort_bad.ro" -o "$TMP/sort_bad.bin" >/dev/null 2>&1
+timeout 20 "$TMP/sort_bad.bin" >"$TMP/sob_n.out" 2>"$TMP/sob_n.err"; brc_n=$?
+if [ "$brc_i" = 5 ] && [ "$brc_n" = 5 ] && diff -q "$TMP/sob_i.err" "$TMP/sob_n.err" >/dev/null \
+   && grep -qF "error[range]: repeat count -1 is negative" "$TMP/sob_i.err"; then
+    pass "repeat: negative count is error[range] exit 5 in both engines"
+else
+    bad "repeat: negative count is error[range] exit 5 in both engines (i=$brc_i n=$brc_n)"
+    cat "$TMP/sob_i.err" "$TMP/sob_n.err" 2>/dev/null
+fi
+cat > "$TMP/sort_immut.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let xs: [i64] = [2, 1];
+    xs.sort();
+    prt_("{}", xs);
+  }
+}
+EOF
+"$BIN" run "$TMP/sort_immut.ro" >"$TMP/soi_i.out" 2>"$TMP/soi_i.err"; brc_i=$?
+"$BIN" compile "$TMP/sort_immut.ro" -o "$TMP/sort_immut.bin" >"$TMP/soi_n.out" 2>"$TMP/soi_n.err"; brc_n=$?
+if [ "$brc_i" = 1 ] && [ "$brc_n" = 1 ] && diff -q "$TMP/soi_i.err" "$TMP/soi_n.err" >/dev/null \
+   && grep -qF "cannot sort immutable variable 'xs'" "$TMP/soi_i.err"; then
+    pass "sort: immutable array root is a checker error in both engines"
+else
+    bad "sort: immutable array root is a checker error in both engines (i=$brc_i n=$brc_n)"
+    cat "$TMP/soi_i.err" "$TMP/soi_n.err" 2>/dev/null
+fi
 cat > "$TMP/sock_noimport.ro" <<'EOF'
 stack->main() {
     set_client("127.0.0.1:9000") {

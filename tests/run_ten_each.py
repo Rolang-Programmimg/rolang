@@ -74,6 +74,30 @@ add("quickprt", "byte-methods", (
     '    let s := "hello world";\n'
     '    prt_("blen={} at={} find={} slice={}", s.byte_len(), s.byte_at(6), s.find_byte("wor", 0), s.byte_slice(6, 11));\n'
     '  }\n}\n'))
+add("quickprt", "bitwise-ops", (
+    'rolang::import::<quickprt>\n'
+    'stack->main() {\n'
+    '    let a: i64 = 60;\n'
+    '    prt_("{} {} {} {} {} {}", a & 13, a | 13, a ^ 13, ~a, a << 1, a >> 2);\n'
+    '  }\n}\n'))
+add("quickprt", "math-builtins", (
+    'rolang::import::<quickprt>\n'
+    'stack->main() {\n'
+    '    prt_("{} {} {} {} {} {}", sqrt(144), pow(3, 4), floor(9.9), ceil(9.1), abs(-7), max(2, 9));\n'
+    '  }\n}\n'))
+add("quickprt", "array-sort", (
+    'rolang::import::<quickprt>\n'
+    'stack->main() {\n'
+    '    let mut xs: [i64] = [5, 2, 9, 1];\n'
+    '    xs.sort();\n'
+    '    xs.reverse();\n'
+    '    prt_("{} {} {}", xs, xs.contains(9), xs.contains(4));\n'
+    '  }\n}\n'))
+add("quickprt", "string-repeat", (
+    'rolang::import::<quickprt>\n'
+    'stack->main() {\n'
+    '    prt_("{} {}", "ab".repeat(3), "x".repeat(0).len);\n'
+    '  }\n}\n'))
 add("quickprt", "const-basic", (
     'rolang::import::<quickprt>\n'
     'const LIMIT: i64 = 3;\n'
