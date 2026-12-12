@@ -777,9 +777,9 @@ pairable modes. As with `wifi`, macOS (via `blueutil`) and Windows are
 best-effort and say so instead of faking it.
 
 
-### 4.18 `regex` — POSIX regular expressions
+### 4.18 `regex` — PCRE2 regular expressions
 
-`rolang::import::<regex>` wraps `<regex.h>` ERE matching:
+`rolang::import::<regex>` wraps PCRE2 matching (loaded with `dlopen`):
 
 ```ro
 rolang::import::<regex>

@@ -1480,11 +1480,12 @@ Breakpoints and modes can also be supplied by environment:
   then continue (the error then exits with its usual code).
 
 
-### 10.24 Regex — POSIX extended regular expressions
+### 10.24 Regex — PCRE2 regular expressions
 
-Requires `rolang::import::<regex>`. Patterns are POSIX ERE
-(`<regex.h>`, `REG_EXTENDED`); matching is partial (search
-anywhere) unless anchored. All three take `(text, pattern)`
+Requires `rolang::import::<regex>`. Patterns are PCRE2 regular expressions (loaded via `dlopen`
+from `libpcre2-8`; if it cannot be loaded the call dies with
+`error[state]`); matching is partial (search anywhere) unless
+anchored. All three take `(text, pattern)`
 `string` arguments:
 
 - `regex_match(text, pattern) -> bool` — true when the pattern

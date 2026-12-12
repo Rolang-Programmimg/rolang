@@ -89,7 +89,6 @@
 #include <stdio_ext.h>
 #endif
 #endif
-#include <regex.h>
 
 #ifdef _WIN32
 #define close closesocket
@@ -10011,22 +10010,67 @@ static Value eval_io_call(Expr *e, Frame *fr) {
  * Exit codes: WEXITSTATUS, 128+signal, 127 on spawn failure. The
  * generated-C runtime in emit.c implements the identical logic. */
 
-/* ---- regex import (POSIX ERE via <regex.h>) ----------------------- */
+/* ---- regex import (PCRE2 via dlopen) ------------------------------ */
 static _Noreturn void regex_die(const char *kind, const char *msg) {
     int code = strcmp(kind, "parse") == 0 ? 6 : 10;
     fprintf(stderr, "error[%s]: %s\n", kind, msg);
     exit(code);
 }
 
-static void regex_compile_or_die(regex_t *re, const char *pat) {
-    int rc = regcomp(re, pat, REG_EXTENDED);
-    if (rc != 0) {
+typedef struct {
+    void *handle;
+    void *(*compile)(const char *, size_t, uint32_t, int *, size_t *, void *);
+    int (*match)(void *, const char *, size_t, size_t, uint32_t, void *, void *);
+    void *(*match_data_create)(void *, void *);
+    void (*match_data_free)(void *);
+    size_t *(*get_ovector)(void *);
+    int (*pattern_info)(void *, uint32_t, void *);
+    void (*code_free)(void *);
+    int (*get_error)(int, char *, size_t);
+} Pcre2Api;
+static Pcre2Api g_pcre2;
+static int g_pcre2_tried;
+
+static void pcre2_load(void) {
+    if (g_pcre2_tried) return;
+    g_pcre2_tried = 1;
+    static const char *cands[] = {
+        "libpcre2-8.so.0", "libpcre2-8.so", "libpcre2-8.dll", "pcre2-8.dll",
+        "libpcre2-8.dylib", "/opt/homebrew/lib/libpcre2-8.dylib",
+        "/usr/local/lib/libpcre2-8.dylib", NULL
+    };
+    for (int i = 0; cands[i] && !g_pcre2.handle; i++)
+        g_pcre2.handle = dlopen(cands[i], RTLD_NOW);
+    if (!g_pcre2.handle) return;
+    g_pcre2.compile = (void *(*)(const char *, size_t, uint32_t, int *, size_t *, void *))dlsym(g_pcre2.handle, "pcre2_compile_8");
+    g_pcre2.match = (int (*)(void *, const char *, size_t, size_t, uint32_t, void *, void *))dlsym(g_pcre2.handle, "pcre2_match_8");
+    g_pcre2.match_data_create = (void *(*)(void *, void *))dlsym(g_pcre2.handle, "pcre2_match_data_create_from_pattern_8");
+    g_pcre2.match_data_free = (void (*)(void *))dlsym(g_pcre2.handle, "pcre2_match_data_free_8");
+    g_pcre2.get_ovector = (size_t *(*)(void *))dlsym(g_pcre2.handle, "pcre2_get_ovector_pointer_8");
+    g_pcre2.pattern_info = (int (*)(void *, uint32_t, void *))dlsym(g_pcre2.handle, "pcre2_pattern_info_8");
+    g_pcre2.code_free = (void (*)(void *))dlsym(g_pcre2.handle, "pcre2_code_free_8");
+    g_pcre2.get_error = (int (*)(int, char *, size_t))dlsym(g_pcre2.handle, "pcre2_get_error_message_8");
+    if (!g_pcre2.compile || !g_pcre2.match || !g_pcre2.match_data_create ||
+        !g_pcre2.match_data_free || !g_pcre2.get_ovector || !g_pcre2.pattern_info ||
+        !g_pcre2.code_free || !g_pcre2.get_error)
+        g_pcre2.handle = NULL;
+}
+
+static void *regex_compile_or_die(const char *pat) {
+    pcre2_load();
+    if (!g_pcre2.handle)
+        regex_die("state", "could not load libpcre2-8");
+    int errcode = 0;
+    size_t erroff = 0;
+    void *code = g_pcre2.compile(pat, (size_t)-1, 0, &errcode, &erroff, NULL);
+    if (!code) {
         char buf[256];
-        regerror(rc, re, buf, sizeof buf);
+        g_pcre2.get_error(errcode, buf, sizeof buf);
         char msg[640];
         snprintf(msg, sizeof msg, "invalid regular expression '%s': %s", pat, buf);
         regex_die("parse", msg);
     }
+    return code;
 }
 
 static ArrObj *arr_new_string_list(void) {
@@ -10055,56 +10099,55 @@ static Value eval_regex_call(Expr *e, Frame *fr) {
     Value pa = eval_expr(e->args[1], fr);
     char *pat = xstrdup(io_string_arg(&pa, name, line));
     val_free(&pa);
-    regex_t re;
-    regex_compile_or_die(&re, pat);
+    void *code = regex_compile_or_die(pat);
+    void *md = g_pcre2.match_data_create(code, NULL);
+    size_t textlen = strlen(text);
     Value result;
     if (strcmp(name, "regex_match") == 0) {
-        int m = regexec(&re, text, 0, NULL, 0) == 0;
-        regfree(&re);
-        result = val_bool(m);
+        int rc = g_pcre2.match(code, text, textlen, 0, 0, md, NULL);
+        result = val_bool(rc >= 0);
     } else if (strcmp(name, "regex_find") == 0) {
         ArrObj *arr = arr_new_string_list();
-        const char *p = text;
+        size_t offset = 0;
         for (;;) {
-            regmatch_t m[1];
-            if (regexec(&re, p, 1, m, 0) != 0) break;
-            size_t len = (size_t)(m[0].rm_eo - m[0].rm_so);
-            arr_push_string(arr, xstrndup(p + m[0].rm_so, len));
-            if (m[0].rm_eo > m[0].rm_so) {
-                p += m[0].rm_eo;
+            int rc = g_pcre2.match(code, text, textlen, offset, 0, md, NULL);
+            if (rc < 0) break;
+            size_t *ov = g_pcre2.get_ovector(md);
+            size_t s0 = ov[0], e0 = ov[1];
+            arr_push_string(arr, xstrndup(text + s0, e0 - s0));
+            if (e0 > s0) {
+                offset = e0;
             } else {
-                if (*p == '\0') break;
-                p++;
+                if (offset >= textlen) break;
+                offset++;
             }
         }
-        regfree(&re);
         result = val_void();
         result.type = VT_ARRAY;
         result.arr = arr;
     } else { /* regex_groups */
-        size_t ngroups = re.re_nsub + 1;
-        if (ngroups > 16) ngroups = 16;
-        regmatch_t m[16];
-        if (regexec(&re, text, (size_t)ngroups, m, 0) != 0) {
-            regfree(&re);
-            ArrObj *arr = arr_new_string_list();
-            result = val_void();
-            result.type = VT_ARRAY;
-            result.arr = arr;
-        } else {
-            ArrObj *arr = arr_new_string_list();
-            for (size_t i = 0; i < ngroups; i++) {
-                if (m[i].rm_so < 0)
+        ArrObj *arr = arr_new_string_list();
+        uint32_t ncap = 0;
+        g_pcre2.pattern_info(code, 4 /* PCRE2_INFO_CAPTURECOUNT */, &ncap);
+        size_t total = (size_t)ncap + 1;
+        if (total > 16) total = 16;
+        int rc = g_pcre2.match(code, text, textlen, 0, 0, md, NULL);
+        if (rc >= 0) {
+            size_t *ov = g_pcre2.get_ovector(md);
+            for (size_t i = 0; i < total; i++) {
+                size_t s0 = ov[2 * i], e0 = ov[2 * i + 1];
+                if (s0 == (size_t)-1 /* PCRE2_UNSET */)
                     arr_push_string(arr, xstrdup(""));
                 else
-                    arr_push_string(arr, xstrndup(text + m[i].rm_so, (size_t)(m[i].rm_eo - m[i].rm_so)));
+                    arr_push_string(arr, xstrndup(text + s0, e0 - s0));
             }
-            regfree(&re);
-            result = val_void();
-            result.type = VT_ARRAY;
-            result.arr = arr;
         }
+        result = val_void();
+        result.type = VT_ARRAY;
+        result.arr = arr;
     }
+    g_pcre2.match_data_free(md);
+    g_pcre2.code_free(code);
     free(text);
     free(pat);
     return result;
@@ -28775,7 +28818,7 @@ static void print_usage(FILE *out) {
         "    rolang::import::<time>       enables now/monotonic/performance counter/format time statements\n"
         "    rolang::import::<wifi>       enables name_and_start_wifi/start_wifi_hotspot/stop_wifi_hotspot/wifi_hotspot_active\n"
         "    rolang::import::<blues>      enables name_and_start_blues/set_bluetooth_discoverable/bluetooth_name\n"
-        "    rolang::import::<regex>      enables regex_match/regex_find/regex_groups (POSIX ERE)\n"
+        "    rolang::import::<regex>      enables regex_match/regex_find/regex_groups (PCRE2 patterns)\n"
         "    rolang::import::<compress>   enables compressed/decompressed (zlib, base64 text)\n"
         "    rolang::import::<http>       enables http_get/http_post/http_status (libcurl)\n"
         "    rolang::import::<uuid>       enables make_uuid()\n",
@@ -29047,7 +29090,7 @@ int main(int argc, char **argv) {
         sh_quote(qcpath, sizeof qcpath, cpath);
         snprintf(cmdline, sizeof cmdline, "%s -std=c11 %s %s %s -w -o %s %s %s -lm %s",
                  cc, opt, gen_g ? "-g" : "", cflags ? cflags : "", qout,
-                 (prog.imported_gui || prog.imported_socket || prog.imported_sql || prog.imported_hashit || prog.imported_compress || prog.imported_http) ? "-ldl" : "", qcpath,
+                 (prog.imported_gui || prog.imported_socket || prog.imported_sql || prog.imported_hashit || prog.imported_compress || prog.imported_http || prog.imported_regex) ? "-ldl" : "", qcpath,
                  (prog.imported_concurrency || prog.imported_time) ? "-pthread" : "");
         fflush(stdout);
         int rc = system(cmdline);
