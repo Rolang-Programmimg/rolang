@@ -1,0 +1,132 @@
+// loglens.ro -- edge access-log analyzer in RoLang.
+// Reads an access log, extracts fields with a regex, aggregates per
+// endpoint, prints a JSON report plus its SHA-256.
+// Run: rolang run benchmarks/loglens/loglens.ro [path-to-access.log]
+rolang::import::<quickprt>
+rolang::import::<io>
+rolang::import::<regex>
+rolang::import::<hashit>
+rolang::import::<systemproc>
+
+build-> itoa(n0: i64) -> string {
+    let d := "";
+    let mut n: i64 = n0;
+    if n == 0 {
+        d = "0";
+      }
+    }
+    let neg: bool = n < 0;
+    if neg {
+        n = -n;
+      }
+    }
+    while n > 0 {
+        d = chr(48 + n % 10) + d;
+        n /= 10;
+      }
+    }
+    if neg {
+        d = "-" + d;
+      }
+    }
+    return d;
+  }
+}
+
+stack->main() {
+    let path := "/tmp/opencode/access.log";
+    arguments as args;
+    if args.len > 0 {
+        path = args[0];
+      }
+    }
+    let rc := read_file(path);
+    let text := rc.value;
+    let lines := text.split('\n');
+    let pattern := "^\\S+ \\S+ (\\S+) ([0-9]+) ([0-9]+) ([0-9]+)$";
+    let mut paths: [string] = [];
+    let mut counts: [i64] = [];
+    let mut bytes_sum: [i64] = [];
+    let mut error_counts: [i64] = [];
+    let mut lat_sum: [i64] = [];
+    let mut total: i64 = 0;
+    let mut total_errors: i64 = 0;
+    for line in lines {
+        if line.len == 0 {
+            continue;
+          }
+        }
+        let f := regex_groups(line, pattern);
+        if f.len == 0 {
+            continue;
+          }
+        }
+        let p := f[1];
+        let st: i64 = parse_i64(f[2]).value;
+        let nbytes: i64 = parse_i64(f[3]).value;
+        let lat: i64 = parse_i64(f[4]).value;
+        total += 1;
+        let mut idx: i64 = -1;
+        let mut i: i64 = 0;
+        while i < paths.len {
+            if paths[i] == p {
+                idx = i;
+              }
+            }
+            i += 1;
+          }
+        }
+        if idx < 0 {
+            paths.push(p);
+            counts.push(0);
+            bytes_sum.push(0);
+            error_counts.push(0);
+            lat_sum.push(0);
+            idx = paths.len - 1;
+          }
+        }
+        counts[idx] += 1;
+        bytes_sum[idx] += nbytes;
+        lat_sum[idx] += lat;
+        if st >= 400 {
+            error_counts[idx] += 1;
+            total_errors += 1;
+          }
+        }
+      }
+    }
+    let mut report := "{\"total\":" + itoa(total) + ",\"errors\":" + itoa(total_errors) + ",\"endpoints\":[";
+    let mut printed: i64 = 0;
+    let mut used: [bool] = [];
+    let mut u: i64 = 0;
+    while u < paths.len {
+        used.push(false);
+        u += 1;
+      }
+    }
+    while printed < 10 && printed < paths.len {
+        let mut best: i64 = -1;
+        let mut i: i64 = 0;
+        while i < paths.len {
+            if !used[i] && (best < 0 || counts[i] > counts[best] || (counts[i] == counts[best] && paths[i] < paths[best])) {
+                best = i;
+              }
+            }
+            i += 1;
+          }
+        }
+        used[best] = true;
+        if printed > 0 {
+            report += ",";
+          }
+        }
+        report += "{\"path\":\"" + paths[best] + "\",\"count\":" + itoa(counts[best]) + ",\"bytes\":" + itoa(bytes_sum[best]) + ",\"errors\":" + itoa(error_counts[best]) + ",\"avg_latency\":" + itoa(lat_sum[best] / counts[best]) + "}";
+        printed += 1;
+      }
+    }
+    report += "]}";
+    prt_("{}", report);
+    hash "sha256" of report as digest;
+    prt_("sha256={}", digest);
+  }
+}

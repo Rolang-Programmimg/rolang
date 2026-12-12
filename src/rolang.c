@@ -10075,7 +10075,15 @@ static void pcre2_load(void) {
         g_pcre2.handle = NULL;
 }
 
-static void *regex_compile_or_die(const char *pat) {
+static _Thread_local char *re_cache_pat;
+static _Thread_local void *re_cache_code;
+static _Thread_local void *re_cache_md;
+
+static void *regex_compile_or_die(const char *pat, void **md_out) {
+    if (re_cache_pat && strcmp(re_cache_pat, pat) == 0) {
+        *md_out = re_cache_md;
+        return re_cache_code;
+    }
     pcre2_load();
     if (!g_pcre2.handle)
         regex_die("state", "could not load libpcre2-8");
@@ -10089,6 +10097,15 @@ static void *regex_compile_or_die(const char *pat) {
         snprintf(msg, sizeof msg, "invalid regular expression '%s': %s", pat, buf);
         regex_die("parse", msg);
     }
+    if (re_cache_code)
+        g_pcre2.match_data_free(re_cache_md);
+    if (re_cache_code)
+        g_pcre2.code_free(re_cache_code);
+    free(re_cache_pat);
+    re_cache_pat = xstrdup(pat);
+    re_cache_code = code;
+    re_cache_md = g_pcre2.match_data_create(code, NULL);
+    *md_out = re_cache_md;
     return code;
 }
 
@@ -10118,8 +10135,8 @@ static Value eval_regex_call(Expr *e, Frame *fr) {
     Value pa = eval_expr(e->args[1], fr);
     char *pat = xstrdup(io_string_arg(&pa, name, line));
     val_free(&pa);
-    void *code = regex_compile_or_die(pat);
-    void *md = g_pcre2.match_data_create(code, NULL);
+    void *md = NULL;
+    void *code = regex_compile_or_die(pat, &md);
     size_t textlen = strlen(text);
     Value result;
     if (strcmp(name, "regex_match") == 0) {
@@ -10165,8 +10182,6 @@ static Value eval_regex_call(Expr *e, Frame *fr) {
         result.type = VT_ARRAY;
         result.arr = arr;
     }
-    g_pcre2.match_data_free(md);
-    g_pcre2.code_free(code);
     free(text);
     free(pat);
     return result;
@@ -15851,24 +15866,29 @@ static Value eval_expr(Expr *e, Frame *fr) {
                     strcmp(e->name, "trim_end") == 0) {
                     if (e->argc != 0)
                         fail_at(e->line, "function '%s' takes 0 argument(s) but %d were given", e->name, e->argc);
-                    int64_t start = 0, end = slen;
+                    const char *b0p = s;
                     if (strcmp(e->name, "trim_end") != 0) {
-                        while (start < end) {
-                            int64_t cp = utf8_at(s, start, NULL);
+                        while (*b0p) {
+                            size_t adv;
+                            int64_t cp = utf8_decode(b0p, &adv);
                             if (cp != ' ' && cp != '\t' && cp != '\n' && cp != '\r') break;
-                            start++;
+                            b0p += adv;
                         }
                     }
+                    const char *b1p = s + strlen(s);
                     if (strcmp(e->name, "trim_start") != 0) {
-                        while (end > start) {
-                            int64_t cp = utf8_at(s, end - 1, NULL);
-                            if (cp != ' ' && cp != '\t' && cp != '\n' && cp != '\r') break;
-                            end--;
+                        const char *q = s;
+                        const char *last = b0p;
+                        int any = 0;
+                        while (*q) {
+                            size_t adv;
+                            int64_t cp = utf8_decode(q, &adv);
+                            q += adv;
+                            if (cp != ' ' && cp != '\t' && cp != '\n' && cp != '\r') { last = q; any = 1; }
                         }
+                        b1p = any ? last : b0p;
                     }
-                    size_t b0 = utf8_prefix_bytes(s, start);
-                    size_t b1 = utf8_prefix_bytes(s, end);
-                    Value r = val_string_take(xstrndup(s + b0, b1 - b0));
+                    Value r = val_string_take(xstrndup(b0p, (size_t)(b1p - b0p)));
                     val_free(&base);
                     return r;
                 }
@@ -15902,27 +15922,18 @@ static Value eval_expr(Expr *e, Frame *fr) {
                     if (av.type != VT_STRING || !av.s)
                         fail_at_code(4, e->line, "error[type]: '%s' expects a string argument, got %s",
                                      e->name, val_type_name(av.type));
-                    int64_t alen = utf8_len(av.s);
+                    /* Byte-wise search: UTF-8 is self-synchronizing, so
+                     * byte substring/prefix/suffix equality matches
+                     * codepoint equality for valid UTF-8 text. */
+                    size_t blen = strlen(av.s);
+                    size_t slen_b = strlen(s);
                     int found = 0;
-                    if (strcmp(e->name, "contains") == 0) {
-                        if (alen == 0) found = 1;
-                        else if (alen <= slen) {
-                            for (int64_t i = 0; i + alen <= slen && !found; i++) {
-                                int ok = 1;
-                                for (int64_t j = 0; j < alen; j++)
-                                    if (utf8_at(s, i + j, NULL) != utf8_at(av.s, j, NULL)) { ok = 0; break; }
-                                found = ok;
-                            }
-                        }
-                    } else if (strcmp(e->name, "starts_with") == 0) {
-                        found = alen <= slen;
-                        for (int64_t j = 0; found && j < alen; j++)
-                            found = utf8_at(s, j, NULL) == utf8_at(av.s, j, NULL);
-                    } else {
-                        found = alen <= slen;
-                        for (int64_t j = 0; found && j < alen; j++)
-                            found = utf8_at(s, slen - alen + j, NULL) == utf8_at(av.s, j, NULL);
-                    }
+                    if (strcmp(e->name, "contains") == 0)
+                        found = blen == 0 || strstr(s, av.s) != NULL;
+                    else if (strcmp(e->name, "starts_with") == 0)
+                        found = blen <= slen_b && memcmp(s, av.s, blen) == 0;
+                    else
+                        found = blen <= slen_b && memcmp(s + slen_b - blen, av.s, blen) == 0;
                     val_free(&av);
                     val_free(&base);
                     return val_bool(found);
@@ -15935,27 +15946,19 @@ static Value eval_expr(Expr *e, Frame *fr) {
                     if (fv.type != VT_STRING || tv.type != VT_STRING)
                         fail_at_code(4, e->line, "error[type]: 'replace' expects string arguments, got %s and %s",
                                      val_type_name(fv.type), val_type_name(tv.type));
-                    int64_t flen = utf8_len(fv.s);
                     StrBuf sb = {0};
-                    if (flen == 0) {
+                    if (fv.s[0] == '\0') {
                         sb_puts(&sb, s);
                     } else {
-                        int64_t i = 0;
-                        while (i < slen) {
-                            int match = i + flen <= slen;
-                            for (int64_t j = 0; match && j < flen; j++)
-                                match = utf8_at(s, i + j, NULL) == utf8_at(fv.s, j, NULL);
-                            if (match) {
-                                sb_puts(&sb, tv.s);
-                                i += flen;
-                            } else {
-                                size_t adv;
-                                const char *bp = s + utf8_prefix_bytes(s, i);
-                                utf8_decode(bp, &adv);
-                                for (size_t k = 0; k < adv; k++) sb_putc(&sb, bp[k]);
-                                i++;
-                            }
+                        size_t flen_b = strlen(fv.s);
+                        const char *cursor = s;
+                        const char *hit;
+                        while ((hit = strstr(cursor, fv.s)) != NULL) {
+                            sb_putn(&sb, cursor, (size_t)(hit - cursor));
+                            sb_puts(&sb, tv.s);
+                            cursor = hit + flen_b;
                         }
+                        sb_puts(&sb, cursor);
                     }
                     val_free(&fv); val_free(&tv);
                     Value r = val_string_take(sb.buf ? sb.buf : xstrdup(""));
@@ -15974,19 +15977,30 @@ static Value eval_expr(Expr *e, Frame *fr) {
                     na->count = 0; na->cap = 8; na->refcount = 1;
                     g_live_arrays++;
                     na->elems = xmalloc(sizeof(Value) * 8);
-                    int64_t i = 0;
-                    while (1) {
-                        int64_t j = i;
-                        while (j < slen && utf8_at(s, j, NULL) != sep) j++;
-                        size_t b0 = utf8_prefix_bytes(s, i);
-                        size_t b1 = utf8_prefix_bytes(s, j);
-                        if (na->count >= na->cap) {
-                            na->cap *= 2;
-                            na->elems = xrealloc(na->elems, (size_t)na->cap * sizeof(Value));
+                    const char *start = s;
+                    const char *pp = s;
+                    for (;;) {
+                        if (*pp == '\0') {
+                            if (na->count >= na->cap) {
+                                na->cap *= 2;
+                                na->elems = xrealloc(na->elems, (size_t)na->cap * sizeof(Value));
+                            }
+                            na->elems[na->count++] = val_string_take(xstrndup(start, (size_t)(pp - start)));
+                            break;
                         }
-                        na->elems[na->count++] = val_string_take(xstrndup(s + b0, b1 - b0));
-                        if (j >= slen) break;
-                        i = j + 1;
+                        size_t adv;
+                        int64_t cp = utf8_decode(pp, &adv);
+                        if (cp == sep) {
+                            if (na->count >= na->cap) {
+                                na->cap *= 2;
+                                na->elems = xrealloc(na->elems, (size_t)na->cap * sizeof(Value));
+                            }
+                            na->elems[na->count++] = val_string_take(xstrndup(start, (size_t)(pp - start)));
+                            pp += adv;
+                            start = pp;
+                        } else {
+                            pp += adv;
+                        }
                     }
                     val_free(&sv);
                     Value r = val_void();

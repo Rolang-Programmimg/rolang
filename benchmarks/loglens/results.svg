@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="360" viewBox="0 0 920 360" font-family="Verdana, sans-serif">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="460" y="34" text-anchor="middle" font-size="21" font-weight="bold" fill="#12303f">LogLens race — median wall time per run</text>
+<text x="460" y="56" text-anchor="middle" font-size="13" fill="#5b7183">1,000,000-line access log · median of 5 fresh processes × 10 races · lower is better</text>
+<text x="78" y="100" text-anchor="end" font-size="16" font-weight="bold" fill="#12303f">RoLang</text>
+<rect x="90" y="78" width="261.3" height="26" rx="4" fill="#0f766e"/>
+<circle cx="344.7" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="320.6" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="308.7" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="309.2" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="448.8" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="351.3" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="351.8" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="351.4" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="400.0" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="381.1" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<text x="359.3" y="96" font-size="14" fill="#12303f">1.33s median</text>
+<text x="90" y="122" font-size="11" fill="#5b7183">dots: each race median (min 1.12s · max 1.83s)</text>
+<text x="78" y="164" text-anchor="end" font-size="16" font-weight="bold" fill="#12303f">Go</text>
+<rect x="90" y="142" width="487.0" height="26" rx="4" fill="#2563eb"/>
+<circle cx="530.4" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="645.6" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="641.6" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="578.4" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="575.6" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="581.5" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="605.8" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="547.0" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="507.8" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="489.0" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<text x="585.0" y="160" font-size="14" fill="#12303f">2.49s median</text>
+<text x="90" y="186" font-size="11" fill="#5b7183">dots: each race median (min 2.04s · max 2.84s)</text>
+<text x="78" y="228" text-anchor="end" font-size="16" font-weight="bold" fill="#12303f">C++</text>
+<rect x="90" y="206" width="567.8" height="26" rx="4" fill="#475569"/>
+<circle cx="633.9" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="644.2" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="614.9" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="647.5" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="656.2" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="659.5" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="659.9" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="663.3" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="733.5" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="713.0" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<text x="665.8" y="224" font-size="14" fill="#12303f">2.90s median</text>
+<text x="90" y="250" font-size="11" fill="#5b7183">dots: each race median (min 2.68s · max 3.29s)</text>
+<text x="460" y="342" text-anchor="middle" font-size="15" font-weight="bold" fill="#0f766e">RoLang won 10 consecutive races against both C++ and Go</text>
+</svg>
