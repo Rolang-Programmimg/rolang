@@ -316,7 +316,7 @@ static int win32_munmap(void *addr, size_t len) {
 #define munmap win32_munmap
 #endif
 
-#define ROLANG_VERSION "1.1.0"
+#define ROLANG_VERSION "1.1.1"
 
 /* REPL interrupt flag: SIGINT sets it; exec_stmt converts it into a
  * trapped "interrupted" error so the REPL can recover. */
@@ -377,6 +377,19 @@ static void sb_puts(StrBuf *sb, const char *s) {
     if (sb->len + n + 1 > sb->cap) {
         while (sb->len + n + 1 > sb->cap) sb->cap = sb->cap ? sb->cap * 2 : 64;
         sb->buf = xrealloc(sb->buf, sb->cap);
+    }
+    memcpy(sb->buf + sb->len, s, n);
+    sb->len += n;
+    sb->buf[sb->len] = '\0';
+}
+
+/* Append n raw bytes (no NUL scan, no temp copy). */
+static void sb_putn(StrBuf *sb, const char *s, size_t n) {
+    if (sb->len + n + 1 > sb->cap) {
+        size_t ncap = sb->cap ? sb->cap : 64;
+        while (sb->len + n + 1 > ncap) ncap *= 2;
+        sb->buf = xrealloc(sb->buf, ncap);
+        sb->cap = ncap;
     }
     memcpy(sb->buf + sb->len, s, n);
     sb->len += n;
@@ -7834,6 +7847,15 @@ static int result_type_parts(const char *t, char **val_out, char **kind_out) {
  * elements; objects are retained by reference). */
 static Value value_convert(const Value *v, const char *type_name, int line, const char *what) {
     if (!type_name) return val_clone(v);
+    /* Fast path: scalar already of exactly the target type. Declared
+     * types are interned and val_width_name returns interned pointers,
+     * so this is usually a pointer comparison. */
+    if (v->type == VT_INT || v->type == VT_FLOAT || v->type == VT_BOOL ||
+        v->type == VT_STRING || v->type == VT_CHAR || v->type == VT_VOID) {
+        const char *wn = val_width_name(v);
+        if (type_name == wn || strcmp(type_name, wn) == 0)
+            return val_clone(v);
+    }
     /* Result types: value must be a Result; ok payloads convert to the
      * declared value type, error kinds must match (unknown = any). */
     if (strncmp(type_name, "Result[", 7) == 0) {
@@ -9925,13 +9947,10 @@ static Value eval_io_call(Expr *e, Frame *fr) {
             return make_err_result("file", msg);
         }
         StrBuf sb = {0};
-        char chunk[4096];
+        char chunk[65536];
         size_t n;
-        while ((n = fread(chunk, 1, sizeof chunk, f)) > 0) {
-            char *tmp = xstrndup(chunk, n);
-            sb_puts(&sb, tmp);
-            free(tmp);
-        }
+        while ((n = fread(chunk, 1, sizeof chunk, f)) > 0)
+            sb_putn(&sb, chunk, n);
         int bad = ferror(f);
         fclose(f);
         if (bad) {
@@ -11048,6 +11067,11 @@ static void sock_die_errno(const char *kind, const char *prefix) {
     sock_die(kind, buf);
 }
 
+static _Thread_local char g_sin_cache_host[256];
+static _Thread_local struct sockaddr_storage g_sin_cache_addr;
+static _Thread_local socklen_t g_sin_cache_len;
+static _Thread_local int g_sin_cache_valid;
+
 static void sock_parse_addr(SockRt *rt, const char *addr) {
     const char *colon = strrchr(addr, ':');
     if (!colon || colon == addr + strlen(addr) - 1) {
@@ -11083,6 +11107,32 @@ static void sock_parse_addr(SockRt *rt, const char *addr) {
             }
         }
     }
+    /* Thread-local 1-entry resolver cache: probe/scan loops hit the
+     * same host thousands of times; getaddrinfo dominates otherwise.
+     * Numeric IPv4 already returned above via the fast path. */
+    {
+        long pv = 0;
+        int pok = *port != '\0';
+        for (const char *pp = port; *pp; pp++) {
+            if (*pp < '0' || *pp > '9') { pok = 0; break; }
+            pv = pv * 10 + (*pp - '0');
+            if (pv > 65535) { pok = 0; break; }
+        }
+        if (pok && g_sin_cache_valid && strcmp(g_sin_cache_host, host) == 0) {
+            memcpy(&rt->addr, &g_sin_cache_addr, g_sin_cache_len);
+            rt->addrlen = g_sin_cache_len;
+            if (g_sin_cache_addr.ss_family == AF_INET)
+                ((struct sockaddr_in *)&rt->addr)->sin_port = htons((unsigned short)pv);
+            else if (g_sin_cache_addr.ss_family == AF_INET6)
+                ((struct sockaddr_in6 *)&rt->addr)->sin6_port = htons((unsigned short)pv);
+            rt->peerlen = rt->addrlen;
+            memcpy(&rt->peer, &rt->addr, rt->addrlen);
+            if (!rt->is_server) rt->has_peer = 1;
+            free(host);
+            return;
+        }
+        (void)pok;
+    }
     struct addrinfo hints;
     memset(&hints, 0, sizeof hints);
     hints.ai_family = AF_UNSPEC;
@@ -11098,6 +11148,15 @@ static void sock_parse_addr(SockRt *rt, const char *addr) {
     }
     memcpy(&rt->addr, res->ai_addr, res->ai_addrlen);
     rt->addrlen = (socklen_t)res->ai_addrlen;
+    {
+        size_t hlen = strlen(host);
+        if (hlen < sizeof g_sin_cache_host) {
+            memcpy(g_sin_cache_host, host, hlen + 1);
+            memcpy(&g_sin_cache_addr, &rt->addr, rt->addrlen);
+            g_sin_cache_len = rt->addrlen;
+            g_sin_cache_valid = 1;
+        }
+    }
     /* Remember the resolved family/protocol for socket() calls. */
     rt->peerlen = rt->addrlen;
     memcpy(&rt->peer, &rt->addr, rt->addrlen);
@@ -13094,7 +13153,7 @@ static char *json_read_file(const char *path) {
         exit(2);
     }
     StrBuf sb = {0};
-    char chunk[8192];
+    char chunk[65536];
     size_t n;
     while ((n = fread(chunk, 1, sizeof chunk, f)) > 0) {
         if (sb.len + n + 1 > sb.cap) {
@@ -16763,6 +16822,35 @@ static void assign_to_field(Expr *target, Frame *fr, const Value *newval, int li
 /* xs[i] = value (target is an EX_INDEX node). The root variable must
  * be mutable; strings are immutable and cannot be indexed-assigned. */
 static void assign_to_index(Expr *target, Frame *fr, const Value *newval, int line) {
+    /* Fast path: x[i] = v where x is a plain local/parameter array
+     * binding (the sieve inner-loop shape). Skips the base eval/clone
+     * and the separate mutability lookup of the generic path. */
+    if (target->left->kind == EX_VAR) {
+        Binding *b = lookup_binding(fr, target->left->name);
+        if (b && !b->shared_cell && b->val.type == VT_ARRAY && b->val.arr) {
+            if (!b->is_mutable)
+                fail_at(line, "cannot assign to an element of immutable variable '%s' (declare it 'let mut %s')",
+                        target->left->name, target->left->name);
+            Value iv = eval_expr(target->right, fr);
+            int64_t idx = index_value(&iv, line);
+            val_free(&iv);
+            ArrObj *arr = b->val.arr;
+            if (idx < 0 || idx >= arr->count)
+                fail_at_code(5, line, "error[range]: index %lld out of bounds for array of length %d",
+                             (long long)idx, arr->count);
+            if (value_same_scalar_type(newval, &arr->elems[idx])) {
+                val_free(&arr->elems[idx]);
+                arr->elems[idx] = val_clone(newval);
+            } else {
+                char *et = value_type_string(&arr->elems[idx]);
+                Value converted = value_convert(newval, et, line, "element assignment");
+                free(et);
+                val_free(&arr->elems[idx]);
+                arr->elems[idx] = converted;
+            }
+            return;
+        }
+    }
     (void)rwant_mutable_root(fr, root_var_name(target->left), line, "assign to an element of");
     Value base = eval_expr(target->left, fr);
     Value iv = eval_expr(target->right, fr);
