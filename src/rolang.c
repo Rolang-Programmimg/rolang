@@ -7308,7 +7308,12 @@ static int64_t wrap_int_width(int64_t x, IntWidth w, int is_unsigned) {
     }
 }
 
-static Value val_int_typed(int64_t x, IntWidth w, int is_unsigned) {
+static inline Value val_int_typed(int64_t x, IntWidth w, int is_unsigned) {
+    if (w == IW_64) {
+        Value v = val_int(x);
+        v.is_unsigned = is_unsigned;
+        return v;
+    }
     Value v = val_int(wrap_int_width(x, w, is_unsigned));
     v.width = w;
     v.is_unsigned = is_unsigned;
@@ -7430,6 +7435,9 @@ static void json_write_file(const char *path, const char *text);
 
 static void val_release(Value *v) {
     if (!v) return;
+    if (v->type == VT_INT || v->type == VT_FLOAT || v->type == VT_BOOL ||
+        v->type == VT_CHAR || v->type == VT_VOID)
+        return;
     switch (v->type) {
         case VT_STRING:
             free(v->s); v->s = NULL; break;
@@ -7502,8 +7510,11 @@ static FuncDef *instantiate_lambda_subst(FuncDef *tmpl, char **params, char **ar
 static Value convert_generic_closure(const Value *v, const char *type_name, int *handled);
 static FuncDef *find_function(const char *name);
 
-static Value val_clone(const Value *v) {
+static inline Value val_clone(const Value *v) {
     Value c = *v;
+    if (v->type == VT_INT || v->type == VT_FLOAT || v->type == VT_BOOL ||
+        v->type == VT_CHAR || v->type == VT_VOID)
+        return c;
     if (v->type == VT_STRING) c.s = xstrdup(v->s ? v->s : "");
     if (v->type == VT_OBJECT && v->obj) v->obj->refcount++;
     if (v->type == VT_ARRAY && v->arr) v->arr->refcount++;
@@ -7562,24 +7573,36 @@ static const char *val_type_name(ValType t) {
  * is_unsigned set. */
 static ValType type_enum_from_name(const char *name) {
     if (!name) return VT_VOID;
-    if (strcmp(name, "i8")==0 || strcmp(name,"i16")==0 || strcmp(name,"i32")==0 ||
-        strcmp(name,"i64")==0 || strcmp(name,"u8")==0 || strcmp(name,"u16")==0 ||
-        strcmp(name,"u32")==0 || strcmp(name,"u64")==0) return VT_INT;
-    if (strcmp(name, "f32")==0 || strcmp(name, "f64")==0) return VT_FLOAT;
-    if (strcmp(name, "bool")==0) return VT_BOOL;
-    if (strcmp(name, "string")==0 || strcmp(name, "code")==0) return VT_STRING;
-    if (strcmp(name, "hasher")==0) return VT_HASHER;
-    if (strcmp(name, "json")==0) return VT_JSON;
-    if (strcmp(name, "job")==0) return VT_JOB;
-    if (strcmp(name, "lock")==0) return VT_LOCK;
-    if (strcmp(name, "event")==0) return VT_EVENT;
-    if (strcmp(name, "semaphore")==0) return VT_SEM;
-    if (strcmp(name, "condition")==0) return VT_COND;
-    if (strcmp(name, "barrier")==0) return VT_BARRIER;
-    if (strcmp(name, "queue")==0) return VT_QUEUE;
-    if (strcmp(name, "shared")==0) return VT_SHARED;
-    if (strcmp(name, "char")==0) return VT_CHAR;
-    return VT_VOID;
+    switch (name[0]) {
+        case 'i': case 'u':
+            if (name[1] == '8' && name[2] == '\0')
+                return VT_INT;
+            if ((name[1] == '1' || name[1] == '3' || name[1] == '6') &&
+                name[2] >= '0' && name[2] <= '9' && name[3] == '\0')
+                return VT_INT;
+            return VT_VOID;
+        case 'f':
+            return (strcmp(name, "f32") == 0 || strcmp(name, "f64") == 0) ? VT_FLOAT : VT_VOID;
+        case 'b':
+            if (strcmp(name, "bool") == 0) return VT_BOOL;
+            return strcmp(name, "barrier") == 0 ? VT_BARRIER : VT_VOID;
+        case 's':
+            if (strcmp(name, "string") == 0 || strcmp(name, "code") == 0) return VT_STRING;
+            if (strcmp(name, "semaphore") == 0) return VT_SEM;
+            return strcmp(name, "shared") == 0 ? VT_SHARED : VT_VOID;
+        case 'c':
+            if (strcmp(name, "code") == 0) return VT_STRING;
+            if (strcmp(name, "char") == 0) return VT_CHAR;
+            return strcmp(name, "condition") == 0 ? VT_COND : VT_VOID;
+        case 'h': return strcmp(name, "hasher") == 0 ? VT_HASHER : VT_VOID;
+        case 'j':
+            if (strcmp(name, "json") == 0) return VT_JSON;
+            return strcmp(name, "job") == 0 ? VT_JOB : VT_VOID;
+        case 'l': return strcmp(name, "lock") == 0 ? VT_LOCK : VT_VOID;
+        case 'e': return strcmp(name, "event") == 0 ? VT_EVENT : VT_VOID;
+        case 'q': return strcmp(name, "queue") == 0 ? VT_QUEUE : VT_VOID;
+        default: return VT_VOID;
+    }
 }
 
 static IntWidth width_from_name(const char *name) {
@@ -7686,6 +7709,11 @@ static Value value_convert(const Value *v, const char *type_name, int line, cons
         free(want_val); free(want_kind);
         return make_err_result(k, msg);
     }
+    /* Fast path: scalar already of exactly the target type. */
+    if ((v->type == VT_INT || v->type == VT_FLOAT || v->type == VT_BOOL ||
+         v->type == VT_STRING || v->type == VT_CHAR || v->type == VT_VOID) &&
+        strcmp(type_name, val_width_name(v)) == 0)
+        return val_clone(v);
     /* JSON values convert dynamically to scalar/text targets, and
      * plain values convert to json (the json import). */
     if (v->type == VT_JSON &&
@@ -7890,6 +7918,29 @@ typedef struct Scope {
     struct Scope *parent;
 } Scope;
 
+/* Interned strings for binding names/types: declared once, then
+ * borrowed forever (never freed). Removes two mallocs per
+ * scope_declare call from every function invocation. */
+static const char *intern_str(const char *s) {
+    if (!s) return NULL;
+    static char **table = NULL;
+    static size_t mask = 0;
+    if (!table) {
+        mask = 8191;
+        table = xmalloc((mask + 1) * sizeof(char *));
+        memset(table, 0, (mask + 1) * sizeof(char *));
+    }
+    size_t h = 5381;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) h = h * 33 + *p;
+    size_t i = h & mask;
+    while (table[i]) {
+        if (strcmp(table[i], s) == 0) return table[i];
+        i = (i + 1) & mask;
+    }
+    table[i] = xstrdup(s);
+    return table[i];
+}
+
 static Scope *scope_new(Scope *parent) {
     Scope *s = xmalloc(sizeof(Scope));
     memset(s, 0, sizeof(Scope));
@@ -7900,8 +7951,7 @@ static Scope *scope_new(Scope *parent) {
 static void scope_free(Scope *s) {
     if (!s) return;
     for (int i = 0; i < s->count; i++) {
-        free(s->binds[i].name);
-        free(s->binds[i].decl_type);
+        /* name/decl_type are interned (never freed). */
         val_free(&s->binds[i].val);
     }
     free(s->binds);
@@ -7911,7 +7961,7 @@ static void scope_free(Scope *s) {
 static Binding *scope_find_local(Scope *s, const char *name) {
     if (!s) return NULL;
     for (int i = 0; i < s->count; i++)
-        if (strcmp(s->binds[i].name, name) == 0) return &s->binds[i];
+        if (s->binds[i].name == name || strcmp(s->binds[i].name, name) == 0) return &s->binds[i];
     return NULL;
 }
 
@@ -7925,8 +7975,7 @@ static void scope_declare(Scope *s, const char *name, const Value *val,
         old->val = val_clone(val);
         old->is_mutable = is_mutable;
         old->shared_cell = NULL;   /* redeclaration shadows any capture cell */
-        free(old->decl_type);
-        old->decl_type = decl_type ? xstrdup(decl_type) : NULL;
+        old->decl_type = intern_str(decl_type);
         return;
     }
     if (s->count >= s->cap) {
@@ -7934,11 +7983,11 @@ static void scope_declare(Scope *s, const char *name, const Value *val,
         s->binds = xrealloc(s->binds, (size_t)s->cap * sizeof(Binding));
     }
     Binding *b = &s->binds[s->count++];
-    b->name = xstrdup(name);
+    b->name = (char *)intern_str(name);
     b->val = val_clone(val);
     b->is_mutable = is_mutable;
     b->shared_cell = NULL;
-    b->decl_type = decl_type ? xstrdup(decl_type) : NULL;
+    b->decl_type = (char *)intern_str(decl_type);
 }
 
 typedef struct {
@@ -8203,6 +8252,11 @@ static Value apply_binary(TokType op, Value lv, Value rv, int line) {
             return apply_binary(op, other, conv, line);
         }
     }
+    /* Numeric fast gate: int/float/char operands skip the
+     * string/bool/object guards below entirely. */
+    if ((lv.type == VT_INT || lv.type == VT_FLOAT || lv.type == VT_CHAR) &&
+        (rv.type == VT_INT || rv.type == VT_FLOAT || rv.type == VT_CHAR))
+        goto numeric_path;
     /* String concatenation and comparison. */
     if (lv.type == VT_STRING || rv.type == VT_STRING) {
         if (op == T_PLUS && lv.type == VT_STRING && rv.type == VT_STRING) {
@@ -8274,6 +8328,7 @@ static Value apply_binary(TokType op, Value lv, Value rv, int line) {
         fail_at(line, "operator cannot be used on %s and %s values",
                 val_type_name(lv.type), val_type_name(rv.type));
 
+    numeric_path:
     /* Numeric promotion (mirrors the checker): floats win (f32 only
      * if both are f32), else the wider integer type wins. */
     int both_int = (lv.type != VT_FLOAT && rv.type != VT_FLOAT);
