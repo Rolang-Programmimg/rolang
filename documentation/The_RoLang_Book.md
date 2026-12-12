@@ -1300,6 +1300,7 @@ Every program in [`../examples/`](../examples), with the one-line purpose from i
 | [`examples/megaproject/report.ro`](../examples/megaproject/report.ro) | report.ro -- helper module for the megaproject (see main.ro) |
 | [`examples/modules.ro`](../examples/modules.ro) | modules.ro -- multi-file programs with `rolang::import::<./path>` |
 | [`examples/modules_lib.ro`](../examples/modules_lib.ro) | modules_lib.ro -- a module imported by modules.ro |
+| [`examples/port_scanner.ro`](../examples/port_scanner.ro) | port_scanner.ro -- simple TCP port scanner |
 | [`examples/raspberrypi.ro`](../examples/raspberrypi.ro) | raspberrypi.ro -- GPIO, camera and display on a Raspberry Pi, in English |
 | [`examples/sentinel.ro`](../examples/sentinel.ro) | sentinel.ro -- SENTINEL//NET network integrity monitor, in RoLang 1.0 |
 | [`examples/showcase.ro`](../examples/showcase.ro) | showcase.ro -- everything RoLang can do so far, in one program |
@@ -4430,6 +4431,36 @@ pub build-> greeting(name: string) -> string {
 pub build-> add_to_counter(by: i64) -> i64 {
     counter += by;
     return counter;
+  }
+}
+```
+</details>
+
+<details><summary><code>examples/port_scanner.ro</code> — port_scanner.ro -- simple TCP port scanner</summary>
+
+```ro
+// port_scanner.ro -- simple TCP port scanner.
+// Scans ports 1..1024 on a host (default 127.0.0.1, or the first
+// command-line argument) and prints every open port.
+// Run: rolang run examples/port_scanner.ro [host]
+rolang::import::<quickprt>
+rolang::import::<socket>
+rolang::import::<systemproc>
+
+stack->main() {
+    let host := "127.0.0.1";
+    arguments as args;
+    if args.len > 0 {
+        host = args[0];
+      }
+    }
+    prt_("scanning {} ports 1..1024 ...", host);
+    scan host 1..1024 as open_ports;
+    for p in open_ports {
+        prt_("open: {}:{}", host, p);
+      }
+    }
+    prt_("done: {} open port(s) found", open_ports.len);
   }
 }
 ```
