@@ -1541,6 +1541,12 @@ static char *em_infer_call_type(Expr *e) {
         strcmp(e->name, "wifi_hotspot_active") == 0 || strcmp(e->name, "set_bluetooth_discoverable") == 0) return xstrdup("bool");
     if (strcmp(e->name, "bluetooth_name") == 0) return xstrdup("string");
     if (strcmp(e->name, "hostname") == 0) return xstrdup("string");
+    if (is_regex_builtin(e->name))
+        return xstrdup(strcmp(e->name, "regex_match") == 0 ? "bool" : "[string]");
+    if (is_uuid_builtin(e->name)) return xstrdup("string");
+    if (is_compress_builtin(e->name)) return xstrdup("string");
+    if (is_http_builtin(e->name))
+        return xstrdup(strcmp(e->name, "http_status") == 0 ? "i64" : "string");
     if (is_io_builtin(e->name)) {
         if (strcmp(e->name, "readln") == 0) return xstrdup("string");
         if (strcmp(e->name, "file_exists") == 0) return xstrdup("bool");
@@ -4109,6 +4115,44 @@ static void em_expr_raw(Expr *e, const char *expected) {
             }
             if (strcmp(e->name, "hostname") == 0) {
                 fputs("ro_hostname()", g_em->out);
+                return;
+            }
+            if (is_uuid_builtin(e->name)) {
+                fputs("ro_make_uuid()", g_em->out);
+                return;
+            }
+            if (is_compress_builtin(e->name)) {
+                fprintf(g_em->out, "ro_%s(", e->name);
+                em_expr(e->args[0], "string");
+                fputc(')', g_em->out);
+                return;
+            }
+            if (is_http_builtin(e->name)) {
+                fprintf(g_em->out, "ro_%s(", e->name);
+                for (int i = 0; i < e->argc; i++) {
+                    if (i) fputs(", ", g_em->out);
+                    em_expr(e->args[i], "string");
+                }
+                fputc(')', g_em->out);
+                return;
+            }
+            if (is_regex_builtin(e->name)) {
+                if (strcmp(e->name, "regex_match") == 0) {
+                    fputs("ro_regex_match(", g_em->out);
+                    em_expr(e->args[0], "string");
+                    fputs(", ", g_em->out);
+                    em_expr(e->args[1], "string");
+                    fprintf(g_em->out, ", \"%s\", %d)", g_entry_path ? g_entry_path : "", e->line);
+                    return;
+                }
+                em_emit_struct_for("[string]");
+                int id = em_tmp();
+                fprintf(g_em->out, "({ struct RoStrList __l%d = ro_%s(", id, e->name);
+                em_expr(e->args[0], "string");
+                fputs(", ", g_em->out);
+                em_expr(e->args[1], "string");
+                fprintf(g_em->out, ", \"%s\", %d); struct Arr_string *__a%d = xmalloc(sizeof(struct Arr_string)); __a%d->count = __l%d.count; __a%d->cap = __l%d.count; __a%d->refcount = 1; __a%d->elems = __l%d.items; __a%d; })",
+                        g_entry_path ? g_entry_path : "", e->line, id, id, id, id, id, id, id, id, id);
                 return;
             }
             if (is_io_builtin(e->name)) {
@@ -13401,11 +13445,349 @@ static const char EM_FLIP_PRELUDE[] =
 "}\n"
 ;
 
+static const char EM_REGEX_PRELUDE[] =
+"/* Regex import (POSIX <regex.h> ERE). Dies mirror the interpreter. */\n"
+"#include <regex.h>\n"
+"typedef struct RoStrList { char **items; int64_t count; } RoStrList;\n"
+"static _Noreturn void ro_regex_die(const char *kind, const char *msg) {\n"
+"    int code = strcmp(kind, \"parse\") == 0 ? 6 : 10;\n"
+"    fprintf(stderr, \"error[%s]: %s\\n\", kind, msg);\n"
+"    exit(code);\n"
+"}\n"
+"static void ro_regex_compile_or_die(regex_t *re, const char *pat) {\n"
+"    int rc = regcomp(re, pat, REG_EXTENDED);\n"
+"    if (rc != 0) {\n"
+"        char buf[256];\n"
+"        regerror(rc, re, buf, sizeof buf);\n"
+"        char msg[640];\n"
+"        snprintf(msg, sizeof msg, \"invalid regular expression '%s': %s\", pat, buf);\n"
+"        ro_regex_die(\"parse\", msg);\n"
+"    }\n"
+"}\n"
+"static _Bool ro_regex_match(const char *text, const char *pat, const char *file, int line) {\n"
+"    (void)file; (void)line;\n"
+"    regex_t re;\n"
+"    ro_regex_compile_or_die(&re, pat);\n"
+"    int m = regexec(&re, text, 0, NULL, 0) == 0;\n"
+"    regfree(&re);\n"
+"    return m;\n"
+"}\n"
+"static RoStrList ro_strlist_push(RoStrList *l, int64_t *cap, char *boxed) {\n"
+"    if (l->count >= *cap) {\n"
+"        *cap = *cap ? *cap * 2 : 8;\n"
+"        l->items = xrealloc(l->items, sizeof(char *) * (size_t)*cap);\n"
+"    }\n"
+"    l->items[l->count++] = boxed;\n"
+"    return *l;\n"
+"}\n"
+"static RoStrList ro_regex_find(const char *text, const char *pat, const char *file, int line) {\n"
+"    (void)file; (void)line;\n"
+"    regex_t re;\n"
+"    ro_regex_compile_or_die(&re, pat);\n"
+"    RoStrList l; l.items = NULL; l.count = 0;\n"
+"    int64_t cap = 0;\n"
+"    const char *p = text;\n"
+"    for (;;) {\n"
+"        regmatch_t m[1];\n"
+"        if (regexec(&re, p, 1, m, 0) != 0) break;\n"
+"        size_t len = (size_t)(m[0].rm_eo - m[0].rm_so);\n"
+"        char *part = xmalloc(len + 1);\n"
+"        memcpy(part, p + m[0].rm_so, len); part[len] = 0;\n"
+"        ro_strlist_push(&l, &cap, ro_str_box_take(part));\n"
+"        if (m[0].rm_eo > m[0].rm_so) p += m[0].rm_eo;\n"
+"        else { if (*p == '\\0') break; p++; }\n"
+"    }\n"
+"    regfree(&re);\n"
+"    return l;\n"
+"}\n"
+"static RoStrList ro_regex_groups(const char *text, const char *pat, const char *file, int line) {\n"
+"    (void)file; (void)line;\n"
+"    regex_t re;\n"
+"    ro_regex_compile_or_die(&re, pat);\n"
+"    RoStrList l; l.items = NULL; l.count = 0;\n"
+"    int64_t cap = 0;\n"
+"    size_t ngroups = re.re_nsub + 1;\n"
+"    if (ngroups > 16) ngroups = 16;\n"
+"    regmatch_t m[16];\n"
+"    if (regexec(&re, text, ngroups, m, 0) == 0) {\n"
+"        for (size_t i = 0; i < ngroups; i++) {\n"
+"            char *part;\n"
+"            if (m[i].rm_so < 0) { part = xmalloc(1); part[0] = 0; }\n"
+"            else {\n"
+"                size_t len = (size_t)(m[i].rm_eo - m[i].rm_so);\n"
+"                part = xmalloc(len + 1);\n"
+"                memcpy(part, text + m[i].rm_so, len); part[len] = 0;\n"
+"            }\n"
+"            ro_strlist_push(&l, &cap, ro_str_box_take(part));\n"
+"        }\n"
+"    }\n"
+"    regfree(&re);\n"
+"    return l;\n"
+"}\n"
+"\n";
+
+static const char EM_UUID_PRELUDE[] =
+"/* UUID import: random RFC 4122 version-4 UUIDs as text. */\n"
+"#include <time.h>\n"
+"static char *ro_make_uuid(void) {\n"
+"    unsigned char b[16];\n"
+"    int got = 0;\n"
+"    FILE *f = fopen(\"/dev/urandom\", \"rb\");\n"
+"    if (f) { got = fread(b, 1, 16, f) == 16; fclose(f); }\n"
+"    if (!got) {\n"
+"        static uint64_t ctr = 0;\n"
+"        uint64_t x = (uint64_t)time(NULL) * 2654435761ULL ^\n"
+"                     (uint64_t)(unsigned long)getpid() * 40503ULL ^\n"
+"                     (++ctr) * 0x9E3779B97F4A7C15ULL;\n"
+"        for (int i = 0; i < 16; i++) {\n"
+"            x ^= x << 13; x ^= x >> 7; x ^= x << 17;\n"
+"            b[i] = (unsigned char)(x >> 32);\n"
+"        }\n"
+"    }\n"
+"    b[6] = (unsigned char)((b[6] & 0x0f) | 0x40);\n"
+"    b[8] = (unsigned char)((b[8] & 0x3f) | 0x80);\n"
+"    char *buf = xmalloc(40);\n"
+"    snprintf(buf, 40, \"%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x\",\n"
+"             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],\n"
+"             b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);\n"
+"    return ro_str_box_take(buf);\n"
+"}\n"
+"\n";
+
+static const char EM_COMPRESS_PRELUDE[] =
+"/* Compress import (zlib via dlopen; base64-wrapped text). */\n"
+"#include <dlfcn.h>\n"
+"static _Noreturn void ro_comp_die(const char *kind, const char *msg) {\n"
+"    int code = strcmp(kind, \"parse\") == 0 ? 6 : 10;\n"
+"    fprintf(stderr, \"error[%s]: %s\\n\", kind, msg);\n"
+"    exit(code);\n"
+"}\n"
+"typedef struct {\n"
+"    void *handle;\n"
+"    unsigned long (*bound)(unsigned long);\n"
+"    int (*gz_compress2)(unsigned char *, unsigned long *, const unsigned char *, unsigned long, int);\n"
+"    int (*gz_uncompress)(unsigned char *, unsigned long *, const unsigned char *, unsigned long);\n"
+"} RoCompApi;\n"
+"static RoCompApi ro_comp;\n"
+"static int ro_comp_tried;\n"
+"static void ro_comp_load(void) {\n"
+"    if (ro_comp_tried) return;\n"
+"    ro_comp_tried = 1;\n"
+"    static const char *cands[] = {\n"
+"        \"libz.so.1\", \"libz.so\", \"zlib1.dll\", \"zlib.dll\",\n"
+"        \"libz.dylib\", \"/opt/homebrew/lib/libz.dylib\", \"/usr/local/lib/libz.dylib\", NULL\n"
+"    };\n"
+"    for (int i = 0; cands[i] && !ro_comp.handle; i++)\n"
+"        ro_comp.handle = dlopen(cands[i], RTLD_NOW);\n"
+"    if (!ro_comp.handle) return;\n"
+"    ro_comp.bound = (unsigned long (*)(unsigned long))dlsym(ro_comp.handle, \"compressBound\");\n"
+"    ro_comp.gz_compress2 = (int (*)(unsigned char *, unsigned long *, const unsigned char *, unsigned long, int))dlsym(ro_comp.handle, \"compress2\");\n"
+"    ro_comp.gz_uncompress = (int (*)(unsigned char *, unsigned long *, const unsigned char *, unsigned long))dlsym(ro_comp.handle, \"uncompress\");\n"
+"    if (!ro_comp.bound || !ro_comp.gz_compress2 || !ro_comp.gz_uncompress) ro_comp.handle = NULL;\n"
+"}\n"
+"static const char ro_b64_alpha[] = \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/\";\n"
+"static char *ro_b64_encode(const unsigned char *in, size_t len) {\n"
+"    size_t oplen = ((len + 2) / 3) * 4;\n"
+"    char *out = xmalloc(oplen + 1);\n"
+"    size_t o = 0;\n"
+"    for (size_t i = 0; i < len; i += 3) {\n"
+"        size_t rem = len - i;\n"
+"        unsigned v = (unsigned)in[i] << 16 | (rem > 1 ? (unsigned)in[i + 1] << 8 : 0) | (rem > 2 ? (unsigned)in[i + 2] : 0);\n"
+"        out[o++] = ro_b64_alpha[(v >> 18) & 63];\n"
+"        out[o++] = ro_b64_alpha[(v >> 12) & 63];\n"
+"        out[o++] = rem > 1 ? ro_b64_alpha[(v >> 6) & 63] : '=';\n"
+"        out[o++] = rem > 2 ? ro_b64_alpha[v & 63] : '=';\n"
+"    }\n"
+"    out[o] = '\\0';\n"
+"    return out;\n"
+"}\n"
+"static int ro_b64_val(int c) {\n"
+"    if (c >= 'A' && c <= 'Z') return c - 'A';\n"
+"    if (c >= 'a' && c <= 'z') return c - 'a' + 26;\n"
+"    if (c >= '0' && c <= '9') return c - '0' + 52;\n"
+"    if (c == '+') return 62;\n"
+"    if (c == '/') return 63;\n"
+"    return -1;\n"
+"}\n"
+"static unsigned char *ro_b64_decode(const char *s, size_t *out_len, int *ok) {\n"
+"    *ok = 0;\n"
+"    size_t len = strlen(s);\n"
+"    if (len % 4 != 0) return NULL;\n"
+"    size_t pad = 0;\n"
+"    if (len >= 1 && s[len - 1] == '=') pad++;\n"
+"    if (len >= 2 && s[len - 2] == '=') pad++;\n"
+"    unsigned char *out = xmalloc((len / 4) * 3 + 1);\n"
+"    size_t o = 0;\n"
+"    for (size_t i = 0; i < len; i += 4) {\n"
+"        int v[4];\n"
+"        for (int j = 0; j < 4; j++) {\n"
+"            char c = s[i + j];\n"
+"            if (c == '=') v[j] = 0;\n"
+"            else {\n"
+"                v[j] = ro_b64_val((unsigned char)c);\n"
+"                if (v[j] < 0) { free(out); return NULL; }\n"
+"            }\n"
+"        }\n"
+"        unsigned triple = (unsigned)(v[0] << 18 | v[1] << 12 | v[2] << 6 | v[3]);\n"
+"        out[o++] = (unsigned char)(triple >> 16);\n"
+"        out[o++] = (unsigned char)(triple >> 8);\n"
+"        out[o++] = (unsigned char)triple;\n"
+"    }\n"
+"    o -= pad;\n"
+"    *out_len = o;\n"
+"    *ok = 1;\n"
+"    return out;\n"
+"}\n"
+"static char *ro_compressed(const char *input) {\n"
+"    ro_comp_load();\n"
+"    if (!ro_comp.handle) ro_comp_die(\"state\", \"could not load libz\");\n"
+"    unsigned long inlen = (unsigned long)strlen(input);\n"
+"    unsigned long bound = ro_comp.bound(inlen);\n"
+"    unsigned char *dest = xmalloc(bound ? bound : 1);\n"
+"    unsigned long destlen = bound;\n"
+"    int rc = ro_comp.gz_compress2(dest, &destlen, (const unsigned char *)input, inlen, -1);\n"
+"    if (rc != 0) { free(dest); ro_comp_die(\"state\", \"compression failed\"); }\n"
+"    char *enc = ro_b64_encode(dest, destlen);\n"
+"    free(dest);\n"
+"    return ro_str_box_take(enc);\n"
+"}\n"
+"static char *ro_decompressed(const char *input) {\n"
+"    ro_comp_load();\n"
+"    if (!ro_comp.handle) ro_comp_die(\"state\", \"could not load libz\");\n"
+"    size_t inlen = 0;\n"
+"    int ok = 0;\n"
+"    unsigned char *raw = ro_b64_decode(input, &inlen, &ok);\n"
+"    if (!ok) ro_comp_die(\"parse\", \"invalid base64 data\");\n"
+"    size_t cap = inlen * 4 > 65536 ? inlen * 4 : 65536;\n"
+"    unsigned char *out = NULL;\n"
+"    unsigned long outlen = 0;\n"
+"    int rc = -5;\n"
+"    while (cap <= (size_t)64 * 1024 * 1024) {\n"
+"        out = xrealloc(out, cap);\n"
+"        outlen = (unsigned long)cap;\n"
+"        rc = ro_comp.gz_uncompress(out, &outlen, raw, (unsigned long)inlen);\n"
+"        if (rc == -5) { cap *= 2; continue; }\n"
+"        break;\n"
+"    }\n"
+"    free(raw);\n"
+"    if (rc != 0 || !out) { free(out); ro_comp_die(\"parse\", \"corrupt compressed data\"); }\n"
+"    char *txt = xmalloc((size_t)outlen + 1);\n"
+"    memcpy(txt, out, outlen);\n"
+"    txt[outlen] = 0;\n"
+"    free(out);\n"
+"    return ro_str_box_take(txt);\n"
+"}\n"
+"\n";
+
+static const char EM_HTTP_PRELUDE[] =
+"/* HTTP import (libcurl via dlopen). Dies mirror the interpreter. */\n"
+"#include <dlfcn.h>\n"
+"static _Noreturn void ro_http_die(const char *kind, const char *msg) {\n"
+"    int code = strcmp(kind, \"network\") == 0 ? 8 : 10;\n"
+"    fprintf(stderr, \"error[%s]: %s\\n\", kind, msg);\n"
+"    exit(code);\n"
+"}\n"
+"typedef struct {\n"
+"    void *handle;\n"
+"    void *(*easy_init)(void);\n"
+"    int (*easy_setopt)(void *, int, ...);\n"
+"    int (*easy_perform)(void *);\n"
+"    int (*easy_getinfo)(void *, int, ...);\n"
+"    void (*easy_cleanup)(void *);\n"
+"} RoHttpApi;\n"
+"static RoHttpApi ro_http;\n"
+"static int ro_http_tried;\n"
+"static void ro_http_load(void) {\n"
+"    if (ro_http_tried) return;\n"
+"    ro_http_tried = 1;\n"
+"    static const char *cands[] = {\n"
+"        \"libcurl.so.4\", \"libcurl.so\", \"libcurl.dll\", \"curl.dll\",\n"
+"        \"/opt/homebrew/lib/libcurl.dylib\", \"/usr/local/lib/libcurl.dylib\", \"libcurl.dylib\", NULL\n"
+"    };\n"
+"    for (int i = 0; cands[i] && !ro_http.handle; i++)\n"
+"        ro_http.handle = dlopen(cands[i], RTLD_NOW);\n"
+"    if (!ro_http.handle) return;\n"
+"    ro_http.easy_init = (void *(*)(void))dlsym(ro_http.handle, \"curl_easy_init\");\n"
+"    ro_http.easy_setopt = (int (*)(void *, int, ...))dlsym(ro_http.handle, \"curl_easy_setopt\");\n"
+"    ro_http.easy_perform = (int (*)(void *))dlsym(ro_http.handle, \"curl_easy_perform\");\n"
+"    ro_http.easy_getinfo = (int (*)(void *, int, ...))dlsym(ro_http.handle, \"curl_easy_getinfo\");\n"
+"    ro_http.easy_cleanup = (void (*)(void *))dlsym(ro_http.handle, \"curl_easy_cleanup\");\n"
+"    if (!ro_http.easy_init || !ro_http.easy_setopt || !ro_http.easy_perform || !ro_http.easy_getinfo || !ro_http.easy_cleanup)\n"
+"        ro_http.handle = NULL;\n"
+"}\n"
+"static size_t ro_http_write_cb(void *ptr, size_t size, size_t nmemb, void *ud) {\n"
+"    StrBuf *sb = (StrBuf *)ud;\n"
+"    size_t total = size * nmemb;\n"
+"    const char *p = (const char *)ptr;\n"
+"    for (size_t i = 0; i < total; i++) sb_putc(sb, p[i]);\n"
+"    return total;\n"
+"}\n"
+"#define RO_CURLOPT_URL 10002\n"
+"#define RO_CURLOPT_WRITEDATA 10001\n"
+"#define RO_CURLOPT_WRITEFUNCTION 20011\n"
+"#define RO_CURLOPT_ERRORBUFFER 10010\n"
+"#define RO_CURLOPT_FOLLOWLOCATION 52\n"
+"#define RO_CURLOPT_TIMEOUT 13\n"
+"#define RO_CURLOPT_POST 47\n"
+"#define RO_CURLOPT_POSTFIELDS 10015\n"
+"#define RO_CURLINFO_RESPONSE_CODE 2097154\n"
+"static long ro_http_fetch(const char *url, const char *post_data, StrBuf *body) {\n"
+"    ro_http_load();\n"
+"    if (!ro_http.handle) ro_http_die(\"state\", \"could not load libcurl\");\n"
+"    void *h = ro_http.easy_init();\n"
+"    if (!h) ro_http_die(\"state\", \"curl_easy_init failed\");\n"
+"    char errbuf[256];\n"
+"    errbuf[0] = 0;\n"
+"    ro_http.easy_setopt(h, RO_CURLOPT_URL, url);\n"
+"    ro_http.easy_setopt(h, RO_CURLOPT_WRITEFUNCTION, ro_http_write_cb);\n"
+"    ro_http.easy_setopt(h, RO_CURLOPT_WRITEDATA, body);\n"
+"    ro_http.easy_setopt(h, RO_CURLOPT_ERRORBUFFER, errbuf);\n"
+"    ro_http.easy_setopt(h, RO_CURLOPT_FOLLOWLOCATION, 1L);\n"
+"    ro_http.easy_setopt(h, RO_CURLOPT_TIMEOUT, 30L);\n"
+"    if (post_data) {\n"
+"        ro_http.easy_setopt(h, RO_CURLOPT_POST, 1L);\n"
+"        ro_http.easy_setopt(h, RO_CURLOPT_POSTFIELDS, post_data);\n"
+"    }\n"
+"    int rc = ro_http.easy_perform(h);\n"
+"    long code = 0;\n"
+"    if (rc == 0) ro_http.easy_getinfo(h, RO_CURLINFO_RESPONSE_CODE, &code);\n"
+"    ro_http.easy_cleanup(h);\n"
+"    if (rc != 0) {\n"
+"        char msg[640];\n"
+"        snprintf(msg, sizeof msg, \"http request to '%s' failed: %s\", url, errbuf[0] ? errbuf : \"connection error\");\n"
+"        ro_http_die(\"network\", msg);\n"
+"    }\n"
+"    return code;\n"
+"}\n"
+"static char *ro_http_get(const char *url) {\n"
+"    StrBuf body = {0};\n"
+"    ro_http_fetch(url, NULL, &body);\n"
+"    if (!body.buf) sb_puts(&body, \"\");\n"
+"    return ro_str_box_take(body.buf);\n"
+"}\n"
+"static char *ro_http_post(const char *url, const char *data) {\n"
+"    StrBuf body = {0};\n"
+"    ro_http_fetch(url, data, &body);\n"
+"    if (!body.buf) sb_puts(&body, \"\");\n"
+"    return ro_str_box_take(body.buf);\n"
+"}\n"
+"static int64_t ro_http_status(const char *url) {\n"
+"    StrBuf body = {0};\n"
+"    long code = ro_http_fetch(url, NULL, &body);\n"
+"    if (body.buf) free(body.buf);\n"
+"    return (int64_t)code;\n"
+"}\n"
+"\n";
+
 static void em_prelude(void) {
     FILE *prev = em_switch(g_em->f_prelude);
     fputs(EM_PRELUDE_HEAD, g_em->out);
     if (g_em->prog && g_em->prog->imported_gui) fputs(EM_GUI_PRELUDE, g_em->out);
     if (g_em->prog && g_em->prog->imported_socket) fputs(EM_SOCK_PRELUDE, g_em->out);
+    if (g_em->prog && g_em->prog->imported_regex) fputs(EM_REGEX_PRELUDE, g_em->out);
+    if (g_em->prog && g_em->prog->imported_uuid) fputs(EM_UUID_PRELUDE, g_em->out);
+    if (g_em->prog && g_em->prog->imported_compress) fputs(EM_COMPRESS_PRELUDE, g_em->out);
+    if (g_em->prog && g_em->prog->imported_http) fputs(EM_HTTP_PRELUDE, g_em->out);
     if (g_em->prog && (g_em->prog->imported_esp32 || g_em->prog->imported_flipper || g_em->prog->imported_arduino || g_em->prog->imported_raspberrypi)) fputs(EM_ESP_PRELUDE, g_em->out);
     if (g_em->prog && g_em->prog->imported_filesys) fputs(EM_FILESYS_PRELUDE, g_em->out);
     if (g_em->prog && g_em->prog->imported_ai) fputs(EM_AI_PRELUDE, g_em->out);

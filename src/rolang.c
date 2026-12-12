@@ -89,6 +89,7 @@
 #include <stdio_ext.h>
 #endif
 #endif
+#include <regex.h>
 
 #ifdef _WIN32
 #define close closesocket
@@ -1459,6 +1460,7 @@ struct Program {
     int imported_time;
     int imported_wifi;
     int imported_blues;
+    int imported_regex, imported_compress, imported_http, imported_uuid;
     int imported_flipper;
     /* Module support: `rolang::import::<./path>` requests, kept in
      * encounter order for the loader (which resolves them recursively).
@@ -2239,6 +2241,20 @@ static const char *error_kind_list(void) {
 }
 
 /* The io import's builtins (all plain function-call shaped). */
+static int is_regex_builtin(const char *name) {
+    return strcmp(name, "regex_match") == 0 || strcmp(name, "regex_find") == 0 ||
+           strcmp(name, "regex_groups") == 0;
+}
+static int is_compress_builtin(const char *name) {
+    return strcmp(name, "compressed") == 0 || strcmp(name, "decompressed") == 0;
+}
+static int is_http_builtin(const char *name) {
+    return strcmp(name, "http_get") == 0 || strcmp(name, "http_post") == 0 ||
+           strcmp(name, "http_status") == 0;
+}
+static int is_uuid_builtin(const char *name) {
+    return strcmp(name, "make_uuid") == 0;
+}
 static int is_io_builtin(const char *name) {
     return strcmp(name, "readln") == 0 || strcmp(name, "read_file") == 0 ||
            strcmp(name, "write_file") == 0 || strcmp(name, "file_exists") == 0 ||
@@ -2250,7 +2266,8 @@ static int is_io_builtin(const char *name) {
  * called as ok(...), so `let ok: bool = true;` still works.) */
 static int is_reserved_print_name(const char *name) {
     return is_print_builtin(name) || error_print_kind(name) != NULL ||
-           is_io_builtin(name) || strncmp(name, "err_", 4) == 0 ||
+           is_io_builtin(name) || is_regex_builtin(name) || is_compress_builtin(name) ||
+           is_http_builtin(name) || is_uuid_builtin(name) || strncmp(name, "err_", 4) == 0 ||
            strcmp(name, "chr") == 0 || strcmp(name, "ord") == 0;
 }
 
@@ -6644,8 +6661,10 @@ static void parse_import(Parser *p, Program *prog) {
         strcmp(what->text, "systemproc") != 0 && strcmp(what->text, "hashit") != 0 &&
         strcmp(what->text, "json") != 0 && strcmp(what->text, "time") != 0 &&
         strcmp(what->text, "wifi") != 0 && strcmp(what->text, "blues") != 0 &&
+        strcmp(what->text, "regex") != 0 && strcmp(what->text, "compress") != 0 &&
+        strcmp(what->text, "http") != 0 && strcmp(what->text, "uuid") != 0 &&
         !(strcmp(what->text, "thread") == 0 && peek(p)->type == T_SLASH))
-        fail_at(what->line, "unknown import '%s': RoLang has seventeen imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi and blues "
+        fail_at(what->line, "unknown import '%s': RoLang has twenty-one imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi, blues, regex, compress, http and uuid "
                             "(write: rolang::import::<quickprt>, rolang::import::<errors>, "
                             "rolang::import::<io>, rolang::import::<linux>, "
                             "rolang::import::<CLI>, rolang::import::<GUI>, "
@@ -6653,8 +6672,10 @@ static void parse_import(Parser *p, Program *prog) {
                             "rolang::import::<ai>, rolang::import::<sql>, "
                             "rolang::import::<systemproc>, rolang::import::<hashit>, "
                             "rolang::import::<json>, rolang::import::<thread/multiproc/asyncio>, "
-                            "rolang::import::<time>, rolang::import::<wifi> and/or "
-                            "rolang::import::<blues>)", what->text);
+                            "rolang::import::<time>, rolang::import::<wifi>, "
+                            "rolang::import::<blues>, rolang::import::<regex>, "
+                            "rolang::import::<compress>, rolang::import::<http> and/or "
+                            "rolang::import::<uuid>)", what->text);
     expect(p, T_GT, "'>' after the import name");
     (void)start;
     if (strcmp(what->text, "quickprt") == 0) prog->imported_quickprt = 1;
@@ -6676,6 +6697,10 @@ static void parse_import(Parser *p, Program *prog) {
     else if (strcmp(what->text, "time") == 0) prog->imported_time = 1;
     else if (strcmp(what->text, "wifi") == 0) prog->imported_wifi = 1;
     else if (strcmp(what->text, "blues") == 0) prog->imported_blues = 1;
+    else if (strcmp(what->text, "regex") == 0) prog->imported_regex = 1;
+    else if (strcmp(what->text, "compress") == 0) prog->imported_compress = 1;
+    else if (strcmp(what->text, "http") == 0) prog->imported_http = 1;
+    else if (strcmp(what->text, "uuid") == 0) prog->imported_uuid = 1;
     else prog->imported_io = 1;
     match(p, T_SEMI); /* semicolon optional here */
 }
@@ -9966,6 +9991,403 @@ static Value eval_io_call(Expr *e, Frame *fr) {
  * ex_cmd / ex_lang / ex_cmd_&_lang: fork+execvp with inherited stdio.
  * Exit codes: WEXITSTATUS, 128+signal, 127 on spawn failure. The
  * generated-C runtime in emit.c implements the identical logic. */
+
+/* ---- regex import (POSIX ERE via <regex.h>) ----------------------- */
+static _Noreturn void regex_die(const char *kind, const char *msg) {
+    int code = strcmp(kind, "parse") == 0 ? 6 : 10;
+    fprintf(stderr, "error[%s]: %s\n", kind, msg);
+    exit(code);
+}
+
+static void regex_compile_or_die(regex_t *re, const char *pat) {
+    int rc = regcomp(re, pat, REG_EXTENDED);
+    if (rc != 0) {
+        char buf[256];
+        regerror(rc, re, buf, sizeof buf);
+        char msg[640];
+        snprintf(msg, sizeof msg, "invalid regular expression '%s': %s", pat, buf);
+        regex_die("parse", msg);
+    }
+}
+
+static ArrObj *arr_new_string_list(void) {
+    ArrObj *a = xmalloc(sizeof(ArrObj));
+    a->count = 0; a->cap = 0; a->refcount = 1;
+    g_live_arrays++;
+    a->elems = NULL;
+    return a;
+}
+
+static void arr_push_string(ArrObj *a, char *s_owned) {
+    if (a->count >= a->cap) {
+        a->cap = a->cap ? a->cap * 2 : 8;
+        a->elems = xrealloc(a->elems, sizeof(Value) * (size_t)a->cap);
+    }
+    a->elems[a->count++] = val_string_take(s_owned);
+}
+
+static Value eval_regex_call(Expr *e, Frame *fr) {
+    const char *name = e->name;
+    int line = e->line;
+    io_check_argc(name, e->argc, 2, line);
+    Value ta = eval_expr(e->args[0], fr);
+    char *text = xstrdup(io_string_arg(&ta, name, line));
+    val_free(&ta);
+    Value pa = eval_expr(e->args[1], fr);
+    char *pat = xstrdup(io_string_arg(&pa, name, line));
+    val_free(&pa);
+    regex_t re;
+    regex_compile_or_die(&re, pat);
+    Value result;
+    if (strcmp(name, "regex_match") == 0) {
+        int m = regexec(&re, text, 0, NULL, 0) == 0;
+        regfree(&re);
+        result = val_bool(m);
+    } else if (strcmp(name, "regex_find") == 0) {
+        ArrObj *arr = arr_new_string_list();
+        const char *p = text;
+        for (;;) {
+            regmatch_t m[1];
+            if (regexec(&re, p, 1, m, 0) != 0) break;
+            size_t len = (size_t)(m[0].rm_eo - m[0].rm_so);
+            arr_push_string(arr, xstrndup(p + m[0].rm_so, len));
+            if (m[0].rm_eo > m[0].rm_so) {
+                p += m[0].rm_eo;
+            } else {
+                if (*p == '\0') break;
+                p++;
+            }
+        }
+        regfree(&re);
+        result = val_void();
+        result.type = VT_ARRAY;
+        result.arr = arr;
+    } else { /* regex_groups */
+        size_t ngroups = re.re_nsub + 1;
+        if (ngroups > 16) ngroups = 16;
+        regmatch_t m[16];
+        if (regexec(&re, text, (size_t)ngroups, m, 0) != 0) {
+            regfree(&re);
+            ArrObj *arr = arr_new_string_list();
+            result = val_void();
+            result.type = VT_ARRAY;
+            result.arr = arr;
+        } else {
+            ArrObj *arr = arr_new_string_list();
+            for (size_t i = 0; i < ngroups; i++) {
+                if (m[i].rm_so < 0)
+                    arr_push_string(arr, xstrdup(""));
+                else
+                    arr_push_string(arr, xstrndup(text + m[i].rm_so, (size_t)(m[i].rm_eo - m[i].rm_so)));
+            }
+            regfree(&re);
+            result = val_void();
+            result.type = VT_ARRAY;
+            result.arr = arr;
+        }
+    }
+    free(text);
+    free(pat);
+    return result;
+}
+
+/* ---- uuid import --------------------------------------------------- */
+static Value eval_uuid_call(Expr *e, Frame *fr) {
+    (void)fr;
+    io_check_argc("make_uuid", e->argc, 0, e->line);
+    unsigned char b[16];
+    int got = 0;
+    FILE *f = fopen("/dev/urandom", "rb");
+    if (f) {
+        got = fread(b, 1, 16, f) == 16;
+        fclose(f);
+    }
+    if (!got) {
+        static uint64_t ctr = 0;
+        uint64_t x = (uint64_t)time(NULL) * 2654435761ULL ^
+                     (uint64_t)(unsigned long)getpid() * 40503ULL ^
+                     (++ctr) * 0x9E3779B97F4A7C15ULL;
+        for (int i = 0; i < 16; i++) {
+            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+            b[i] = (unsigned char)(x >> 32);
+        }
+    }
+    b[6] = (unsigned char)((b[6] & 0x0f) | 0x40);
+    b[8] = (unsigned char)((b[8] & 0x3f) | 0x80);
+    char buf[40];
+    snprintf(buf, sizeof buf,
+             "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+             b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
+    return val_string_take(xstrdup(buf));
+}
+
+
+/* ---- compress import (zlib via dlopen; base64-wrapped text) ------- */
+static _Noreturn void comp_die(const char *kind, const char *msg) {
+    int code = strcmp(kind, "parse") == 0 ? 6 : 10;
+    fprintf(stderr, "error[%s]: %s\n", kind, msg);
+    exit(code);
+}
+
+typedef struct {
+    void *handle;
+    unsigned long (*bound)(unsigned long);
+    int (*gz_compress2)(unsigned char *, unsigned long *, const unsigned char *, unsigned long, int);
+    int (*gz_uncompress)(unsigned char *, unsigned long *, const unsigned char *, unsigned long);
+} CompApi;
+static CompApi g_comp;
+static int g_comp_tried;
+
+static void comp_load(void) {
+    if (g_comp_tried) return;
+    g_comp_tried = 1;
+    static const char *cands[] = {
+        "libz.so.1", "libz.so", "zlib1.dll", "zlib.dll",
+        "libz.dylib", "/opt/homebrew/lib/libz.dylib", "/usr/local/lib/libz.dylib", NULL
+    };
+    for (int i = 0; cands[i] && !g_comp.handle; i++)
+        g_comp.handle = dlopen(cands[i], RTLD_NOW);
+    if (!g_comp.handle) return;
+    g_comp.bound = (unsigned long (*)(unsigned long))dlsym(g_comp.handle, "compressBound");
+    g_comp.gz_compress2 = (int (*)(unsigned char *, unsigned long *, const unsigned char *, unsigned long, int))dlsym(g_comp.handle, "compress2");
+    g_comp.gz_uncompress = (int (*)(unsigned char *, unsigned long *, const unsigned char *, unsigned long))dlsym(g_comp.handle, "uncompress");
+    if (!g_comp.bound || !g_comp.gz_compress2 || !g_comp.gz_uncompress) {
+        g_comp.handle = NULL;
+    }
+}
+
+static const char b64_alpha[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static char *b64_encode(const unsigned char *in, size_t len) {
+    size_t oplen = ((len + 2) / 3) * 4;
+    char *out = xmalloc(oplen + 1);
+    size_t o = 0;
+    for (size_t i = 0; i < len; i += 3) {
+        size_t rem = len - i;
+        unsigned v = (unsigned)in[i] << 16 |
+                     (rem > 1 ? (unsigned)in[i + 1] << 8 : 0) |
+                     (rem > 2 ? (unsigned)in[i + 2] : 0);
+        out[o++] = b64_alpha[(v >> 18) & 63];
+        out[o++] = b64_alpha[(v >> 12) & 63];
+        out[o++] = rem > 1 ? b64_alpha[(v >> 6) & 63] : '=';
+        out[o++] = rem > 2 ? b64_alpha[v & 63] : '=';
+    }
+    out[o] = '\0';
+    return out;
+}
+
+static int b64_val(int c) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+static unsigned char *b64_decode(const char *s, size_t *out_len, int *ok) {
+    *ok = 0;
+    size_t len = strlen(s);
+    if (len % 4 != 0) return NULL;
+    size_t pad = 0;
+    if (len >= 1 && s[len - 1] == '=') pad++;
+    if (len >= 2 && s[len - 2] == '=') pad++;
+    unsigned char *out = xmalloc((len / 4) * 3 + 1);
+    size_t o = 0;
+    for (size_t i = 0; i < len; i += 4) {
+        int v[4];
+        for (int j = 0; j < 4; j++) {
+            char c = s[i + j];
+            if (c == '=') v[j] = 0;
+            else {
+                v[j] = b64_val((unsigned char)c);
+                if (v[j] < 0) { free(out); return NULL; }
+            }
+        }
+        unsigned triple = (unsigned)(v[0] << 18 | v[1] << 12 | v[2] << 6 | v[3]);
+        out[o++] = (unsigned char)(triple >> 16);
+        out[o++] = (unsigned char)(triple >> 8);
+        out[o++] = (unsigned char)triple;
+    }
+    o -= pad;
+    *out_len = o;
+    *ok = 1;
+    return out;
+}
+
+static Value eval_compress_call(Expr *e, Frame *fr) {
+    const char *name = e->name;
+    int line = e->line;
+    io_check_argc(name, e->argc, 1, line);
+    comp_load();
+    if (!g_comp.handle)
+        comp_die("state", "could not load libz");
+    Value a = eval_expr(e->args[0], fr);
+    char *input = xstrdup(io_string_arg(&a, name, line));
+    val_free(&a);
+    Value result;
+    if (strcmp(name, "compressed") == 0) {
+        unsigned long inlen = (unsigned long)strlen(input);
+        unsigned long bound = g_comp.bound(inlen);
+        unsigned char *dest = xmalloc(bound ? bound : 1);
+        unsigned long destlen = bound;
+        int rc = g_comp.gz_compress2(dest, &destlen, (const unsigned char *)input, inlen, -1);
+        free(input);
+        if (rc != 0) {
+            free(dest);
+            comp_die("state", "compression failed");
+        }
+        result = val_string_take(b64_encode(dest, destlen));
+        free(dest);
+        return result;
+    }
+    /* decompressed */
+    size_t inlen = 0;
+    int ok = 0;
+    unsigned char *raw = b64_decode(input, &inlen, &ok);
+    free(input);
+    if (!ok)
+        comp_die("parse", "invalid base64 data");
+    size_t cap = inlen * 4 > 65536 ? inlen * 4 : 65536;
+    unsigned char *out = NULL;
+    unsigned long outlen = 0;
+    int rc = -5;
+    while (cap <= (size_t)64 * 1024 * 1024) {
+        out = xrealloc(out, cap);
+        outlen = (unsigned long)cap;
+        rc = g_comp.gz_uncompress(out, &outlen, raw, (unsigned long)inlen);
+        if (rc == -5) { cap *= 2; continue; }   /* Z_BUF_ERROR: grow */
+        break;
+    }
+    free(raw);
+    if (rc != 0 || !out) {
+        free(out);
+        comp_die("parse", "corrupt compressed data");
+    }
+    char *txt = xmalloc((size_t)outlen + 1);
+    memcpy(txt, out, outlen);
+    txt[outlen] = '\0';
+    free(out);
+    return val_string_take(txt);
+}
+
+/* ---- http import (libcurl via dlopen) ------------------------------ */
+static _Noreturn void http_die(const char *kind, const char *msg) {
+    int code = strcmp(kind, "network") == 0 ? 8 : 10;
+    fprintf(stderr, "error[%s]: %s\n", kind, msg);
+    exit(code);
+}
+
+typedef struct {
+    void *handle;
+    void *(*easy_init)(void);
+    int (*easy_setopt)(void *, int, ...);
+    int (*easy_perform)(void *);
+    int (*easy_getinfo)(void *, int, ...);
+    void (*easy_cleanup)(void *);
+} HttpApi;
+static HttpApi g_http;
+static int g_http_tried;
+
+static void http_load(void) {
+    if (g_http_tried) return;
+    g_http_tried = 1;
+    static const char *cands[] = {
+        "libcurl.so.4", "libcurl.so", "libcurl.dll", "curl.dll",
+        "/opt/homebrew/lib/libcurl.dylib", "/usr/local/lib/libcurl.dylib", "libcurl.dylib", NULL
+    };
+    for (int i = 0; cands[i] && !g_http.handle; i++)
+        g_http.handle = dlopen(cands[i], RTLD_NOW);
+    if (!g_http.handle) return;
+    g_http.easy_init = (void *(*)(void))dlsym(g_http.handle, "curl_easy_init");
+    g_http.easy_setopt = (int (*)(void *, int, ...))dlsym(g_http.handle, "curl_easy_setopt");
+    g_http.easy_perform = (int (*)(void *))dlsym(g_http.handle, "curl_easy_perform");
+    g_http.easy_getinfo = (int (*)(void *, int, ...))dlsym(g_http.handle, "curl_easy_getinfo");
+    g_http.easy_cleanup = (void (*)(void *))dlsym(g_http.handle, "curl_easy_cleanup");
+    if (!g_http.easy_init || !g_http.easy_setopt || !g_http.easy_perform ||
+        !g_http.easy_getinfo || !g_http.easy_cleanup)
+        g_http.handle = NULL;
+}
+
+static size_t http_write_cb(void *ptr, size_t size, size_t nmemb, void *ud) {
+    StrBuf *sb = (StrBuf *)ud;
+    size_t total = size * nmemb;
+    const char *p = (const char *)ptr;
+    for (size_t i = 0; i < total; i++) sb_putc(sb, p[i]);
+    return total;
+}
+
+/* CURLOPT_ values (libcurl ABI constants). */
+#define RO_CURLOPT_URL 10002
+#define RO_CURLOPT_WRITEDATA 10001
+#define RO_CURLOPT_WRITEFUNCTION 20011
+#define RO_CURLOPT_ERRORBUFFER 10010
+#define RO_CURLOPT_FOLLOWLOCATION 52
+#define RO_CURLOPT_TIMEOUT 13
+#define RO_CURLOPT_POST 47
+#define RO_CURLOPT_POSTFIELDS 10015
+#define RO_CURLINFO_RESPONSE_CODE 2097154
+
+static long http_fetch(const char *url, const char *post_data, StrBuf *body) {
+    http_load();
+    if (!g_http.handle)
+        http_die("state", "could not load libcurl");
+    void *h = g_http.easy_init();
+    if (!h)
+        http_die("state", "curl_easy_init failed");
+    char errbuf[256];
+    errbuf[0] = '\0';
+    g_http.easy_setopt(h, RO_CURLOPT_URL, url);
+    g_http.easy_setopt(h, RO_CURLOPT_WRITEFUNCTION, http_write_cb);
+    g_http.easy_setopt(h, RO_CURLOPT_WRITEDATA, body);
+    g_http.easy_setopt(h, RO_CURLOPT_ERRORBUFFER, errbuf);
+    g_http.easy_setopt(h, RO_CURLOPT_FOLLOWLOCATION, 1L);
+    g_http.easy_setopt(h, RO_CURLOPT_TIMEOUT, 30L);
+    if (post_data) {
+        g_http.easy_setopt(h, RO_CURLOPT_POST, 1L);
+        g_http.easy_setopt(h, RO_CURLOPT_POSTFIELDS, post_data);
+    }
+    int rc = g_http.easy_perform(h);
+    long code = 0;
+    if (rc == 0)
+        g_http.easy_getinfo(h, RO_CURLINFO_RESPONSE_CODE, &code);
+    g_http.easy_cleanup(h);
+    if (rc != 0) {
+        char msg[640];
+        snprintf(msg, sizeof msg, "http request to '%s' failed: %s", url,
+                 errbuf[0] ? errbuf : "connection error");
+        http_die("network", msg);
+    }
+    return code;
+}
+
+static Value eval_http_call(Expr *e, Frame *fr) {
+    const char *name = e->name;
+    int line = e->line;
+    int want = strcmp(name, "http_post") == 0 ? 2 : 1;
+    io_check_argc(name, e->argc, want, line);
+    Value ua = eval_expr(e->args[0], fr);
+    char *url = xstrdup(io_string_arg(&ua, name, line));
+    val_free(&ua);
+    char *data = NULL;
+    if (want == 2) {
+        Value da = eval_expr(e->args[1], fr);
+        data = xstrdup(io_string_arg(&da, name, line));
+        val_free(&da);
+    }
+    StrBuf body = {0};
+    long code = http_fetch(url, data, &body);
+    free(url);
+    free(data);
+    if (strcmp(name, "http_status") == 0) {
+        if (body.buf) free(body.buf);
+        return val_int((int64_t)code);
+    }
+    if (!body.buf) sb_puts(&body, "");
+    return val_string_take(body.buf);
+}
+
 static int ex_spawn2(char *const argv[], char *const fallback[]) {
     pid_t pid = fork();
     if (pid == 0) {
@@ -15791,6 +16213,10 @@ static Value eval_expr(Expr *e, Frame *fr) {
                 return val_string_take(xstrdup(hbuf));
             }
             if (is_io_builtin(e->name)) return eval_io_call(e, fr);
+            if (is_regex_builtin(e->name)) return eval_regex_call(e, fr);
+            if (is_uuid_builtin(e->name)) return eval_uuid_call(e, fr);
+            if (is_compress_builtin(e->name)) return eval_compress_call(e, fr);
+            if (is_http_builtin(e->name)) return eval_http_call(e, fr);
             if (strcmp(e->name, "ex_cmd") == 0 || strcmp(e->name, "ex_lang") == 0 ||
                 strcmp(e->name, "ex_cmd_&_lang") == 0)
                 return eval_ex_call(e, fr);
@@ -19474,6 +19900,18 @@ static void validate_expr(Expr *e) {
     if (e->kind == EX_CALL && is_io_builtin(e->name) && !g_prog->imported_io)
         fail_at(e->line, "'%s' needs the io import; add this line at the top of the file:\n"
                          "    rolang::import::<io>", e->name);
+    if (e->kind == EX_CALL && is_regex_builtin(e->name) && !g_prog->imported_regex)
+        fail_at(e->line, "'%s' needs the regex import; add this line at the top of the file:\n"
+                         "    rolang::import::<regex>", e->name);
+    if (e->kind == EX_CALL && is_compress_builtin(e->name) && !g_prog->imported_compress)
+        fail_at(e->line, "'%s' needs the compress import; add this line at the top of the file:\n"
+                         "    rolang::import::<compress>", e->name);
+    if (e->kind == EX_CALL && is_http_builtin(e->name) && !g_prog->imported_http)
+        fail_at(e->line, "'%s' needs the http import; add this line at the top of the file:\n"
+                         "    rolang::import::<http>", e->name);
+    if (e->kind == EX_CALL && is_uuid_builtin(e->name) && !g_prog->imported_uuid)
+        fail_at(e->line, "'%s' needs the uuid import; add this line at the top of the file:\n"
+                         "    rolang::import::<uuid>", e->name);
     if (e->kind == EX_CALL && strcmp(e->name, "name_and_start_wifi") == 0 && !g_prog->imported_wifi)
         fail_at(e->line, "'name_and_start_wifi' needs the wifi import; add this line at the top of the file:\n"
                          "    rolang::import::<wifi>");
@@ -20948,6 +21386,35 @@ static char *ct_check_expr(Expr *e) {
                 for (int i = 0; i < e->argc; i++)
                     ct_check_assignable_c(at[i], "string", e->line, e->col, "argument");
                 return xstrdup(spec.ret);
+            }
+            if (is_regex_builtin(e->name)) {
+                if (e->argc != 2)
+                    fail_at(e->line, "function '%s' takes 2 argument(s) but %d were given", e->name, e->argc);
+                char **at = ct_check_args(e);
+                for (int i = 0; i < e->argc; i++)
+                    ct_check_assignable_c(at[i], "string", e->line, e->col, "argument");
+                return xstrdup(strcmp(e->name, "regex_match") == 0 ? "bool" : "[string]");
+            }
+            if (is_compress_builtin(e->name)) {
+                if (e->argc != 1)
+                    fail_at(e->line, "function '%s' takes 1 argument(s) but %d were given", e->name, e->argc);
+                char **at = ct_check_args(e);
+                ct_check_assignable_c(at[0], "string", e->line, e->col, "argument");
+                return xstrdup("string");
+            }
+            if (is_http_builtin(e->name)) {
+                int want = strcmp(e->name, "http_post") == 0 ? 2 : 1;
+                if (e->argc != want)
+                    fail_at(e->line, "function '%s' takes %d argument(s) but %d were given", e->name, want, e->argc);
+                char **at = ct_check_args(e);
+                for (int i = 0; i < e->argc; i++)
+                    ct_check_assignable_c(at[i], "string", e->line, e->col, "argument");
+                return xstrdup(strcmp(e->name, "http_status") == 0 ? "i64" : "string");
+            }
+            if (is_uuid_builtin(e->name)) {
+                if (e->argc != 0)
+                    fail_at(e->line, "function 'make_uuid' takes 0 argument(s) but %d were given", e->argc);
+                return xstrdup("string");
             }
             if (strcmp(e->name, "ex_cmd") == 0 || strcmp(e->name, "ex_lang") == 0 ||
                 strcmp(e->name, "ex_cmd_&_lang") == 0) {
@@ -23385,6 +23852,10 @@ static Program load_recursive(const char *path, const char *provenance, LoadSet 
         prog.imported_time |= sub.imported_time;
         prog.imported_wifi |= sub.imported_wifi;
         prog.imported_blues |= sub.imported_blues;
+        prog.imported_regex |= sub.imported_regex;
+        prog.imported_compress |= sub.imported_compress;
+        prog.imported_http |= sub.imported_http;
+        prog.imported_uuid |= sub.imported_uuid;
         prog.imported_flipper |= sub.imported_flipper;
         free(candidate);
     }
@@ -24402,7 +24873,7 @@ static int do_fmt(const char *path, int check_only, int to_stdout) {
 
 typedef struct {
     int funcs, classes, enums, ifaces, tops;
-    int qk, er, io, lx, ci, gu, so, esp, ard, rpi, fs, ai, sq, sy, co, ha, js, cc, tm, wf, bl, fl;
+    int qk, er, io, lx, ci, gu, so, esp, ard, rpi, fs, ai, sq, sy, co, ha, js, cc, tm, wf, bl, fl, rx, cz, ht, uu;
 } ReplSnap;
 
 static ReplSnap g_repl_snap;
@@ -24434,6 +24905,10 @@ static void repl_snapshot(Program *p) {
     g_repl_snap.tm = p->imported_time;
     g_repl_snap.wf = p->imported_wifi;
     g_repl_snap.bl = p->imported_blues;
+    g_repl_snap.rx = p->imported_regex;
+    g_repl_snap.cz = p->imported_compress;
+    g_repl_snap.ht = p->imported_http;
+    g_repl_snap.uu = p->imported_uuid;
     g_repl_snap.fl = p->imported_flipper;
 }
 
@@ -24464,6 +24939,10 @@ static void repl_rollback(Program *p) {
     p->imported_time = g_repl_snap.tm;
     p->imported_wifi = g_repl_snap.wf;
     p->imported_blues = g_repl_snap.bl;
+    p->imported_regex = g_repl_snap.rx;
+    p->imported_compress = g_repl_snap.cz;
+    p->imported_http = g_repl_snap.ht;
+    p->imported_uuid = g_repl_snap.uu;
     p->imported_flipper = g_repl_snap.fl;
 }
 
@@ -25861,6 +26340,10 @@ static void lsp_emit_completions(StrBuf *sb, const char *txt, int *first_io) {
                        "daylight of", "timezone offset", "sleep for", NULL}},
         {"wifi", 3, {"name_and_start_wifi", "start_wifi_hotspot", "stop_wifi_hotspot", "wifi_hotspot_active", "create_password", NULL}},
         {"blues", 3, {"name_and_start_blues", "set_bluetooth_discoverable", "bluetooth_name", "create_password", NULL}},
+        {"regex", 3, {"regex_match", "regex_find", "regex_groups", NULL}},
+        {"compress", 3, {"compressed", "decompressed", NULL}},
+        {"http", 3, {"http_get", "http_post", "http_status", NULL}},
+        {"uuid", 3, {"make_uuid", NULL}},
         {"esp32", 14, {"pin", "led", "serial", "i2c", "spi", "wifi", "bluetooth", NULL}},
         {"arduino", 14, {"pin", "led", "serial", "i2c", "spi", "pwm", "adc", NULL}},
         {"raspberrypi", 14, {"pin", "led", "serial", "i2c", "spi", "gpio", NULL}},
@@ -26075,6 +26558,15 @@ static void lsp_emit_signature_help(StrBuf *sb, const char *txt, size_t cursor) 
         {"open_database", "open_database(path: str)", {"path: str", NULL}},
         {"start_coding", "start_coding(name: str)", {"name: str", NULL}},
         {"ok", "ok(value)", {"value", NULL}},
+        {"regex_match", "regex_match(text: str, pattern: str) -> bool", {"text: str", "pattern: str", NULL}},
+        {"regex_find", "regex_find(text: str, pattern: str) -> [string]", {"text: str", "pattern: str", NULL}},
+        {"regex_groups", "regex_groups(text: str, pattern: str) -> [string]", {"text: str", "pattern: str", NULL}},
+        {"compressed", "compressed(s: str) -> string", {"s: str", NULL}},
+        {"decompressed", "decompressed(s: str) -> string", {"s: str", NULL}},
+        {"http_get", "http_get(url: str) -> string", {"url: str", NULL}},
+        {"http_post", "http_post(url: str, data: str) -> string", {"url: str", "data: str", NULL}},
+        {"http_status", "http_status(url: str) -> i64", {"url: str", NULL}},
+        {"make_uuid", "make_uuid() -> string", {NULL}},
     };
     for (size_t k = 0; k < sizeof(known) / sizeof(known[0]); k++) {
         if (strcmp(callee, known[k].name) != 0) continue;
@@ -28253,17 +28745,21 @@ static void print_usage(FILE *out) {
         "    rolang::import::<CLI>        enables cli/command/flag/option/argument blocks\n"
         "    rolang::import::<GUI>        enables window/label/button/entry/checkbox blocks\n"
         "    rolang::import::<socket>     enables set_client/set_server blocks and hostname()\n"
-        "Mods (rolang::mod::<name>): esp32, arduino, raspberrypi, code, flipper -- device/foreign blocks (SPEC 10.9-10.11, 10.14, 10.21)\n",
+        "Mods (rolang::mod::<name>): esp32, arduino, raspberrypi, code, flipper -- device/foreign blocks (SPEC 10.9-10.11, 10.14, 10.21)\n"
         "    rolang::import::<filesys>    enables create_file/write_file/write_file_newline and friends\n"
-        "    rolang::import::<ai>         enables ask/stream/embed/similarity AI statements\n",
-        "    rolang::import::<sql>        enables open_database/create table/insert/select... statements\n",
-        "    rolang::import::<systemproc> enables exit with/arguments/platform/run command and friends\n",
-        "    rolang::import::<hashit>     enables hash/start hash/add to/hex of/digest of statements\n",
-        "    rolang::import::<json>       enables to json/from json/read json file/write json file statements\n",
-        "    rolang::import::<thread/multiproc/asyncio> enables start thread/process/task, locks, queues\n",
+        "    rolang::import::<ai>         enables ask/stream/embed/similarity AI statements\n"
+        "    rolang::import::<sql>        enables open_database/create table/insert/select... statements\n"
+        "    rolang::import::<systemproc> enables exit with/arguments/platform/run command and friends\n"
+        "    rolang::import::<hashit>     enables hash/start hash/add to/hex of/digest of statements\n"
+        "    rolang::import::<json>       enables to json/from json/read json file/write json file statements\n"
+        "    rolang::import::<thread/multiproc/asyncio> enables start thread/process/task, locks, queues\n"
         "    rolang::import::<time>       enables now/monotonic/performance counter/format time statements\n"
         "    rolang::import::<wifi>       enables name_and_start_wifi/start_wifi_hotspot/stop_wifi_hotspot/wifi_hotspot_active\n"
-        "    rolang::import::<blues>      enables name_and_start_blues/set_bluetooth_discoverable/bluetooth_name\n",
+        "    rolang::import::<blues>      enables name_and_start_blues/set_bluetooth_discoverable/bluetooth_name\n"
+        "    rolang::import::<regex>      enables regex_match/regex_find/regex_groups (POSIX ERE)\n"
+        "    rolang::import::<compress>   enables compressed/decompressed (zlib, base64 text)\n"
+        "    rolang::import::<http>       enables http_get/http_post/http_status (libcurl)\n"
+        "    rolang::import::<uuid>       enables make_uuid()\n",
         ROLANG_VERSION);
 }
 
@@ -28532,7 +29028,7 @@ int main(int argc, char **argv) {
         sh_quote(qcpath, sizeof qcpath, cpath);
         snprintf(cmdline, sizeof cmdline, "%s -std=c11 %s %s %s -w -o %s %s %s -lm %s",
                  cc, opt, gen_g ? "-g" : "", cflags ? cflags : "", qout,
-                 (prog.imported_gui || prog.imported_socket || prog.imported_sql || prog.imported_hashit) ? "-ldl" : "", qcpath,
+                 (prog.imported_gui || prog.imported_socket || prog.imported_sql || prog.imported_hashit || prog.imported_compress || prog.imported_http) ? "-ldl" : "", qcpath,
                  (prog.imported_concurrency || prog.imported_time) ? "-pthread" : "");
         fflush(stdout);
         int rc = system(cmdline);
