@@ -1,8 +1,8 @@
 # The RoLang Book
 
-### Learn RoLang by running it: core syntax, twenty-one imports, five mods, and one very large program
+### Learn RoLang by running it: core syntax, twenty-two imports, five mods, and one very large program
 
-*RoLang 1.1.1 — a tiny language built in C, mixing the best syntax of C, Rust and Go.*
+*RoLang 1.2.0 — a tiny language built in C, mixing the best syntax of C, Rust and Go.*
 
 ![RoLang at a glance: core, imports, mods](images/language-map.svg)
 
@@ -29,7 +29,7 @@ is one `rolang run` away.
 ```sh
 make -C ~/Projects/rolang        # builds ./rolang (single C11 file, src/rolang.c)
 make -C ~/Projects/rolang install # installs ~/.local/bin/rolang
-rolang --version                 # rolang 1.1.1
+rolang --version                 # rolang 1.2.0
 ```
 
 ---
@@ -177,7 +177,12 @@ prt_("ord={} chr={}", ord('A'), chr(937));
 
 Methods: `len`, `trim`, `trim_start`, `trim_end`, `to_upper`,
 `to_lower`, `contains`, `starts_with`, `ends_with`, `replace`,
-`split`. Full tour: `examples/strings.ro`.
+`split`. For scanning large texts in place, the byte methods
+`byte_len()` (byte length), `byte_at(i)` (byte value at byte
+index `i`), `find_byte(needle, from)` (first match at or after
+byte `from`, or -1) and `byte_slice(a, b)` work on raw bytes
+instead of codepoints; out-of-range use is `error[range]`.
+Full tour: `examples/strings.ro`.
 
 ### Arrays
 
@@ -336,7 +341,7 @@ megaproject uses a `./report` module exactly like this.
 
 ---
 
-## Chapter 4 — The twenty-one imports
+## Chapter 4 — The twenty-two imports
 
 ![Core, imports and mods](images/language-map.svg)
 
@@ -837,6 +842,23 @@ rolang::import::<uuid>
 let id := make_uuid();   // e.g. "3f8a1c2e-....-4xxx-[89ab]xxx-............"
 ```
 
+### 4.22 `map` — string-keyed hash maps
+
+`rolang::import::<map>` gives a string-keyed hash map
+(reference-like, like arrays):
+
+```ro
+rolang::import::<map>
+
+let counts := make_map();
+map_put(counts, "apples", map_get_or(counts, "apples", 0) + 1);
+```
+
+`map_put` returns true for a new key, false on overwrite;
+`map_get` errors with `error[range]` (exit 5) on a missing key;
+`map_get_or` falls back instead. Also `map_has`, `map_len`,
+`map_delete`, and `map_keys` (sorted ascending).
+
 ## Chapter 5 — The five mods
 
 Mods are broader than imports: `rolang::mod::<name>`. Exactly
@@ -1141,7 +1163,7 @@ and `examples/flipper_one.ro`.
 ## Chapter 6 — The megaproject: everything at once
 
 [`examples/megaproject/main.ro`](../examples/megaproject/main.ro)
-is a large systems program that uses **all twenty-one imports, all
+is a large systems program that uses **all twenty-two imports, all
 five mods, and a local module** (`./report`) in one program:
 configuration from JSON, hashing, SQLite, a socket loopback
 between a worker thread and the main thread, threads/processes/
@@ -1181,15 +1203,15 @@ emitter (`src/emit.c`) for `rolang compile`. The checker runs
 before *both* engines, and the test suite treats
 stdout/stderr/exit-code equality between them as a hard rule:
 
-- **272 suite tests** (`make test`) — language, every
+- **279 suite tests** (`make test`) — language, every
   import/mod, error cases, and compile-parity for every example.
 - **Seeded parity fuzzing** (`tests/fuzz_parity.py`) — hundreds
   of generated programs across integer widths, floats, strings,
   classes, `Result`/`?` and error exits; latest spot check:
   60/60 agreeing (seed 20261211).
 - **Ten programs per import and mod** (`tests/run_ten_each.py`) —
-  272 programs across 26 areas, each run interpreted and compiled;
-  all 227 agree.
+  289 programs across 27 areas, each run interpreted and compiled;
+  all 289 agree.
 
 ### The speed test
 
@@ -3393,9 +3415,9 @@ stack->main() {
 ```ro
 // grand_tour.ro -- every RoLang import and mod in one English-style program.
 //
-// Imports (21): quickprt, errors, io, linux, CLI, GUI, socket, filesys,
+// Imports (22): quickprt, errors, io, linux, CLI, GUI, socket, filesys,
 // ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time,
-// wifi, blues, regex, compress, http, uuid.
+// wifi, blues, regex, compress, http, uuid, map.
 // Mods (5): esp32, arduino, raspberrypi, flipper, code.
 //
 // Run it:  ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 rolang run examples/grand_tour.ro
@@ -3423,6 +3445,7 @@ rolang::import::<regex>
 rolang::import::<compress>
 rolang::import::<http>
 rolang::import::<uuid>
+rolang::import::<map>
 rolang::mod::<esp32>
 rolang::mod::<arduino>
 rolang::mod::<raspberrypi>
@@ -3431,6 +3454,7 @@ rolang::mod::<code>
 
 make event tour_listening;
 let mut tour_blinks: i64 = 0;
+const TOUR_MAX: i64 = 3;
 
 build-> square(x: i64) -> i64 {
     return x * x;
@@ -3657,6 +3681,32 @@ stack->main() {
     similarity between v1 and v2 as score;
     prt_("ai status={} reply_len={} dims={} self={:.4}", st, reply2.len, v1.len, score);
     forget;
+
+    prt_("== map, bytes, match, sprint, const, go ==");
+    let tour_map := make_map();
+    map_put(tour_map, "b", 2);
+    map_put(tour_map, "a", 1);
+    prt_("map len={} a={} or={} keys={} max={}", map_len(tour_map), map_get(tour_map, "a"), map_get_or(tour_map, "zz", -1), map_keys(tour_map), TOUR_MAX);
+    let tour_line := "aa bb cc";
+    prt_("bytes len={} blen={} at={} find={} slice={}", tour_line.len, tour_line.byte_len(), tour_line.byte_at(3), tour_line.find_byte("cc", 0), tour_line.byte_slice(3, 5));
+    prt_("sprint={}", sprint("n={} s={}", 42, "hi"));
+    match 2 {
+        1 => {
+            prt_("match one");
+          }
+        }
+        2 => {
+            prt_("match two");
+          }
+        }
+        _ => {
+            prt_("match other");
+          }
+        }
+      }
+    }
+    go square(TOUR_MAX);
+    prt_("go started");
 
     prt_("== gui (headless transcript with ROLANG_GUI_HEADLESS=1) ==");
     window "Grand Tour" about "all imports, one window" {
@@ -3963,7 +4013,7 @@ stack->main() {
 // RoLang import and mod: quickprt, errors, io, linux, CLI, GUI,
 // socket, filesys, ai, sql, systemproc, hashit, json,
 // thread/multiproc/asyncio, time, wifi, blues, regex, compress,
-// http, uuid, and the esp32, arduino, raspberrypi, code and
+// http, uuid, map, and the esp32, arduino, raspberrypi, code and
 // flipper mods, plus the ./report module.
 //
 // Run it (headless GUI + simulated AI, as in CI):
@@ -3991,6 +4041,7 @@ rolang::import::<regex>
 rolang::import::<compress>
 rolang::import::<http>
 rolang::import::<uuid>
+rolang::import::<map>
 rolang::import::<./report>
 rolang::mod::<esp32>
 rolang::mod::<arduino>
@@ -4274,6 +4325,13 @@ stack->main() {
     prt_("{}", section_title("wifi and blues (validated names only)"));
     prt_("wifi bad name={}", name_and_start_wifi("this-name-is-way-too-long-for-an-ssid"));
     prt_("blues empty name={}", name_and_start_blues(""));
+
+    prt_("{}", section_title("map"));
+    let mega_counts := make_map();
+    map_put(mega_counts, "apples", map_get_or(mega_counts, "apples", 0) + 1);
+    map_put(mega_counts, "apples", map_get_or(mega_counts, "apples", 0) + 1);
+    map_put(mega_counts, "pears", 1);
+    prt_("map len={} apples={} keys={}", map_len(mega_counts), map_get(mega_counts, "apples"), map_keys(mega_counts));
 
     delete_file("examples/megaproject/work/hello.py");
     delete_file("examples/megaproject/work/http.txt");
@@ -5643,7 +5701,7 @@ rolang debug <file.ro>      run under the RoStudio debugger protocol
                              ROSTUDIO_DEBUG_BREAKPOINTS,
                              ROSTUDIO_DEBUG_STOP_ON_ENTRY=1,
                              ROSTUDIO_DEBUG_BREAK_ON_ERROR=1)
-rolang --version            print the version (1.1.1)
+rolang --version            print the version (1.2.0)
 rolang --help               the built-in help, including the import list
 ```
 

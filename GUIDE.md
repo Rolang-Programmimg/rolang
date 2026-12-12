@@ -1,6 +1,6 @@
 # ![RoLang icon](assets/rolang.svg) RoLang Crash Course
 
-Learn RoLang 1.1.1 by running tiny programs. Every snippet below is a
+Learn RoLang 1.2.0 by running tiny programs. Every snippet below is a
 complete file you can copy, check, and run as-is — one snippet in the
 mutability section (§3) is *intentionally* wrong and shows the real
 compiler error, and one in §9 exits at runtime on purpose, because seeing
@@ -28,7 +28,7 @@ RoLang mixes three languages you may know:
 | Rust | immutable `let`, `let mut`, `fn`-style typed signatures with `->`, ranges `0..10`, `{}` placeholders |
 | Go | `:=` short declarations, `defer`, `for init; cond; post`, the `string` type |
 | C | semicolons, `++`/`--`, `+=`, operator precedence, `main`'s return value as exit code |
-| RoLang itself | `build-> name(...)` for functions, `stack->main()` as the entry point, `class` + `roply` (Rust `impl`, renamed), exactly twenty-one imports |
+| RoLang itself | `build-> name(...)` for functions, `stack->main()` as the entry point, `class` + `roply` (Rust `impl`, renamed), exactly twenty-two imports |
 
 ### Your first program
 
@@ -53,7 +53,7 @@ Rules baked into those 5 lines:
 
 ---
 
-## 1. Imports — there are only twenty-one
+## 1. Imports — there are only twenty-two
 
 ```ro
 rolang::import::<quickprt>  // prt_, prt, eprt_, eprt
@@ -77,6 +77,7 @@ rolang::import::<regex>      // regex_match/regex_find/regex_groups (§10.24)
 rolang::import::<compress>   // compressed/decompressed (§10.25)
 rolang::import::<http>       // http_get/http_post/http_status (§10.26)
 rolang::import::<uuid>       // make_uuid() (§10.27)
+rolang::import::<map>        // make_map/map_put/map_get/map_keys (§10.28)
 rolang::import::<./lib>     // a module file (§11)
 ```
 

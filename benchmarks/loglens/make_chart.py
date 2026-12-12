@@ -7,15 +7,17 @@ import statistics
 HERE = os.path.dirname(os.path.abspath(__file__))
 data = json.load(open(os.path.join(HERE, "races.json")))
 races = data["races"]
-langs = ["RoLang", "Go", "C++"]
-colors = {"RoLang": "#0f766e", "Go": "#2563eb", "C++": "#475569"}
+langs = data.get("languages", ["RoLang", "Go", "C", "C++", "Python", "Rust"])
+colors = {"RoLang": "#0f766e", "Rust": "#b45309", "Python": "#a16207",
+          "Go": "#2563eb", "C++": "#475569", "C": "#334155"}
 medians = {lang: statistics.median([r[lang] for r in races]) for lang in langs}
+langs = sorted(langs, key=lambda lang: medians[lang])
 maxv = max(max(r[lang] for lang in langs) for r in races) * 1.15
 
-W, H = 920, 360
 X0, X1 = 90, 830
 TOP = 78
 ROW_H = 64
+W, H = 920, TOP + len(langs) * ROW_H + 44
 
 def x(v):
     return X0 + (X1 - X0) * (v / maxv)
@@ -35,7 +37,7 @@ for i, lang in enumerate(langs):
         parts.append(f'<circle cx="{x(r[lang]):.1f}" cy="{y + 13}" r="3.2" fill="#ffffff" opacity="0.85"/>')
     parts.append(f'<text x="{x(med) + 8:.1f}" y="{y + 18}" font-size="14" fill="#12303f">{med:.2f}s median</text>')
     parts.append(f'<text x="{X0}" y="{y + 44}" font-size="11" fill="#5b7183">dots: each race median (min {min(r[lang] for r in races):.2f}s · max {max(r[lang] for r in races):.2f}s)</text>')
-parts.append(f'<text x="460" y="{H - 18}" text-anchor="middle" font-size="15" font-weight="bold" fill="#0f766e">RoLang won {data["final_streak"]} consecutive races against both C++ and Go</text>')
+parts.append(f'<text x="460" y="{H - 18}" text-anchor="middle" font-size="15" font-weight="bold" fill="#0f766e">RoLang won {data["final_streak"]} consecutive races against Go, C, C++, Python and Rust</text>')
 parts.append("</svg>")
 open(os.path.join(HERE, "results.svg"), "w").write("\n".join(parts) + "\n")
 print("wrote results.svg:", {k: round(v, 3) for k, v in medians.items()})

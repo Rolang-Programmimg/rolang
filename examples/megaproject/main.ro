@@ -2,7 +2,7 @@
 // RoLang import and mod: quickprt, errors, io, linux, CLI, GUI,
 // socket, filesys, ai, sql, systemproc, hashit, json,
 // thread/multiproc/asyncio, time, wifi, blues, regex, compress,
-// http, uuid, and the esp32, arduino, raspberrypi, code and
+// http, uuid, map, and the esp32, arduino, raspberrypi, code and
 // flipper mods, plus the ./report module.
 //
 // Run it (headless GUI + simulated AI, as in CI):
@@ -30,6 +30,7 @@ rolang::import::<regex>
 rolang::import::<compress>
 rolang::import::<http>
 rolang::import::<uuid>
+rolang::import::<map>
 rolang::import::<./report>
 rolang::mod::<esp32>
 rolang::mod::<arduino>
@@ -313,6 +314,13 @@ stack->main() {
     prt_("{}", section_title("wifi and blues (validated names only)"));
     prt_("wifi bad name={}", name_and_start_wifi("this-name-is-way-too-long-for-an-ssid"));
     prt_("blues empty name={}", name_and_start_blues(""));
+
+    prt_("{}", section_title("map"));
+    let mega_counts := make_map();
+    map_put(mega_counts, "apples", map_get_or(mega_counts, "apples", 0) + 1);
+    map_put(mega_counts, "apples", map_get_or(mega_counts, "apples", 0) + 1);
+    map_put(mega_counts, "pears", 1);
+    prt_("map len={} apples={} keys={}", map_len(mega_counts), map_get(mega_counts, "apples"), map_keys(mega_counts));
 
     delete_file("examples/megaproject/work/hello.py");
     delete_file("examples/megaproject/work/http.txt");

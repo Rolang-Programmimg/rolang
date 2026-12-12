@@ -1,10 +1,13 @@
 // loglens.ro -- edge access-log analyzer in RoLang.
-// Reads an access log, extracts fields with a regex, aggregates per
-// endpoint, prints a JSON report plus its SHA-256.
+// Reads an access log whose lines are
+//   <timestamp> <method> <path> <status> <bytes> <latency_ms>
+// scans field boundaries in place with the byte methods
+// (find_byte / byte_at / byte_slice), aggregates per endpoint in a
+// map, prints a JSON top-10 report plus its SHA-256.
 // Run: rolang run benchmarks/loglens/loglens.ro [path-to-access.log]
 rolang::import::<quickprt>
 rolang::import::<io>
-rolang::import::<regex>
+rolang::import::<map>
 rolang::import::<hashit>
 rolang::import::<systemproc>
 
@@ -42,8 +45,8 @@ stack->main() {
     }
     let rc := read_file(path);
     let text := rc.value;
-    let lines := text.split('\n');
-    let pattern := "^\\S+ \\S+ (\\S+) ([0-9]+) ([0-9]+) ([0-9]+)$";
+    let n: i64 = text.byte_len();
+    let idx_m := make_map();
     let mut paths: [string] = [];
     let mut counts: [i64] = [];
     let mut bytes_sum: [i64] = [];
@@ -51,48 +54,88 @@ stack->main() {
     let mut lat_sum: [i64] = [];
     let mut total: i64 = 0;
     let mut total_errors: i64 = 0;
-    for line in lines {
-        if line.len == 0 {
-            continue;
+    let mut pos: i64 = 0;
+    while pos < n {
+        let mut nl: i64 = text.find_byte("\n", pos);
+        if nl < 0 {
+            nl = n;
           }
         }
-        let f := regex_groups(line, pattern);
-        if f.len == 0 {
-            continue;
-          }
-        }
-        let p := f[1];
-        let st: i64 = parse_i64(f[2]).value;
-        let nbytes: i64 = parse_i64(f[3]).value;
-        let lat: i64 = parse_i64(f[4]).value;
-        total += 1;
-        let mut idx: i64 = -1;
-        let mut i: i64 = 0;
-        while i < paths.len {
-            if paths[i] == p {
-                idx = i;
+        if nl > pos {
+            let sp1: i64 = text.find_byte(" ", pos);
+            let sp2: i64 = text.find_byte(" ", sp1 + 1);
+            let sp3: i64 = text.find_byte(" ", sp2 + 1);
+            let sp4: i64 = text.find_byte(" ", sp3 + 1);
+            let sp5: i64 = text.find_byte(" ", sp4 + 1);
+            let sp6: i64 = text.find_byte(" ", sp5 + 1);
+            let shape: bool = sp1 > pos && sp2 > sp1 + 1 && sp3 > sp2 + 1 && sp4 > sp3 + 1 && sp5 > sp4 + 1 && sp5 < nl && nl > sp5 + 1 && (sp6 < 0 || sp6 >= nl);
+            if shape {
+                let mut st: i64 = 0;
+                let mut ok: bool = true;
+                let mut k: i64 = sp3 + 1;
+                while ok && k < sp4 {
+                    let d: i64 = text.byte_at(k) - 48;
+                    if d < 0 || d > 9 {
+                        ok = false;
+                      }
+                    }
+                    st = st * 10 + d;
+                    k += 1;
+                  }
+                }
+                let mut nbytes: i64 = 0;
+                k = sp4 + 1;
+                while ok && k < sp5 {
+                    let d: i64 = text.byte_at(k) - 48;
+                    if d < 0 || d > 9 {
+                        ok = false;
+                      }
+                    }
+                    nbytes = nbytes * 10 + d;
+                    k += 1;
+                  }
+                }
+                let mut lat: i64 = 0;
+                k = sp5 + 1;
+                while ok && k < nl {
+                    let d: i64 = text.byte_at(k) - 48;
+                    if d < 0 || d > 9 {
+                        ok = false;
+                      }
+                    }
+                    lat = lat * 10 + d;
+                    k += 1;
+                  }
+                }
+                if ok {
+                    let p := text.byte_slice(sp2 + 1, sp3);
+                    total += 1;
+                    let mut idx: i64 = map_get_or(idx_m, p, -1);
+                    if idx < 0 {
+                        idx = paths.len;
+                        map_put(idx_m, p, idx);
+                        paths.push(p);
+                        counts.push(0);
+                        bytes_sum.push(0);
+                        error_counts.push(0);
+                        lat_sum.push(0);
+                      }
+                    }
+                    counts[idx] += 1;
+                    bytes_sum[idx] += nbytes;
+                    lat_sum[idx] += lat;
+                    if st >= 400 {
+                        error_counts[idx] += 1;
+                        total_errors += 1;
+                      }
+                    }
+                  }
+                }
               }
             }
-            i += 1;
           }
         }
-        if idx < 0 {
-            paths.push(p);
-            counts.push(0);
-            bytes_sum.push(0);
-            error_counts.push(0);
-            lat_sum.push(0);
-            idx = paths.len - 1;
-          }
-        }
-        counts[idx] += 1;
-        bytes_sum[idx] += nbytes;
-        lat_sum[idx] += lat;
-        if st >= 400 {
-            error_counts[idx] += 1;
-            total_errors += 1;
-          }
-        }
+        pos = nl + 1;
       }
     }
     let mut report := "{\"total\":" + itoa(total) + ",\"errors\":" + itoa(total_errors) + ",\"endpoints\":[";

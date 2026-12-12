@@ -39,7 +39,7 @@ spec.loader.exec_module(ten)
 AREAS = ["quickprt", "errors", "io", "linux", "CLI", "GUI", "socket",
          "filesys", "ai", "sql", "systemproc", "hashit", "json",
          "concurrency", "time", "wifi", "blues",
-         "regex", "compress", "http", "uuid",
+         "regex", "compress", "http", "uuid", "map",
          "esp32", "arduino", "raspberrypi", "code", "flipper"]
 
 def pick(area):

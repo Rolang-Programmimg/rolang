@@ -1,6 +1,6 @@
 # RoLang Language Specification
 
-**Version 1.1.1** — this document is the definition of the language.
+**Version 1.2.0** — this document is the definition of the language.
 The syntax frozen here is the 1.0 series syntax: changing it requires
 updating this file, the tests, and the examples together.
 
@@ -174,6 +174,11 @@ value as a condition is an error.
   (`let`) the same name in the same scope shadows the previous
   binding. Parameters are immutable unless declared `mut`.
   A range-for variable (`for i in 0..10`) is immutable.
+- `const NAME: T = expr;` (optionally `pub const` at top level)
+  declares an immutable constant, usable at top level and inside
+  functions. It binds like an immutable `let` (assignment, `++`/`--`,
+  and compound assignment are compile errors) and may be read
+  anywhere a variable may.
 - Top-level `let` statements declare **globals**, executed in source
   order before `stack->main` runs; functions may read and (if `mut`)
   assign them.
@@ -268,7 +273,16 @@ roply Point { build-> dist2(self) -> i64 {  // methods (behavior)
   `s.starts_with(p)`, `s.ends_with(p)`, `s.replace(a, b)`,
   `s.split(sep: char) -> [string]`, `[string].join(sep)`,
   `chr(codepoint) -> string` (invalid → `error[range]`),
-  `ord(char) -> i64`. Slices `s[a..b]`, `s[a..]`, `s[..b]`, `s[..]`
+  `ord(char) -> i64`.
+- **Byte methods** work on raw bytes instead of codepoints, so
+  importing tools can scan a large text in place without copying
+  per-field strings: `s.byte_len() -> i64` (byte length, unlike
+  `len` which counts codepoints), `s.byte_at(i) -> i64` (the byte
+  value 0–255 at byte index `i`), `s.find_byte(needle, from) -> i64`
+  (byte index of the first match of the string `needle` at or after
+  byte `from`, or -1), and `s.byte_slice(a, b) -> string` (the bytes
+  `a..b` as a new string). Out-of-range indices/bounds are
+  `error[range]: ...` (exit 5), identically in both engines. Slices `s[a..b]`, `s[a..]`, `s[..b]`, `s[..]`
   (and `..=` inclusive) work on strings (by codepoint) and arrays
   (by element, copied); bounds are checked (`error[range]`).
 
@@ -453,6 +467,18 @@ Go condition-only (`for cond { ... }}`). `break`/`continue` are only
 valid inside loops (compile error otherwise). `break`/`continue`
 outside a loop, and `return` at top level, are compile errors.
 
+- `match expr { pattern => { ... }}` dispatches on the value of
+  `expr` (evaluated once). A literal pattern (integer, float,
+  string, char, bool) matches when it compares equal with `==`;
+  a bare identifier pattern binds the whole value to that name
+  (immutable) and always matches; `_` matches anything. Arms run
+  first-match-wins; if no arm matches, `match` does nothing.
+  Enum dispatch stays with `consultate::` (§7a).
+- `go f(args);` is a fire-and-forget thread statement (Go style):
+  it starts a new thread running the call and continues
+  immediately, without a job handle. Results must be shared back
+  through `shared` variables, locks, and events (§10.19).
+
 ## 9. defer
 
 `defer call;` (Go semantics): the call's **arguments are evaluated
@@ -490,6 +516,10 @@ the runtime produces; dynamic format strings are checked at
 runtime, where both engines report `file:line: error: prt_: ...`
 identically. `prt_`, `prt`, `eprt_`, `eprt` are reserved
 names and cannot be used as variable/function/class names.
+
+- `sprint(fmt, args...) -> string` formats exactly like `prt_`
+  (same `{}` placeholders and specs) but returns the text instead
+  of printing it. It requires the quickprt import.
 
 ### 10.2 errors — categorized error printing and Result
 
@@ -1546,6 +1576,29 @@ Requires `rolang::import::<uuid>`.
   (`xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`, `y` one of
   `8/9/a/b`), read from `/dev/urandom` where available (a
   time/pid/counter mix elsewhere).
+
+### 10.28 Map — string-keyed hash maps
+
+Requires `rolang::import::<map>`. A map is a string-keyed hash
+table (open addressing) holding `RoVal` values of any type;
+`make_map()` returns a new empty one. Maps are reference-like:
+assigning a map variable aliases the same map.
+
+- `make_map() -> map`
+- `map_put(m, key, value) -> bool` — store `value` under string
+  `key`; returns true if the key is new, false if overwritten.
+- `map_get(m, key)` — the stored value. A missing key is a runtime
+  `error[range]: map key not found: '<key>'` (exit 5) in both
+  engines. Values keep their stored type; assigning the result to
+  a typed variable converts like any assignment (`i64`, `f64`,
+  `bool`, `string`, ...).
+- `map_get_or(m, key, fallback)` — the stored value, or
+  `fallback` when the key is absent (never errors).
+- `map_has(m, key) -> bool`, `map_len(m) -> i64`,
+  `map_delete(m, key) -> bool` (true if a key was removed),
+  `map_keys(m) -> [string]` (sorted ascending).
+
+Typical counting idiom: `map_put(m, k, map_get_or(m, k, 0) + 1);`
 
 ## 11. Static checking (`rolang check`)
 

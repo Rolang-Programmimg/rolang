@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""LogLens race: RoLang vs Go vs C++ on the same 1M-line access log.
+"""LogLens race: RoLang vs Go, C, C++, Python and Rust on the same
+1M-line access log.
 
-Each language's program (same directory) regex-parses every line,
+Each language's program (same directory) parses every line,
 aggregates per endpoint, and prints a JSON report + SHA-256.
 A "race" times 5 fresh processes per language (median). RoLang
-must beat BOTH C++ and Go by median to win a race; we race until
+must beat ALL FIVE rivals by median to win a race; run order
+rotates each race so no language always goes first. We race until
 10 consecutive wins or 40 races, and record every race.
 
 Usage: python3 run_race.py [--reps N] [--target N] [--max-races N]
@@ -22,6 +24,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 ROLANG = os.path.join(ROOT, "rolang")
 LOG = os.environ.get("LOGLENS_LOG", "/tmp/opencode/access.log")
+BIN = os.path.join(tempfile.gettempdir(), "loglens_bins")
+NAMES = ["RoLang", "Go", "C", "C++", "Python", "Rust"]
+RIVALS = [n for n in NAMES if n != "RoLang"]
 
 
 def build_all(work):
@@ -32,14 +37,21 @@ def build_all(work):
 
     run([ROLANG, "compile", os.path.join(HERE, "loglens.ro"), "-O2",
          "-o", os.path.join(work, "loglens_ro")])
-    run(["g++", "-O3", "-o", os.path.join(work, "loglens_cpp"),
-         os.path.join(HERE, "loglens.cpp")])
     run(["go", "build", "-o", os.path.join(work, "loglens_go"),
          os.path.join(HERE, "loglens.go")])
+    run(["gcc", "-O3", "-o", os.path.join(work, "loglens_c"),
+         os.path.join(HERE, "loglens.c")])
+    run(["g++", "-O3", "-o", os.path.join(work, "loglens_cpp"),
+         os.path.join(HERE, "loglens.cpp")])
+    run(["rustc", "-C", "opt-level=3", "-o", os.path.join(work, "loglens_rs"),
+         os.path.join(HERE, "loglens.rs")])
     return {
         "RoLang": [os.path.join(work, "loglens_ro")],
-        "C++": [os.path.join(work, "loglens_cpp")],
         "Go": [os.path.join(work, "loglens_go")],
+        "C": [os.path.join(work, "loglens_c")],
+        "C++": [os.path.join(work, "loglens_cpp")],
+        "Python": [sys.executable, os.path.join(HERE, "loglens.py")],
+        "Rust": [os.path.join(work, "loglens_rs")],
     }
 
 
@@ -66,48 +78,46 @@ def main():
         target = int(sys.argv[sys.argv.index("--target") + 1])
     if "--max-races" in sys.argv:
         max_races = int(sys.argv[sys.argv.index("--max-races") + 1])
-    with tempfile.TemporaryDirectory(prefix="loglens_") as work:
-        cmds = build_all(work)
-        # Output parity check (all three byte-identical).
-        outs = {}
-        for name, cmd in cmds.items():
-            r = subprocess.run(cmd + [LOG], capture_output=True, text=True, timeout=600)
-            outs[name] = r.stdout
-        names = list(outs)
-        assert all(outs[n] == outs[names[0]] for n in names), "output mismatch!\n" + "\n".join(
-            f"--- {n} ---\n{outs[n][:400]}" for n in names)
-        print(f"output parity OK ({names[0]} == C++ == Go, {len(outs[names[0]])} bytes)", flush=True)
+    work = tempfile.mkdtemp(prefix="loglens_race_")
+    cmds = build_all(work)
+    # Output parity check (all six byte-identical).
+    outs = {}
+    for name in NAMES:
+        r = subprocess.run(cmds[name] + [LOG], capture_output=True, text=True, timeout=600)
+        if r.returncode != 0:
+            raise RuntimeError(f"{name} exited {r.returncode}: {r.stderr[:300]}")
+        outs[name] = r.stdout
+    assert all(outs[n] == outs["RoLang"] for n in NAMES), "output mismatch!\n" + "\n".join(
+        f"--- {n} ---\n{outs[n][:400]}" for n in NAMES)
+    print(f"output parity OK (all six identical, {len(outs['RoLang'])} bytes)", flush=True)
+    print(f"build dir: {work}", flush=True)
 
-        races = []
-        streak = 0
-        best_streak = 0
-        for race in range(1, max_races + 1):
-            med = {}
-            for name in ("RoLang", "C++", "Go"):
-                med[name], _ = timed(cmds[name], reps)
-            win = med["RoLang"] < med["C++"] and med["RoLang"] < med["Go"]
-            streak = streak + 1 if win else 0
-            best_streak = max(best_streak, streak)
-            rec = {"race": race, "RoLang": med["RoLang"], "C++": med["C++"], "Go": med["Go"],
-                   "win": win, "streak": streak}
-            races.append(rec)
-            print(f"race {race:2}: RoLang {med['RoLang']:.3f}s  C++ {med['C++']:.3f}s  Go {med['Go']:.3f}s  "
-                  f"{'WIN' if win else 'lose'} (streak {streak})", flush=True)
-            if streak >= target:
-                break
-        summary = {
-            "log": LOG,
-            "reps_per_race": reps,
-            "races": races,
-            "final_streak": streak,
-            "best_streak": best_streak,
-            "target": target,
-        }
+    races = []
+    streak = 0
+    best_streak = 0
+    for race in range(1, max_races + 1):
+        med = {}
+        order = NAMES[(race - 1) % len(NAMES):] + NAMES[:(race - 1) % len(NAMES)]
+        for name in order:
+            med[name], _ = timed(cmds[name], reps)
+        win = all(med["RoLang"] < med[r] for r in RIVALS)
+        streak = streak + 1 if win else 0
+        best_streak = max(best_streak, streak)
+        rec = {"race": race, "win": win, "streak": streak}
+        for n in NAMES:
+            rec[n] = med[n]
+        races.append(rec)
+        parts = "  ".join(f"{n} {med[n]:.3f}s" for n in NAMES)
+        print(f"race {race:2}: {parts}  {'WIN' if win else 'lose'} (streak {streak})", flush=True)
         with open(os.path.join(HERE, "races.json"), "w") as f:
-            json.dump(summary, f, indent=1)
-        print(f"\ndone: best streak {best_streak}, final streak {streak} after {len(races)} races "
-              f"(results in races.json)")
-        return 0 if streak >= target else 1
+            json.dump({"log": LOG, "reps_per_race": reps, "languages": NAMES,
+                       "races": races, "final_streak": streak,
+                       "best_streak": best_streak, "target": target}, f, indent=1)
+        if streak >= target:
+            break
+    print(f"\ndone: best streak {best_streak}, final streak {streak} after {len(races)} races "
+          f"(results in races.json)")
+    return 0 if streak >= target else 1
 
 
 if __name__ == "__main__":

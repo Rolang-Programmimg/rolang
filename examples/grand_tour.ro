@@ -1,8 +1,8 @@
 // grand_tour.ro -- every RoLang import and mod in one English-style program.
 //
-// Imports (21): quickprt, errors, io, linux, CLI, GUI, socket, filesys,
+// Imports (22): quickprt, errors, io, linux, CLI, GUI, socket, filesys,
 // ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time,
-// wifi, blues, regex, compress, http, uuid.
+// wifi, blues, regex, compress, http, uuid, map.
 // Mods (5): esp32, arduino, raspberrypi, flipper, code.
 //
 // Run it:  ROLANG_GUI_HEADLESS=1 ROLANG_AI_SIM=1 rolang run examples/grand_tour.ro
@@ -30,6 +30,7 @@ rolang::import::<regex>
 rolang::import::<compress>
 rolang::import::<http>
 rolang::import::<uuid>
+rolang::import::<map>
 rolang::mod::<esp32>
 rolang::mod::<arduino>
 rolang::mod::<raspberrypi>
@@ -38,6 +39,7 @@ rolang::mod::<code>
 
 make event tour_listening;
 let mut tour_blinks: i64 = 0;
+const TOUR_MAX: i64 = 3;
 
 build-> square(x: i64) -> i64 {
     return x * x;
@@ -264,6 +266,32 @@ stack->main() {
     similarity between v1 and v2 as score;
     prt_("ai status={} reply_len={} dims={} self={:.4}", st, reply2.len, v1.len, score);
     forget;
+
+    prt_("== map, bytes, match, sprint, const, go ==");
+    let tour_map := make_map();
+    map_put(tour_map, "b", 2);
+    map_put(tour_map, "a", 1);
+    prt_("map len={} a={} or={} keys={} max={}", map_len(tour_map), map_get(tour_map, "a"), map_get_or(tour_map, "zz", -1), map_keys(tour_map), TOUR_MAX);
+    let tour_line := "aa bb cc";
+    prt_("bytes len={} blen={} at={} find={} slice={}", tour_line.len, tour_line.byte_len(), tour_line.byte_at(3), tour_line.find_byte("cc", 0), tour_line.byte_slice(3, 5));
+    prt_("sprint={}", sprint("n={} s={}", 42, "hi"));
+    match 2 {
+        1 => {
+            prt_("match one");
+          }
+        }
+        2 => {
+            prt_("match two");
+          }
+        }
+        _ => {
+            prt_("match other");
+          }
+        }
+      }
+    }
+    go square(TOUR_MAX);
+    prt_("go started");
 
     prt_("== gui (headless transcript with ROLANG_GUI_HEADLESS=1) ==");
     window "Grand Tour" about "all imports, one window" {

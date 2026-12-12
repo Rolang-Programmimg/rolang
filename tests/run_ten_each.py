@@ -49,6 +49,37 @@ add("quickprt", "stderr", qp('    prt_("out");\n    eprt_("to stderr");\n    prt
 add("quickprt", "escapes", qp(r'    prt_("tab\tnewline\nend");'))
 add("quickprt", "unicode", qp('    prt_("héllo wörld ☃");'))
 add("quickprt", "many args", qp('    prt_("{} {} {} {} {} {}", 1, 2.5, "three", true, \'x\', -7);'))
+add("quickprt", "sprint-format", qp(
+    '    let s := sprint("n={} s={} f={:.2} hex={:#x}", 42, "hi", 3.14159, 255);\n'
+    '    prt_("sprint={}", s);'))
+add("quickprt", "sprint-plain", qp(
+    '    prt_("got={}", sprint("plain"));'))
+add("quickprt", "match-int", qp(
+    '    match 2 {\n'
+    '        1 => {\n            prt_("one");\n          }\n        }\n'
+    '        2 => {\n            prt_("two");\n          }\n        }\n'
+    '        _ => {\n            prt_("other");\n          }\n        }\n'
+    '      }\n'
+    '    }\n'
+    '    prt_("after");'))
+add("quickprt", "match-binding", qp(
+    '    match "go" {\n'
+    '        "stop" => {\n            prt_("stop");\n          }\n        }\n'
+    '        word => {\n            prt_("word={}", word);\n          }\n        }\n'
+    '      }\n'
+    '    }'))
+add("quickprt", "byte-methods", (
+    'rolang::import::<quickprt>\n'
+    'stack->main() {\n'
+    '    let s := "hello world";\n'
+    '    prt_("blen={} at={} find={} slice={}", s.byte_len(), s.byte_at(6), s.find_byte("wor", 0), s.byte_slice(6, 11));\n'
+    '  }\n}\n'))
+add("quickprt", "const-basic", (
+    'rolang::import::<quickprt>\n'
+    'const LIMIT: i64 = 3;\n'
+    'stack->main() {\n'
+    '    prt_("limit={}", LIMIT);\n'
+    '  }\n}\n'))
 
 # ---------------------------------------------------------------- errors
 add("errors", "warn-state", qp(
@@ -448,6 +479,57 @@ add("uuid", "many-unique", uup(
 add("uuid", "lowercase-hex", uup(
     '    let u := make_uuid();\n'
     '    prt_("{}", u == u.to_lower());'))
+
+# ---------------------------------------------------------------- map
+def mpp(body):
+    return qp(body, 'rolang::import::<map>\n')
+
+add("map", "put-get", mpp(
+    '    let m := make_map();\n'
+    '    map_put(m, "a", 41);\n'
+    '    prt_("{} {}", map_get(m, "a"), map_has(m, "a"));'))
+add("map", "overwrite", mpp(
+    '    let m := make_map();\n'
+    '    prt_("{} {} {}", map_put(m, "k", 1), map_put(m, "k", 2), map_len(m));\n'
+    '    prt_("v={}", map_get(m, "k"));'))
+add("map", "get-or-missing", mpp(
+    '    let m := make_map();\n'
+    '    prt_("{}", map_get_or(m, "zz", -1));'))
+add("map", "get-or-present", mpp(
+    '    let m := make_map();\n'
+    '    map_put(m, "x", 9);\n'
+    '    prt_("{}", map_get_or(m, "x", -1));'))
+add("map", "has-delete", mpp(
+    '    let m := make_map();\n'
+    '    map_put(m, "a", 1);\n'
+    '    prt_("{} {} {}", map_has(m, "a"), map_delete(m, "a"), map_has(m, "a"));'))
+add("map", "len-ops", mpp(
+    '    let m := make_map();\n'
+    '    map_put(m, "a", 1);\n    map_put(m, "b", 2);\n    map_delete(m, "a");\n'
+    '    prt_("len={}", map_len(m));'))
+add("map", "keys-sorted", mpp(
+    '    let m := make_map();\n'
+    '    map_put(m, "c", 3);\n    map_put(m, "a", 1);\n    map_put(m, "b", 2);\n'
+    '    prt_("keys={}", map_keys(m));'))
+add("map", "missing-key-error", mpp(
+    '    let m := make_map();\n'
+    '    prt_("{}", map_get(m, "missing"));'))
+add("map", "typed-values", mpp(
+    '    let m := make_map();\n'
+    '    map_put(m, "n", 41);\n    map_put(m, "s", "text");\n    map_put(m, "f", 2.5);\n'
+    '    let n: i64 = map_get(m, "n");\n'
+    '    let s: string = map_get(m, "s");\n'
+    '    let f: f64 = map_get(m, "f");\n'
+    '    prt_("{} {} {}", n, s, f);'))
+add("map", "many-keys", mpp(
+    '    let m := make_map();\n'
+    '    let mut i: i64 = 0;\n'
+    '    while i < 200 {\n'
+    '        map_put(m, sprint("k{}", i), i);\n'
+    '        i += 1;\n'
+    '      }\n'
+    '    }\n'
+    '    prt_("len={} k137={}", map_len(m), map_get(m, "k137"));'))
 
 add("socket", "tcp-echo", sock_prog(
     '        accept;\n        receive as msg;\n        send "pong";\n        close;\n',
@@ -899,6 +981,18 @@ add("concurrency", "parallel-thread", concp(
     '    run square in parallel thread over [1, 2, 3, 4, 5] as ys;\n    prt_("{}", ys);', SQ))
 add("concurrency", "parallel-process", concp(
     '    run square in parallel process over [2, 4, 6] as ys;\n    prt_("{}", ys);', SQ))
+add("concurrency", "go-statement", concp(
+    '    go bump();\n'
+    '    wait for signal done;\n'
+    '    read total as cur;\n'
+    '    prt_("total={}", cur);',
+    ('shared total = 0;\nmake lock guard;\nmake event done;\n'
+     'build-> bump() -> i64 {\n'
+     '    lock guard;\n'
+     '    increase total by 5;\n'
+     '    unlock guard;\n'
+     '    signal done;\n'
+     '    return 0;\n  }\n}\n')))
 add("concurrency", "shared-locked", concp(
     '    start thread bump(30) as a;\n    start thread bump(30) as b;\n'
     '    wait for a;\n    wait for b;\n'

@@ -316,7 +316,7 @@ static int win32_munmap(void *addr, size_t len) {
 #define munmap win32_munmap
 #endif
 
-#define ROLANG_VERSION "1.1.1"
+#define ROLANG_VERSION "1.2.0"
 
 /* REPL interrupt flag: SIGINT sets it; exec_stmt converts it into a
  * trapped "interrupted" error so the REPL can recover. */
@@ -647,7 +647,7 @@ typedef enum {
     KW_LET, KW_MUT, KW_FN, KW_BUILD, KW_STACK, KW_CLASS, KW_ROPLY, KW_PUB,
     KW_ENUM, KW_CONSULTATE, KW_INTERFACE, KW_SUPER,
     KW_RETURN, KW_IF, KW_ELSE, KW_WHILE, KW_FOR,
-    KW_IN, KW_BREAK, KW_CONTINUE, KW_DEFER, KW_TRUE, KW_FALSE,
+    KW_IN, KW_BREAK, KW_CONTINUE, KW_DEFER, KW_TRUE, KW_FALSE, KW_CONST, KW_MATCH,
     T_PLUS, T_MINUS, T_STAR, T_SLASH, T_PERCENT,
     T_EQEQ, T_NEQ, T_LT, T_LE, T_GT, T_GE,
     T_ANDAND, T_OROR, T_BANG,
@@ -697,6 +697,7 @@ static int escape_char(char c) {
 
 static const struct { const char *word; TokType type; } KEYWORDS[] = {
     { "let", KW_LET }, { "mut", KW_MUT }, { "fn", KW_FN },
+    { "const", KW_CONST }, { "match", KW_MATCH },
     { "build", KW_BUILD }, { "stack", KW_STACK },
     { "class", KW_CLASS }, { "roply", KW_ROPLY }, { "pub", KW_PUB },
     { "enum", KW_ENUM }, { "consultate", KW_CONSULTATE },
@@ -1478,7 +1479,7 @@ struct Program {
     int imported_time;
     int imported_wifi;
     int imported_blues;
-    int imported_regex, imported_compress, imported_http, imported_uuid;
+    int imported_regex, imported_compress, imported_http, imported_uuid, imported_map;
     int imported_flipper;
     /* Module support: `rolang::import::<./path>` requests, kept in
      * encounter order for the loader (which resolves them recursively).
@@ -2209,7 +2210,8 @@ static Stmt *parse_block(Parser *p);
  */
 static int is_print_builtin(const char *name) {
     return strcmp(name, "prt_") == 0 || strcmp(name, "prt") == 0 ||
-           strcmp(name, "eprt_") == 0 || strcmp(name, "eprt") == 0;
+           strcmp(name, "eprt_") == 0 || strcmp(name, "eprt") == 0 ||
+           strcmp(name, "sprint") == 0;
 }
 
 /* eprt_<kind> with a non-empty kind? Returns the kind suffix or NULL. */
@@ -2270,6 +2272,12 @@ static int is_http_builtin(const char *name) {
     return strcmp(name, "http_get") == 0 || strcmp(name, "http_post") == 0 ||
            strcmp(name, "http_status") == 0;
 }
+static int is_map_builtin(const char *name) {
+    return strcmp(name, "make_map") == 0 || strcmp(name, "map_put") == 0 ||
+           strcmp(name, "map_get") == 0 || strcmp(name, "map_get_or") == 0 ||
+           strcmp(name, "map_has") == 0 || strcmp(name, "map_delete") == 0 ||
+           strcmp(name, "map_len") == 0 || strcmp(name, "map_keys") == 0;
+}
 static int is_uuid_builtin(const char *name) {
     return strcmp(name, "make_uuid") == 0;
 }
@@ -2285,7 +2293,7 @@ static int is_io_builtin(const char *name) {
 static int is_reserved_print_name(const char *name) {
     return is_print_builtin(name) || error_print_kind(name) != NULL ||
            is_io_builtin(name) || is_regex_builtin(name) || is_compress_builtin(name) ||
-           is_http_builtin(name) || is_uuid_builtin(name) || strncmp(name, "err_", 4) == 0 ||
+           is_http_builtin(name) || is_uuid_builtin(name) || is_map_builtin(name) || strncmp(name, "err_", 4) == 0 ||
            strcmp(name, "chr") == 0 || strcmp(name, "ord") == 0;
 }
 
@@ -5751,6 +5759,14 @@ static Stmt *parse_conc_stmt(Parser *p, Token *kw) {
     const char *w = kw->text;
     advance(p);
     Stmt *s = new_stmt(ST_CONC_OP, kw);
+    if (strcmp(w, "go") == 0) {
+        /* go f(args); -- fire-and-forget thread (Go-style), no job handle */
+        s->conc_kind = CONC_K_THREAD;
+        s->conc_op = CONC_LAUNCH;
+        s->expr = parse_expr(p);
+        expect(p, T_SEMI, "';' after go statement (go f(args);)");
+        return s;
+    }
     if (strcmp(w, "spawn") == 0) {
         /* spawn f(...) as job; -- shorthand for start thread */
         s->conc_kind = CONC_K_THREAD;
@@ -6029,6 +6045,79 @@ static Stmt *parse_conc_stmt(Parser *p, Token *kw) {
     return NULL;
 }
 
+
+/* match subject { pattern => { ... } ... } -- Rust-style matching,
+ * desugared at parse time into a temp let + if/else chain so the
+ * checker/interpreter/emitter need no new statement kind. Patterns
+ * are expressions compared with ==; a bare identifier binds the
+ * subject; `_` is the wildcard. */
+static int g_match_counter;
+static Stmt *parse_match_stmt(Parser *p, Token *kw) {
+    advance(p); /* match */
+    Expr *subject = parse_expr(p);
+    expect(p, T_LBRACE, "'{' after match subject");
+    char tbuf[64];
+    snprintf(tbuf, sizeof tbuf, "__match_subject_%d", ++g_match_counter);
+    char *tname = xstrdup(tbuf);
+    Stmt *block = new_stmt(ST_BLOCK, kw);
+    Stmt *let = new_stmt(ST_LET, kw);
+    let->name = tname;
+    let->is_mutable = 0;
+    let->expr = subject;
+    stmt_add(block, let);
+    Stmt *head_if = NULL;
+    Stmt **tail_else = NULL;
+    int done = 0;   /* an unconditional (binding/wildcard) arm was seen */
+    while (!check(p, T_RBRACE)) {
+        if (check(p, T_EOF)) fail_at(kw->line, "unterminated match block (missing '}}')");
+        Expr *pat = parse_expr(p);
+        int is_binding = pat->kind == EX_VAR;
+        int is_wild = is_binding && strcmp(pat->name, "_") == 0;
+        expect(p, T_FATARROW, "'=>' after match pattern");
+        Stmt *arm = parse_block(p);
+        if (done) continue;   /* unreachable arm: parsed, dropped */
+        if (is_binding && !is_wild) {
+            Stmt *bind = new_stmt(ST_LET, kw);
+            bind->name = pat->name;
+            bind->is_mutable = 0;
+            Expr *tv = new_expr(EX_VAR, kw);
+            tv->name = tname;
+            bind->expr = tv;
+            if (arm->count >= arm->cap) {
+                arm->cap = arm->cap ? arm->cap * 2 : 8;
+                arm->stmts = xrealloc(arm->stmts, (size_t)arm->cap * sizeof(Stmt *));
+            }
+            memmove(arm->stmts + 1, arm->stmts, sizeof(Stmt *) * (size_t)arm->count);
+            arm->stmts[0] = bind;
+            arm->count++;
+        }
+        if (is_binding) {
+            if (!head_if) stmt_add(block, arm);
+            else *tail_else = arm;
+            done = 1;
+        } else {
+            Stmt *cond_if = new_stmt(ST_IF, kw);
+            Expr *cond = new_expr(EX_BINARY, kw);
+            cond->op = T_EQEQ;
+            Expr *tv = new_expr(EX_VAR, kw);
+            tv->name = tname;
+            cond->left = tv;
+            cond->right = pat;
+            cond_if->cond = cond;
+            cond_if->then_stmt = arm;
+            if (!head_if) {
+                head_if = cond_if;
+                stmt_add(block, cond_if);
+            } else {
+                *tail_else = cond_if;
+            }
+            tail_else = &cond_if->else_stmt;
+        }
+    }
+    expect_block_close(p);
+    return block;
+}
+
 static Stmt *parse_stmt(Parser *p) {
     Token *t = peek(p);
     if (t->type == T_CODE_BLOCK) {
@@ -6054,18 +6143,41 @@ static Stmt *parse_stmt(Parser *p) {
         free(lang_raw);
         return s;
     }
-    if (t->type == KW_PUB && peek_at(p, 1)->type == KW_LET) {   /* `pub let` (top-level pub global) */
+    if (t->type == KW_PUB && (peek_at(p, 1)->type == KW_LET || peek_at(p, 1)->type == KW_CONST)) {   /* `pub let` / `pub const` */
         advance(p);
-        if (!check(p, KW_LET))
+        if (!check(p, KW_LET) && !check(p, KW_CONST))
             fail_at(t->line, "'pub' only goes before a top-level declaration "
-                             "(pub let, pub build->, pub class)");
+                             "(pub let, pub const, pub build->, pub class)");
+        int was_const = check(p, KW_CONST);
         Stmt *s = parse_let_stmt(p, 0, NULL);
+        if (was_const) s->is_mutable = 0;
         s->is_pub = 1;
         return s;
     }
     switch (t->type) {
         case T_LBRACE: return parse_block(p);
         case KW_LET: return parse_let_stmt(p, 0, NULL);
+        case KW_MATCH: return parse_match_stmt(p, t);
+        case KW_CONST: {
+            advance(p); /* const */
+            if (check(p, KW_MUT))
+                fail_at(t->line, "'const' declarations are immutable (drop 'mut')");
+            Token *nm = expect(p, T_IDENT, "a variable name after 'const'");
+            if (is_reserved_print_name(nm->text))
+                fail_at(nm->line, "'%s' is RoLang's printing builtin and cannot be a variable name", nm->text);
+            Stmt *s = new_stmt(ST_LET, t);
+            s->name = nm->text;
+            s->is_mutable = 0;
+            if (check(p, T_COLON)) {
+                advance(p);
+                s->decl_type = parse_type(p);
+            }
+            if (check(p, T_COLONEQ)) advance(p);
+            else expect(p, T_ASSIGN, "'=' or ':=' in a const declaration (const X: i64 = 5;)");
+            s->expr = parse_expr(p);
+            expect(p, T_SEMI, "';' after const declaration");
+            return s;
+        }
         case KW_FN:
             fail_old_fn(t->line);
             return NULL;
@@ -6386,7 +6498,8 @@ static Stmt *parse_stmt(Parser *p) {
                 (strcmp(t->text, "observes") == 0 && n1->type == T_IDENT &&
                  strcmp(n1->text, "daylight") == 0))
                 return parse_time_stmt(p, t);
-            if ((strcmp(t->text, "spawn") == 0 && n1->type == T_IDENT) ||
+            if ((strcmp(t->text, "go") == 0 && n1->type == T_IDENT) ||
+                (strcmp(t->text, "spawn") == 0 && n1->type == T_IDENT) ||
                 (strcmp(t->text, "start") == 0 && n1->type == T_IDENT &&
                  (strcmp(n1->text, "thread") == 0 || strcmp(n1->text, "process") == 0 ||
                   strcmp(n1->text, "task") == 0 || strcmp(n1->text, "timer") == 0)) ||
@@ -6681,8 +6794,9 @@ static void parse_import(Parser *p, Program *prog) {
         strcmp(what->text, "wifi") != 0 && strcmp(what->text, "blues") != 0 &&
         strcmp(what->text, "regex") != 0 && strcmp(what->text, "compress") != 0 &&
         strcmp(what->text, "http") != 0 && strcmp(what->text, "uuid") != 0 &&
+        strcmp(what->text, "map") != 0 &&
         !(strcmp(what->text, "thread") == 0 && peek(p)->type == T_SLASH))
-        fail_at(what->line, "unknown import '%s': RoLang has twenty-one imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi, blues, regex, compress, http and uuid "
+        fail_at(what->line, "unknown import '%s': RoLang has twenty-two imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi, blues, regex, compress, http, uuid and map "
                             "(write: rolang::import::<quickprt>, rolang::import::<errors>, "
                             "rolang::import::<io>, rolang::import::<linux>, "
                             "rolang::import::<CLI>, rolang::import::<GUI>, "
@@ -6692,8 +6806,8 @@ static void parse_import(Parser *p, Program *prog) {
                             "rolang::import::<json>, rolang::import::<thread/multiproc/asyncio>, "
                             "rolang::import::<time>, rolang::import::<wifi>, "
                             "rolang::import::<blues>, rolang::import::<regex>, "
-                            "rolang::import::<compress>, rolang::import::<http> and/or "
-                            "rolang::import::<uuid>)", what->text);
+                            "rolang::import::<compress>, rolang::import::<http>, "
+                            "rolang::import::<uuid> and/or rolang::import::<map>)", what->text);
     expect(p, T_GT, "'>' after the import name");
     (void)start;
     if (strcmp(what->text, "quickprt") == 0) prog->imported_quickprt = 1;
@@ -6719,6 +6833,7 @@ static void parse_import(Parser *p, Program *prog) {
     else if (strcmp(what->text, "compress") == 0) prog->imported_compress = 1;
     else if (strcmp(what->text, "http") == 0) prog->imported_http = 1;
     else if (strcmp(what->text, "uuid") == 0) prog->imported_uuid = 1;
+    else if (strcmp(what->text, "map") == 0) prog->imported_map = 1;
     else prog->imported_io = 1;
     match(p, T_SEMI); /* semicolon optional here */
 }
@@ -7191,7 +7306,7 @@ static Program parse_program(Parser *p) {
 /* Values, environments, runtime                                      */
 /* ------------------------------------------------------------------ */
 
-typedef enum { VT_VOID, VT_INT, VT_FLOAT, VT_BOOL, VT_STRING, VT_CHAR, VT_OBJECT, VT_ARRAY, VT_RESULT, VT_ENUM, VT_CLOSURE, VT_HASHER, VT_JSON, VT_JOB, VT_LOCK, VT_EVENT, VT_SEM, VT_COND, VT_BARRIER, VT_QUEUE, VT_SHARED } ValType;
+typedef enum { VT_VOID, VT_INT, VT_FLOAT, VT_BOOL, VT_STRING, VT_CHAR, VT_OBJECT, VT_ARRAY, VT_RESULT, VT_ENUM, VT_CLOSURE, VT_HASHER, VT_JSON, VT_JOB, VT_LOCK, VT_EVENT, VT_SEM, VT_COND, VT_BARRIER, VT_QUEUE, VT_SHARED, VT_MAP } ValType;
 
 typedef struct Obj Obj;         /* defined below, after Value */
 typedef struct ArrObj ArrObj;   /* defined below, after Value */
@@ -7199,6 +7314,7 @@ typedef struct ResBox ResBox;   /* defined below, after Value */
 typedef struct EnumBox EnumBox; /* defined below, after Value */
 typedef struct ClosureBox ClosureBox; /* defined below, after Value */
 typedef struct HashBox HashBox;     /* defined with the hashit runtime */
+typedef struct MapBox MapBox;       /* defined with the map runtime */
 typedef struct JsonVal JsonVal;     /* defined with the json runtime */
 typedef struct JobBox JobBox;         /* defined with the concurrency runtime */
 typedef struct ConcLock ConcLock;
@@ -7226,6 +7342,7 @@ typedef struct {
     EnumBox *en;                /* VT_ENUM: tagged variant + payload */
     ClosureBox *cl;             /* VT_CLOSURE: synthetic fn + captures */
     HashBox *hash;              /* VT_HASHER: incremental hash state */
+    MapBox *map;                /* VT_MAP: hash map state */
     JsonVal *json;              /* VT_JSON: parsed JSON tree */
     JobBox *job;                /* VT_JOB: running/completed job handle */
     ConcLock *clock_;           /* VT_LOCK */
@@ -7288,6 +7405,17 @@ struct JsonVal {
 /* An incremental hash state (hashit import): OpenSSL EVP context
  * (opaque here), the algorithm's display name, and the cached
  * digest once finished. Reference counted like closures. */
+typedef struct {
+    char *key;
+    Value val;
+    int used;
+} MapEntry;
+struct MapBox {
+    MapEntry *entries;
+    int64_t cap, count;
+    long refcount;
+};
+
 struct HashBox {
     void *ctx;
     char *algo;
@@ -7541,6 +7669,7 @@ static void enum_release(EnumBox *eb) {
 }
 
 static void closure_release(ClosureBox *cb);   /* defined after Binding/val_free */
+static void map_release(MapBox *m);              /* defined with the map runtime */
 static void hash_box_release(HashBox *hb);     /* defined with the hashit runtime */
 static void json_release(JsonVal *j);          /* defined with the json runtime */
 static void job_release(JobBox *b);
@@ -7566,6 +7695,23 @@ static JsonVal *json_parse_text(const char *text);
 static char *json_read_file(const char *path);
 static void json_write_file(const char *path, const char *text);
 
+typedef struct { const char *ptr; int64_t len; } ByteLenSlot;
+static _Thread_local ByteLenSlot g_byte_len_cache[64];
+static int64_t byte_len_cached(const char *s) {
+    if (!s) return 0;
+    size_t slot = (size_t)(((uintptr_t)s >> 4) & 63);
+    if (g_byte_len_cache[slot].ptr == s) return g_byte_len_cache[slot].len;
+    int64_t n = (int64_t)strlen(s);
+    g_byte_len_cache[slot].ptr = s;
+    g_byte_len_cache[slot].len = n;
+    return n;
+}
+static void byte_len_forget(const char *s) {
+    if (!s) return;
+    size_t slot = (size_t)(((uintptr_t)s >> 4) & 63);
+    if (g_byte_len_cache[slot].ptr == s) g_byte_len_cache[slot].ptr = NULL;
+}
+
 static void val_release_slow(Value *v) {
     if (!v) return;
     if (v->type == VT_INT || v->type == VT_FLOAT || v->type == VT_BOOL ||
@@ -7573,7 +7719,7 @@ static void val_release_slow(Value *v) {
         return;
     switch (v->type) {
         case VT_STRING:
-            free(v->s); v->s = NULL; break;
+            byte_len_forget(v->s); free(v->s); v->s = NULL; break;
         case VT_OBJECT:
             obj_release(v->obj); v->obj = NULL; break;
         case VT_ARRAY:
@@ -7598,6 +7744,10 @@ static void val_release_slow(Value *v) {
         case VT_HASHER:
             hash_box_release(v->hash);
             v->hash = NULL;
+            break;
+        case VT_MAP:
+            map_release(v->map);
+            v->map = NULL;
             break;
         case VT_JSON:
             json_release(v->json);
@@ -7663,6 +7813,7 @@ static Value val_clone_slow(const Value *v) {
     if (v->type == VT_ENUM && v->en) v->en->refcount++;
     if (v->type == VT_CLOSURE && v->cl) v->cl->refcount++;
     if (v->type == VT_HASHER && v->hash) v->hash->refcount++;
+    if (v->type == VT_MAP && v->map) v->map->refcount++;
     if (v->type == VT_JSON && v->json) v->json->refcount++;
     if (v->type == VT_JOB && v->job) __sync_add_and_fetch(&v->job->refcount, 1);
     if (v->type == VT_LOCK && v->clock_) __sync_add_and_fetch(&v->clock_->refcount, 1);
@@ -7697,6 +7848,7 @@ static const char *val_type_name(ValType t) {
         case VT_ENUM: return "enum";
         case VT_CLOSURE: return "closure";
         case VT_HASHER: return "hasher";
+        case VT_MAP: return "map";
         case VT_JSON: return "json";
         case VT_JOB: return "job";
         case VT_LOCK: return "lock";
@@ -8370,6 +8522,7 @@ static int truthy(const Value *v, int line) {
         case VT_ENUM: return v->en != NULL;
         case VT_CLOSURE: return v->cl != NULL;
         case VT_HASHER: return v->hash != NULL;
+        case VT_MAP: return v->map != NULL;
         case VT_JSON: return json_truthy(v->json);
         case VT_JOB: return v->job != NULL;
         case VT_LOCK: return v->clock_ != NULL;
@@ -8418,8 +8571,11 @@ static int utf8_decode(const char *s, size_t *advance) {
 
 static int64_t utf8_len(const char *s) {
     if (!s) return 0;
-    int64_t n = 0;
-    while (*s) { size_t adv; utf8_decode(s, &adv); s += adv; n++; }
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p && *p < 0x80) p++;
+    if (*p == '\0') return (int64_t)(p - (const unsigned char *)s);
+    int64_t n = (int64_t)(p - (const unsigned char *)s);
+    while (*p) { size_t adv; utf8_decode((const char *)p, &adv); p += adv; n++; }
     return n;
 }
 
@@ -8593,11 +8749,13 @@ static Value apply_binary(TokType op, Value lv, Value rv, int line) {
         lv.type == VT_RESULT || rv.type == VT_RESULT) {
         int same_kind = (lv.type == rv.type) &&
                         (lv.type == VT_OBJECT || lv.type == VT_ARRAY ||
-                         lv.type == VT_ENUM || lv.type == VT_CLOSURE);
+                         lv.type == VT_ENUM || lv.type == VT_CLOSURE ||
+                         lv.type == VT_MAP);
         if (same_kind && (op == T_EQEQ || op == T_NEQ)) {
             int same;
             if (lv.type == VT_OBJECT) same = (lv.obj == rv.obj);
             else if (lv.type == VT_CLOSURE) same = (lv.cl == rv.cl);
+            else if (lv.type == VT_MAP) same = (lv.map == rv.map);
             else if (lv.type == VT_ARRAY) same = (lv.arr == rv.arr);
             else {
                 /* Enums compare structurally: enum, variant, payloads. */
@@ -10046,6 +10204,7 @@ typedef struct {
     int (*pattern_info)(void *, uint32_t, void *);
     void (*code_free)(void *);
     int (*get_error)(int, char *, size_t);
+    int (*jit_compile)(void *, int);
 } Pcre2Api;
 static Pcre2Api g_pcre2;
 static int g_pcre2_tried;
@@ -10069,6 +10228,7 @@ static void pcre2_load(void) {
     g_pcre2.pattern_info = (int (*)(void *, uint32_t, void *))dlsym(g_pcre2.handle, "pcre2_pattern_info_8");
     g_pcre2.code_free = (void (*)(void *))dlsym(g_pcre2.handle, "pcre2_code_free_8");
     g_pcre2.get_error = (int (*)(int, char *, size_t))dlsym(g_pcre2.handle, "pcre2_get_error_message_8");
+    g_pcre2.jit_compile = (int (*)(void *, int))dlsym(g_pcre2.handle, "pcre2_jit_compile_8");
     if (!g_pcre2.compile || !g_pcre2.match || !g_pcre2.match_data_create ||
         !g_pcre2.match_data_free || !g_pcre2.get_ovector || !g_pcre2.pattern_info ||
         !g_pcre2.code_free || !g_pcre2.get_error)
@@ -10102,6 +10262,7 @@ static void *regex_compile_or_die(const char *pat, void **md_out) {
     if (re_cache_code)
         g_pcre2.code_free(re_cache_code);
     free(re_cache_pat);
+    if (g_pcre2.jit_compile) (void)g_pcre2.jit_compile(code, 1 /* PCRE2_JIT_COMPLETE */);
     re_cache_pat = xstrdup(pat);
     re_cache_code = code;
     re_cache_md = g_pcre2.match_data_create(code, NULL);
@@ -10482,6 +10643,201 @@ static Value eval_http_call(Expr *e, Frame *fr) {
     }
     if (!body.buf) sb_puts(&body, "");
     return val_string_take(body.buf);
+}
+
+
+/* ---- map import (string-keyed hash map, open addressing) ----------- */
+
+static _Noreturn void map_die(const char *kind, const char *msg) {
+    int code = strcmp(kind, "range") == 0 ? 5 : 10;
+    fprintf(stderr, "error[%s]: %s\n", kind, msg);
+    exit(code);
+}
+
+static uint64_t map_hash_str(const char *s) {
+    uint64_t h = 1469598103934665603ULL;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        h ^= *p;
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static void map_release(MapBox *m) {
+    if (!m) return;
+    if (--m->refcount > 0) return;
+    for (int64_t i = 0; i < m->cap; i++) {
+        if (m->entries[i].used) {
+            free(m->entries[i].key);
+            val_free(&m->entries[i].val);
+        }
+    }
+    free(m->entries);
+    free(m);
+}
+
+static MapEntry *map_find_slot(MapBox *m, const char *key) {
+    if (m->cap == 0) return NULL;
+    size_t mask = (size_t)m->cap - 1;
+    size_t i = (size_t)map_hash_str(key) & mask;
+    while (m->entries[i].used) {
+        if (strcmp(m->entries[i].key, key) == 0) return &m->entries[i];
+        i = (i + 1) & mask;
+    }
+    return &m->entries[i];
+}
+
+static void map_grow(MapBox *m) {
+    int64_t ncap = m->cap ? m->cap * 2 : 16;
+    MapEntry *ne = xmalloc(sizeof(MapEntry) * (size_t)ncap);
+    memset(ne, 0, sizeof(MapEntry) * (size_t)ncap);
+    MapEntry *old = m->entries;
+    int64_t ocap = m->cap;
+    m->entries = ne;
+    m->cap = ncap;
+    m->count = 0;
+    for (int64_t i = 0; i < ocap; i++) {
+        if (!old[i].used) continue;
+        MapEntry *slot = map_find_slot(m, old[i].key);
+        *slot = old[i];
+        m->count++;
+    }
+    free(old);
+}
+
+static int map_put_owned(MapBox *m, const char *key, Value *val) {
+    if ((m->count + 1) * 10 > m->cap * 7) map_grow(m);
+    MapEntry *slot = map_find_slot(m, key);
+    int is_new = !slot->used;
+    if (is_new) {
+        slot->used = 1;
+        slot->key = xstrdup(key);
+        m->count++;
+    } else {
+        val_free(&slot->val);
+    }
+    slot->val = val_clone(val);
+    return is_new;
+}
+
+static MapBox *map_arg(const Value *v, const char *name, int line) {
+    if (v->type != VT_MAP || !v->map)
+        fail_at_code(4, line, "error[type]: %s expects a map, got %s", name, val_type_name(v->type));
+    return v->map;
+}
+
+static int cmp_str_qsort(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static Value eval_map_call(Expr *e, Frame *fr) {
+    const char *name = e->name;
+    int line = e->line;
+    if (strcmp(name, "make_map") == 0) {
+        io_check_argc(name, e->argc, 0, line);
+        MapBox *m = xmalloc(sizeof(MapBox));
+        memset(m, 0, sizeof *m);
+        m->cap = 16;
+        m->entries = xmalloc(sizeof(MapEntry) * 16);
+        memset(m->entries, 0, sizeof(MapEntry) * 16);
+        m->refcount = 1;
+        Value v = val_void();
+        v.type = VT_MAP;
+        v.map = m;
+        return v;
+    }
+    int want = (strcmp(name, "map_put") == 0 || strcmp(name, "map_get_or") == 0) ? 3
+             : (strcmp(name, "map_len") == 0 || strcmp(name, "map_keys") == 0) ? 1 : 2;
+    io_check_argc(name, e->argc, want, line);
+    Value ma = eval_expr(e->args[0], fr);
+    MapBox *m = map_arg(&ma, name, line);
+    if (strcmp(name, "map_len") == 0) {
+        int64_t n = m->count;
+        val_free(&ma);
+        return val_int(n);
+    }
+    if (strcmp(name, "map_keys") == 0) {
+        ArrObj *arr = arr_new_string_list();
+        for (int64_t i = 0; i < m->cap; i++)
+            if (m->entries[i].used)
+                arr_push_string(arr, xstrdup(m->entries[i].key));
+        /* sort keys ascending (in-place qsort over the string array) */
+        {
+            char **keys = xmalloc(sizeof(char *) * (size_t)(arr->count ? arr->count : 1));
+            for (int64_t i = 0; i < arr->count; i++) keys[i] = arr->elems[i].s;
+            qsort(keys, (size_t)arr->count, sizeof(char *), cmp_str_qsort);
+            for (int64_t i = 0; i < arr->count; i++) arr->elems[i].s = keys[i];
+            free(keys);
+        }
+        val_free(&ma);
+        Value v = val_void();
+        v.type = VT_ARRAY;
+        v.arr = arr;
+        return v;
+    }
+    Value ka = eval_expr(e->args[1], fr);
+    char *key = xstrdup(io_string_arg(&ka, name, line));
+    val_free(&ka);
+    if (strcmp(name, "map_has") == 0) {
+        MapEntry *slot = map_find_slot(m, key);
+        int has = slot && slot->used;
+        free(key);
+        val_free(&ma);
+        return val_bool(has);
+    }
+    if (strcmp(name, "map_delete") == 0) {
+        MapEntry *slot = map_find_slot(m, key);
+        int had = slot && slot->used;
+        if (had) {
+            free(slot->key);
+            val_free(&slot->val);
+            memset(slot, 0, sizeof *slot);
+            m->count--;
+            /* rehash the following cluster so probes stay correct */
+            size_t mask = (size_t)m->cap - 1;
+            size_t i = ((size_t)map_hash_str(key) & mask);
+            for (;;) {
+                i = (i + 1) & mask;
+                if (!m->entries[i].used) break;
+                MapEntry tmp = m->entries[i];
+                memset(&m->entries[i], 0, sizeof(MapEntry));
+                m->count--;
+                MapEntry *ns = map_find_slot(m, tmp.key);
+                *ns = tmp;
+                m->count++;
+            }
+        }
+        free(key);
+        val_free(&ma);
+        return val_bool(had);
+    }
+    if (strcmp(name, "map_put") == 0) {
+        Value va = eval_expr(e->args[2], fr);
+        int is_new = map_put_owned(m, key, &va);
+        val_free(&va);
+        free(key);
+        val_free(&ma);
+        return val_bool(is_new);
+    }
+    /* map_get / map_get_or */
+    MapEntry *slot = map_find_slot(m, key);
+    int has = slot && slot->used;
+    if (!has && strcmp(name, "map_get") == 0) {
+        char buf[640];
+        snprintf(buf, sizeof buf, "map key not found: '%s'", key);
+        free(key);
+        map_die("range", buf);
+    }
+    if (!has) {
+        Value dv = eval_expr(e->args[2], fr);
+        free(key);
+        val_free(&ma);
+        return dv;
+    }
+    Value r = val_clone(&slot->val);
+    free(key);
+    val_free(&ma);
+    return r;
 }
 
 static int ex_spawn2(char *const argv[], char *const fallback[]) {
@@ -15651,7 +16007,23 @@ static Value eval_expr(Expr *e, Frame *fr) {
                     return r;
                 }
             }
-            Value base = eval_expr(e->left, fr);
+            int base_borrowed = 0;
+            Value base;
+            if (e->left->kind == EX_VAR && e->left->type_arg_count == 0 &&
+                (strcmp(e->name, "byte_len") == 0 || strcmp(e->name, "byte_at") == 0 ||
+                 strcmp(e->name, "find_byte") == 0 || strcmp(e->name, "byte_slice") == 0)) {
+                /* Borrow read-only: byte methods never mutate the receiver,
+                   so skip the deep clone eval_expr would make. */
+                Binding *bb = lookup_binding(fr, e->left->name);
+                if (bb && bb->val.type == VT_STRING) {
+                    base = bb->val;
+                    base_borrowed = 1;
+                } else {
+                    base = eval_expr(e->left, fr);
+                }
+            } else {
+                base = eval_expr(e->left, fr);
+            }
             if (base.type == VT_BOOL && strcmp(e->name, "create_password") == 0) {
                 /* Chained password on a name_and_start_* result:
                    name_and_start_wifi("SSID").create_password("pw") */
@@ -15855,6 +16227,64 @@ static Value eval_expr(Expr *e, Frame *fr) {
                 /* String methods (B11): trim/case/contains/replace/split.
                  * No import needed — they ride with the value. */
                 const char *s = base.s ? base.s : "";
+                if (strcmp(e->name, "byte_len") == 0 || strcmp(e->name, "byte_at") == 0 ||
+                    strcmp(e->name, "find_byte") == 0 || strcmp(e->name, "byte_slice") == 0) {
+                    int64_t blen = byte_len_cached(s);
+                    if (strcmp(e->name, "byte_len") == 0) {
+                        if (e->argc != 0)
+                            fail_at(e->line, "function 'byte_len' takes 0 argument(s) but %d were given", e->argc);
+                        if (!base_borrowed) val_free(&base);
+                        return val_int(blen);
+                    }
+                    int want = strcmp(e->name, "byte_at") == 0 ? 1 : 2;
+                    if (e->argc != want)
+                        fail_at(e->line, "function '%s' takes %d argument(s) but %d were given", e->name, want, e->argc);
+                    if (strcmp(e->name, "find_byte") == 0) {
+                        Value av = eval_expr(e->args[0], fr);
+                        if (av.type != VT_STRING || !av.s)
+                            fail_at_code(4, e->line, "error[type]: 'find_byte' expects a string argument, got %s",
+                                         val_type_name(av.type));
+                        Value fv = eval_expr(e->args[1], fr);
+                        int64_t from = index_value(&fv, e->line);
+                        val_free(&fv);
+                        if (from < 0 || from > blen) {
+                            fprintf(stderr, "error[range]: byte index %lld out of bounds for string of length %lld bytes\n",
+                                    (long long)from, (long long)blen);
+                            exit(5);
+                        }
+                        const char *hit = strstr(s + from, av.s);
+                        int64_t r = hit ? (int64_t)(hit - s) : -1;
+                        val_free(&av);
+                        if (!base_borrowed) val_free(&base);
+                        return val_int(r);
+                    }
+                    {
+                        Value av0 = eval_expr(e->args[0], fr);
+                        int64_t a = index_value(&av0, e->line);
+                        val_free(&av0);
+                        if (strcmp(e->name, "byte_at") == 0) {
+                            if (a < 0 || a >= blen) {
+                                fprintf(stderr, "error[range]: byte index %lld out of bounds for string of length %lld bytes\n",
+                                        (long long)a, (long long)blen);
+                                exit(5);
+                            }
+                            int64_t bv = (int64_t)(unsigned char)s[a];
+                            if (!base_borrowed) val_free(&base);
+                            return val_int(bv);
+                        }
+                        Value av1 = eval_expr(e->args[1], fr);
+                        int64_t b = index_value(&av1, e->line);
+                        val_free(&av1);
+                        if (a < 0 || b < a || b > blen) {
+                            fprintf(stderr, "error[range]: byte slice %lld..%lld out of bounds for string of byte length %lld\n",
+                                    (long long)a, (long long)b, (long long)blen);
+                            exit(5);
+                        }
+                        Value r = val_string_take(xstrndup(s + a, (size_t)(b - a)));
+                        if (!base_borrowed) val_free(&base);
+                        return r;
+                    }
+                }
                 int64_t slen = utf8_len(s);
                 if (strcmp(e->name, "len") == 0) {
                     if (e->argc != 0)
@@ -16011,7 +16441,7 @@ static Value eval_expr(Expr *e, Frame *fr) {
                 }
                 fail_at(e->line, "string has no method '%s' (strings support: len, trim, "
                                  "trim_start, trim_end, to_upper, to_lower, contains, "
-                                 "starts_with, ends_with, replace, split)", e->name);
+                                 "starts_with, ends_with, replace, split, byte_len, byte_at, find_byte, byte_slice)", e->name);
             }
             if (base.type != VT_OBJECT || !base.obj)
                 fail_at(e->line, "cannot call method '%s' on a %s value (methods belong to class objects)",
@@ -16350,6 +16780,7 @@ static Value eval_expr(Expr *e, Frame *fr) {
             if (is_io_builtin(e->name)) return eval_io_call(e, fr);
             if (is_regex_builtin(e->name)) return eval_regex_call(e, fr);
             if (is_uuid_builtin(e->name)) return eval_uuid_call(e, fr);
+            if (is_map_builtin(e->name)) return eval_map_call(e, fr);
             if (is_compress_builtin(e->name)) return eval_compress_call(e, fr);
             if (is_http_builtin(e->name)) return eval_http_call(e, fr);
             if (strcmp(e->name, "ex_cmd") == 0 || strcmp(e->name, "ex_lang") == 0 ||
@@ -16397,6 +16828,15 @@ static Value eval_expr(Expr *e, Frame *fr) {
         case EX_PRINT: {
             /* Import requirements are enforced by validate_expr. */
             Value *args = eval_args(e, fr);
+            if (strcmp(e->name, "sprint") == 0) {
+                char *buf = NULL;
+                size_t sz = 0;
+                FILE *ms = open_memstream(&buf, &sz);
+                prt_do("sprint", args, e->argc, e->line, ms, 0, NULL);
+                fclose(ms);
+                free_args(args, e->argc);
+                return val_string_take(buf ? buf : xstrdup(""));
+            }
             do_print_call(e->name, e->err_kind, e->fatal, args, e->argc, e->line);
             free_args(args, e->argc);
             return val_void();
@@ -18351,8 +18791,12 @@ static int exec_stmt(Stmt *s, Frame *fr) {
                     Value v = val_void();
                     v.type = VT_JOB;
                     v.job = b;
-                    esp_declare(fr, s->name, &v, "job");
-                    val_free(&v);
+                    if (s->name) {
+                        esp_declare(fr, s->name, &v, "job");
+                        val_free(&v);
+                    }
+                    /* unnamed (go): intentionally leak our box ref so the
+                     * running job's box stays alive */
                     break;
                 }
                 case CONC_WAIT: case CONC_AWAIT: {
@@ -20076,6 +20520,9 @@ static void validate_expr(Expr *e) {
     if (e->kind == EX_CALL && is_uuid_builtin(e->name) && !g_prog->imported_uuid)
         fail_at(e->line, "'%s' needs the uuid import; add this line at the top of the file:\n"
                          "    rolang::import::<uuid>", e->name);
+    if (e->kind == EX_CALL && is_map_builtin(e->name) && !g_prog->imported_map)
+        fail_at(e->line, "'%s' needs the map import; add this line at the top of the file:\n"
+                         "    rolang::import::<map>", e->name);
     if (e->kind == EX_CALL && strcmp(e->name, "name_and_start_wifi") == 0 && !g_prog->imported_wifi)
         fail_at(e->line, "'name_and_start_wifi' needs the wifi import; add this line at the top of the file:\n"
                          "    rolang::import::<wifi>");
@@ -21580,6 +22027,26 @@ static char *ct_check_expr(Expr *e) {
                     fail_at(e->line, "function 'make_uuid' takes 0 argument(s) but %d were given", e->argc);
                 return xstrdup("string");
             }
+            if (is_map_builtin(e->name)) {
+                if (strcmp(e->name, "make_map") == 0) {
+                    if (e->argc != 0)
+                        fail_at(e->line, "function 'make_map' takes 0 argument(s) but %d were given", e->argc);
+                    return xstrdup("map");
+                }
+                int want2 = strcmp(e->name, "map_put") == 0 || strcmp(e->name, "map_get_or") == 0;
+                int want = want2 ? 3 : (strcmp(e->name, "map_len") == 0 || strcmp(e->name, "map_keys") == 0) ? 1 : 2;
+                if (e->argc != want)
+                    fail_at(e->line, "function '%s' takes %d argument(s) but %d were given", e->name, want, e->argc);
+                char **at = ct_check_args(e);
+                ct_check_assignable_c(at[0], "map", e->line, e->col, "argument");
+                if (want >= 2)
+                    ct_check_assignable_c(at[1], "string", e->line, e->col, "argument");
+                if (strcmp(e->name, "map_len") == 0) return xstrdup("i64");
+                if (strcmp(e->name, "map_keys") == 0) return xstrdup("[string]");
+                if (strcmp(e->name, "map_put") == 0 || strcmp(e->name, "map_has") == 0 ||
+                    strcmp(e->name, "map_delete") == 0) return xstrdup("bool");
+                return xstrdup("unknown");
+            }
             if (strcmp(e->name, "ex_cmd") == 0 || strcmp(e->name, "ex_lang") == 0 ||
                 strcmp(e->name, "ex_cmd_&_lang") == 0) {
                 if (!g_prog->imported_linux)
@@ -21888,6 +22355,34 @@ static char *ct_check_expr(Expr *e) {
                 if (is_arr)
                     fail_at(e->line, "array has no method '%s' (methods: len, push, pop, join)", e->name);
                 /* string methods (B11) */
+                if (strcmp(e->name, "byte_len") == 0) {
+                    if (e->argc != 0)
+                        fail_at(e->line, "function 'byte_len' takes 0 argument(s) but %d were given", e->argc);
+                    return xstrdup("i64");
+                }
+                if (strcmp(e->name, "byte_at") == 0) {
+                    if (e->argc != 1)
+                        fail_at(e->line, "function 'byte_at' takes 1 argument(s) but %d were given", e->argc);
+                    if (!ct_is_unknown(argtypes[0]) && !ct_is_int_type(argtypes[0]) && strcmp(argtypes[0], "char") != 0)
+                        fail_atc_code(4, e->line, e->col, "error[type]: byte_at expects an i64 index, got %s", argtypes[0]);
+                    return xstrdup("i64");
+                }
+                if (strcmp(e->name, "find_byte") == 0) {
+                    if (e->argc != 2)
+                        fail_at(e->line, "function 'find_byte' takes 2 argument(s) but %d were given", e->argc);
+                    ct_check_assignable_c(argtypes[0], "string", e->line, e->col, "argument");
+                    if (!ct_is_unknown(argtypes[1]) && !ct_is_int_type(argtypes[1]) && strcmp(argtypes[1], "char") != 0)
+                        fail_atc_code(4, e->line, e->col, "error[type]: find_byte expects an i64 start, got %s", argtypes[1]);
+                    return xstrdup("i64");
+                }
+                if (strcmp(e->name, "byte_slice") == 0) {
+                    if (e->argc != 2)
+                        fail_at(e->line, "function 'byte_slice' takes 2 argument(s) but %d were given", e->argc);
+                    for (int i = 0; i < 2; i++)
+                        if (!ct_is_unknown(argtypes[i]) && !ct_is_int_type(argtypes[i]) && strcmp(argtypes[i], "char") != 0)
+                            fail_atc_code(4, e->line, e->col, "error[type]: byte_slice expects i64 bounds, got %s", argtypes[i]);
+                    return xstrdup("string");
+                }
                 if (strcmp(e->name, "trim") == 0 || strcmp(e->name, "trim_start") == 0 ||
                     strcmp(e->name, "trim_end") == 0 || strcmp(e->name, "to_upper") == 0 ||
                     strcmp(e->name, "to_lower") == 0) {
@@ -21917,7 +22412,7 @@ static char *ct_check_expr(Expr *e) {
                 }
                 fail_at(e->line, "string has no method '%s' (strings support: len, trim, "
                                  "trim_start, trim_end, to_upper, to_lower, contains, "
-                                 "starts_with, ends_with, replace, split)", e->name);
+                                 "starts_with, ends_with, replace, split, byte_len, byte_at, find_byte, byte_slice)", e->name);
             }
             if (strncmp(bt, "Result[", 7) == 0) {
                 char *vt = NULL, *ek = NULL;
@@ -22084,7 +22579,7 @@ static char *ct_check_expr(Expr *e) {
                     ct_validate_literal_specs(e->args[0]->str_val, argtypes, e->line);
                 }
             }
-            return xstrdup("void");
+            return xstrdup(strcmp(e->name, "sprint") == 0 ? "string" : "void");
         }
     }
     return xstrdup("unknown");
@@ -22378,7 +22873,8 @@ static void ct_check_stmt(Stmt *s) {
                             fn->ret_type);
                     if (s->conc_kind == CONC_K_TIMER)
                         ct_conc_check_int(s, s->expr2, "timer delay");
-                    cdeclare_job(s->name, s->conc_kind, fn->ret_type ? fn->ret_type : "void");
+                    if (s->name)
+                        cdeclare_job(s->name, s->conc_kind, fn->ret_type ? fn->ret_type : "void");
                     break;
                 }
                 case CONC_WAIT: case CONC_RESULT: case CONC_AWAIT: {
@@ -24020,6 +24516,7 @@ static Program load_recursive(const char *path, const char *provenance, LoadSet 
         prog.imported_compress |= sub.imported_compress;
         prog.imported_http |= sub.imported_http;
         prog.imported_uuid |= sub.imported_uuid;
+        prog.imported_map |= sub.imported_map;
         prog.imported_flipper |= sub.imported_flipper;
         free(candidate);
     }
@@ -24582,7 +25079,7 @@ static int fmt_tok_is(FmtTok *t, const char *text) {
 
 static int fmt_is_keyword(const char *s) {
     static const char *kws[] = {
-        "let", "mut", "return", "if", "else", "while", "for", "in",
+        "let", "mut", "const", "match", "return", "if", "else", "while", "for", "in",
         "break", "continue", "defer", "pub", "class", "enum", "interface",
         "roply", "consultate", "super", "true", "false",
     };
@@ -25037,7 +25534,7 @@ static int do_fmt(const char *path, int check_only, int to_stdout) {
 
 typedef struct {
     int funcs, classes, enums, ifaces, tops;
-    int qk, er, io, lx, ci, gu, so, esp, ard, rpi, fs, ai, sq, sy, co, ha, js, cc, tm, wf, bl, fl, rx, cz, ht, uu;
+    int qk, er, io, lx, ci, gu, so, esp, ard, rpi, fs, ai, sq, sy, co, ha, js, cc, tm, wf, bl, fl, rx, cz, ht, uu, mp;
 } ReplSnap;
 
 static ReplSnap g_repl_snap;
@@ -25073,6 +25570,7 @@ static void repl_snapshot(Program *p) {
     g_repl_snap.cz = p->imported_compress;
     g_repl_snap.ht = p->imported_http;
     g_repl_snap.uu = p->imported_uuid;
+    g_repl_snap.mp = p->imported_map;
     g_repl_snap.fl = p->imported_flipper;
 }
 
@@ -25107,6 +25605,7 @@ static void repl_rollback(Program *p) {
     p->imported_compress = g_repl_snap.cz;
     p->imported_http = g_repl_snap.ht;
     p->imported_uuid = g_repl_snap.uu;
+    p->imported_map = g_repl_snap.mp;
     p->imported_flipper = g_repl_snap.fl;
 }
 
@@ -26467,7 +26966,7 @@ static int lsp_doc_imports(const char *txt, const char *name) {
 
 static void lsp_emit_completions(StrBuf *sb, const char *txt, int *first_io) {
     static const char *keywords[] = {
-        "let", "mut", "return", "if", "else", "while", "for", "in",
+        "let", "mut", "const", "match", "return", "if", "else", "while", "for", "in",
         "break", "continue", "defer", "pub", "class", "enum", "interface",
         "roply", "consultate", "super", "true", "false",
     };
@@ -26496,7 +26995,7 @@ static void lsp_emit_completions(StrBuf *sb, const char *txt, int *first_io) {
         {"filesys", 3, {"create_file", "open_file", "write_file_newline", "close_file", "delete_file", "copy_file", "move_file", "rename_file", "list_files", NULL}},
         {"hashit", 14, {"hash", "start hash", "add to", "hex of", "digest of", NULL}},
         {"json", 14, {"to json", "from json", "read json file", "write json file", NULL}},
-        {"thread/multiproc/asyncio", 14, {"start thread", "start process", "start task", "spawn", "wait for", "gather jobs", NULL}},
+        {"thread/multiproc/asyncio", 14, {"start thread", "start process", "start task", "spawn", "go", "wait for", "gather jobs", NULL}},
         {"time", 14, {"now", "monotonic", "performance counter", "process time", "thread time",
                        "format time", "parse time", "parse utc time", "readable time",
                        "now in nanoseconds", "monotonic in nanoseconds", "year of", "month of",
@@ -26508,6 +27007,7 @@ static void lsp_emit_completions(StrBuf *sb, const char *txt, int *first_io) {
         {"compress", 3, {"compressed", "decompressed", NULL}},
         {"http", 3, {"http_get", "http_post", "http_status", NULL}},
         {"uuid", 3, {"make_uuid", NULL}},
+        {"map", 3, {"make_map", "map_put", "map_get", "map_get_or", "map_has", "map_delete", "map_len", "map_keys", NULL}},
         {"esp32", 14, {"pin", "led", "serial", "i2c", "spi", "wifi", "bluetooth", NULL}},
         {"arduino", 14, {"pin", "led", "serial", "i2c", "spi", "pwm", "adc", NULL}},
         {"raspberrypi", 14, {"pin", "led", "serial", "i2c", "spi", "gpio", NULL}},
@@ -26731,6 +27231,15 @@ static void lsp_emit_signature_help(StrBuf *sb, const char *txt, size_t cursor) 
         {"http_post", "http_post(url: str, data: str) -> string", {"url: str", "data: str", NULL}},
         {"http_status", "http_status(url: str) -> i64", {"url: str", NULL}},
         {"make_uuid", "make_uuid() -> string", {NULL}},
+        {"make_map", "make_map() -> map", {NULL}},
+        {"map_put", "map_put(m: map, key: str, value) -> bool", {"m: map", "key: str", "value", NULL}},
+        {"map_get", "map_get(m: map, key: str)", {"m: map", "key: str", NULL}},
+        {"map_get_or", "map_get_or(m: map, key: str, fallback)", {"m: map", "key: str", "fallback", NULL}},
+        {"map_has", "map_has(m: map, key: str) -> bool", {"m: map", "key: str", NULL}},
+        {"map_delete", "map_delete(m: map, key: str) -> bool", {"m: map", "key: str", NULL}},
+        {"map_len", "map_len(m: map) -> i64", {"m: map", NULL}},
+        {"map_keys", "map_keys(m: map) -> [string]", {"m: map", NULL}},
+        {"sprint", "sprint(format: str, ...) -> string", {"format: str", "...", NULL}},
     };
     for (size_t k = 0; k < sizeof(known) / sizeof(known[0]); k++) {
         if (strcmp(callee, known[k].name) != 0) continue;
@@ -27108,7 +27617,7 @@ static void lsp_emit_code_actions(StrBuf *sb, const char *uri, const char *txt,
         if (lsp_word_at(txt, cursor, &bs, &be)) {
             char *word = xstrndup(txt + bs, be - bs);
             static const char *skip_words[] = {
-                "let", "mut", "return", "if", "else", "while", "for", "in",
+                "let", "mut", "const", "match", "return", "if", "else", "while", "for", "in",
                 "break", "continue", "defer", "pub", "class", "enum", "interface",
                 "roply", "consultate", "super", "true", "false",
                 "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "isize", "usize",
@@ -27158,7 +27667,7 @@ typedef struct {
 
 static int lsp_is_keyword(const char *word) {
     static const char *kws[] = {
-        "let", "mut", "return", "if", "else", "while", "for", "in",
+        "let", "mut", "const", "match", "return", "if", "else", "while", "for", "in",
         "break", "continue", "defer", "pub", "class", "enum", "interface",
         "roply", "consultate", "super", "true", "false",
         "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "isize", "usize",
@@ -28923,7 +29432,8 @@ static void print_usage(FILE *out) {
         "    rolang::import::<regex>      enables regex_match/regex_find/regex_groups (PCRE2 patterns)\n"
         "    rolang::import::<compress>   enables compressed/decompressed (zlib, base64 text)\n"
         "    rolang::import::<http>       enables http_get/http_post/http_status (libcurl)\n"
-        "    rolang::import::<uuid>       enables make_uuid()\n",
+        "    rolang::import::<uuid>       enables make_uuid()\n"
+        "    rolang::import::<map>        enables make_map/map_put/map_get/map_has/map_delete/map_len/map_keys\n",
         ROLANG_VERSION);
 }
 

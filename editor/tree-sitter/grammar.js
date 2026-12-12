@@ -95,6 +95,7 @@ module.exports = grammar({
     [$.socket_scan, $.expression_statement],
     [$.socket_statement, $.parenthesized_expression],
     [$.socket_scan, $.flipper_op],
+    [$.go_statement, $.expression_statement],
   ],
 
   rules: {
@@ -285,6 +286,9 @@ module.exports = grammar({
       $.continue_statement,
       $.defer_statement,
       $.consultate_statement,
+      $.const_statement,
+      $.match_statement,
+      $.go_statement,
       $.cli_statement,
       $.gui_statement,
       $.socket_statement,
@@ -735,6 +739,49 @@ module.exports = grammar({
       'defer',
       field('call', $.expression),
       ';',
+    ),
+
+    const_statement: $ => seq(
+      optional('pub'),
+      'const',
+      field('name', $.identifier),
+      optional(seq(':', field('type', $.type))),
+      '=',
+      field('value', $.expression),
+      ';',
+    ),
+
+    go_statement: $ => seq(
+      'go',
+      field('call', $.expression),
+      ';',
+    ),
+
+    match_statement: $ => seq(
+      'match',
+      field('value', $.expression),
+      '{',
+      repeat($.match_arm),
+      '}',
+      '}',
+    ),
+
+    match_arm: $ => seq(
+      $.match_pattern,
+      '=>',
+      $.block,
+    ),
+
+    match_pattern: $ => choice(
+      '_',
+      $.number_literal,
+      $.float_literal,
+      $.string_literal,
+      $.char_literal,
+      $.bool_literal,
+      $.enum_value,
+      seq('-', choice($.number_literal, $.float_literal)),
+      $.identifier,
     ),
 
     consultate_statement: $ => seq(

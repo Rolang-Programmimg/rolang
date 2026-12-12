@@ -1,48 +1,90 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="360" viewBox="0 0 920 360" font-family="Verdana, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="506" viewBox="0 0 920 506" font-family="Verdana, sans-serif">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="460" y="34" text-anchor="middle" font-size="21" font-weight="bold" fill="#12303f">LogLens race — median wall time per run</text>
 <text x="460" y="56" text-anchor="middle" font-size="13" fill="#5b7183">1,000,000-line access log · median of 5 fresh processes × 10 races · lower is better</text>
 <text x="78" y="100" text-anchor="end" font-size="16" font-weight="bold" fill="#12303f">RoLang</text>
-<rect x="90" y="78" width="261.3" height="26" rx="4" fill="#0f766e"/>
-<circle cx="344.7" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="320.6" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="308.7" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="309.2" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="448.8" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="351.3" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="351.8" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="351.4" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="400.0" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="381.1" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
-<text x="359.3" y="96" font-size="14" fill="#12303f">1.33s median</text>
-<text x="90" y="122" font-size="11" fill="#5b7183">dots: each race median (min 1.12s · max 1.83s)</text>
-<text x="78" y="164" text-anchor="end" font-size="16" font-weight="bold" fill="#12303f">Go</text>
-<rect x="90" y="142" width="487.0" height="26" rx="4" fill="#2563eb"/>
-<circle cx="530.4" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="645.6" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="641.6" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="578.4" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="575.6" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="581.5" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="605.8" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="547.0" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="507.8" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="489.0" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
-<text x="585.0" y="160" font-size="14" fill="#12303f">2.49s median</text>
-<text x="90" y="186" font-size="11" fill="#5b7183">dots: each race median (min 2.04s · max 2.84s)</text>
-<text x="78" y="228" text-anchor="end" font-size="16" font-weight="bold" fill="#12303f">C++</text>
-<rect x="90" y="206" width="567.8" height="26" rx="4" fill="#475569"/>
-<circle cx="633.9" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="644.2" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="614.9" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="647.5" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="656.2" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="659.5" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="659.9" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="663.3" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="733.5" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
-<circle cx="713.0" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
-<text x="665.8" y="224" font-size="14" fill="#12303f">2.90s median</text>
-<text x="90" y="250" font-size="11" fill="#5b7183">dots: each race median (min 2.68s · max 3.29s)</text>
-<text x="460" y="342" text-anchor="middle" font-size="15" font-weight="bold" fill="#0f766e">RoLang won 10 consecutive races against both C++ and Go</text>
+<rect x="90" y="78" width="22.3" height="26" rx="4" fill="#0f766e"/>
+<circle cx="111.7" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="112.2" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="112.2" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="112.1" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="112.4" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="112.4" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="112.3" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="112.5" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="112.3" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="112.1" cy="91" r="3.2" fill="#ffffff" opacity="0.85"/>
+<text x="120.3" y="96" font-size="14" fill="#12303f">0.18s median</text>
+<text x="90" y="122" font-size="11" fill="#5b7183">dots: each race median (min 0.17s · max 0.18s)</text>
+<text x="78" y="164" text-anchor="end" font-size="16" font-weight="bold" fill="#12303f">Rust</text>
+<rect x="90" y="142" width="30.7" height="26" rx="4" fill="#b45309"/>
+<circle cx="122.7" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="120.8" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="120.4" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="120.8" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="121.3" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="120.6" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="120.6" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="120.6" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="123.0" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="120.4" cy="155" r="3.2" fill="#ffffff" opacity="0.85"/>
+<text x="128.7" y="160" font-size="14" fill="#12303f">0.25s median</text>
+<text x="90" y="186" font-size="11" fill="#5b7183">dots: each race median (min 0.24s · max 0.26s)</text>
+<text x="78" y="228" text-anchor="end" font-size="16" font-weight="bold" fill="#12303f">Python</text>
+<rect x="90" y="206" width="198.9" height="26" rx="4" fill="#a16207"/>
+<circle cx="292.2" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="283.6" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="290.3" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="283.8" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="294.4" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="285.7" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="284.3" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="289.2" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="288.6" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="297.1" cy="219" r="3.2" fill="#ffffff" opacity="0.85"/>
+<text x="296.9" y="224" font-size="14" fill="#12303f">1.60s median</text>
+<text x="90" y="250" font-size="11" fill="#5b7183">dots: each race median (min 1.55s · max 1.66s)</text>
+<text x="78" y="292" text-anchor="end" font-size="16" font-weight="bold" fill="#12303f">C++</text>
+<rect x="90" y="270" width="332.9" height="26" rx="4" fill="#475569"/>
+<circle cx="424.6" cy="283" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="424.8" cy="283" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="422.4" cy="283" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="423.4" cy="283" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="441.9" cy="283" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="422.4" cy="283" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="422.3" cy="283" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="421.8" cy="283" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="423.5" cy="283" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="422.3" cy="283" r="3.2" fill="#ffffff" opacity="0.85"/>
+<text x="430.9" y="288" font-size="14" fill="#12303f">2.67s median</text>
+<text x="90" y="314" font-size="11" fill="#5b7183">dots: each race median (min 2.66s · max 2.82s)</text>
+<text x="78" y="356" text-anchor="end" font-size="16" font-weight="bold" fill="#12303f">Go</text>
+<rect x="90" y="334" width="354.1" height="26" rx="4" fill="#2563eb"/>
+<circle cx="421.4" cy="347" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="436.7" cy="347" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="446.9" cy="347" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="464.1" cy="347" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="461.9" cy="347" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="449.6" cy="347" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="449.8" cy="347" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="418.4" cy="347" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="441.4" cy="347" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="432.5" cy="347" r="3.2" fill="#ffffff" opacity="0.85"/>
+<text x="452.1" y="352" font-size="14" fill="#12303f">2.84s median</text>
+<text x="90" y="378" font-size="11" fill="#5b7183">dots: each race median (min 2.63s · max 3.00s)</text>
+<text x="78" y="420" text-anchor="end" font-size="16" font-weight="bold" fill="#12303f">C</text>
+<rect x="90" y="398" width="637.4" height="26" rx="4" fill="#334155"/>
+<circle cx="716.2" cy="411" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="721.3" cy="411" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="733.5" cy="411" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="717.7" cy="411" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="730.2" cy="411" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="727.0" cy="411" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="727.8" cy="411" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="714.1" cy="411" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="729.8" cy="411" r="3.2" fill="#ffffff" opacity="0.85"/>
+<circle cx="728.5" cy="411" r="3.2" fill="#ffffff" opacity="0.85"/>
+<text x="735.4" y="416" font-size="14" fill="#12303f">5.11s median</text>
+<text x="90" y="442" font-size="11" fill="#5b7183">dots: each race median (min 5.01s · max 5.16s)</text>
+<text x="460" y="488" text-anchor="middle" font-size="15" font-weight="bold" fill="#0f766e">RoLang won 10 consecutive races against Go, C, C++, Python and Rust</text>
 </svg>

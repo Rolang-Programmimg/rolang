@@ -130,8 +130,8 @@ cat > "$TMP/badimport.ro" <<'EOF'
 rolang::import::<fmt>
 stack->main() {}}
 EOF
-expect_error "unknown import is rejected (only quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi, blues, regex, compress, http and uuid exist)" "$TMP/badimport.ro" \
-    "twenty-one imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi, blues, regex, compress, http and uuid"
+expect_error "unknown import is rejected (only quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi, blues, regex, compress, http, uuid and map exist)" "$TMP/badimport.ro" \
+    "twenty-two imports, quickprt, errors, io, linux, CLI, GUI, socket, filesys, ai, sql, systemproc, hashit, json, thread/multiproc/asyncio, time, wifi, blues, regex, compress, http, uuid and map"
 
 # --- wifi/blues imports: name and start this machine's radios -------
 # The fake-tool tests stub nmcli/bluetoothctl, i.e. the Linux backends;
@@ -2227,6 +2227,195 @@ stack->main() {
 EOF
 expect_error "uuid: make_uuid without import is rejected" "$TMP/uuid_noimport.ro" \
     "'make_uuid' needs the uuid import"
+cat > "$TMP/match_main.ro" <<'EOF'
+rolang::import::<quickprt>
+const MAX: i64 = 100;
+stack->main() {
+    let s := sprint("n={} s={} f={:.2} hex={:#x}", 42, "hi", 3.14159, 255);
+    prt_("sprint={}", s);
+    match 2 {
+        1 => {
+            prt_("one");
+          }
+        }
+        2 => {
+            prt_("two");
+          }
+        }
+        _ => {
+            prt_("other");
+          }
+        }
+      }
+    }
+    match "go" {
+        "stop" => {
+            prt_("stop");
+          }
+        }
+        word => {
+            prt_("word={}", word);
+          }
+        }
+      }
+    }
+    prt_("max={}", MAX);
+  }
+}
+EOF
+"$BIN" compile "$TMP/match_main.ro" -o "$TMP/match_main.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/match_main.ro" >"$TMP/mt_i.out" 2>&1 \
+   && timeout 20 "$TMP/match_main.bin" >"$TMP/mt_n.out" 2>&1 \
+   && diff -q "$TMP/mt_i.out" "$TMP/mt_n.out" >/dev/null \
+   && grep -qF "sprint=n=42 s=hi f=3.14 hex=0xff" "$TMP/mt_i.out" \
+   && grep -qF "word=go" "$TMP/mt_i.out" \
+   && grep -qF "max=100" "$TMP/mt_i.out"; then
+    pass "match/sprint/const: sprint format, literal+binding arms, const interp==native"
+else
+    bad "match/sprint/const: sprint format, literal+binding arms, const interp==native"
+    cat "$TMP/mt_i.out" "$TMP/mt_n.out" 2>/dev/null
+fi
+cat > "$TMP/gostmt_main.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<thread/multiproc/asyncio>
+shared total = 0;
+make event done;
+build-> bump() -> i64 {
+    lock guard;
+    increase total by 5;
+    unlock guard;
+    signal done;
+    return 0;
+  }
+}
+make lock guard;
+stack->main() {
+    go bump();
+    wait for signal done;
+    read total as cur;
+    prt_("total={}", cur);
+  }
+}
+EOF
+"$BIN" compile "$TMP/gostmt_main.ro" -o "$TMP/gostmt_main.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/gostmt_main.ro" >"$TMP/gow_i.out" 2>&1 \
+   && timeout 20 "$TMP/gostmt_main.bin" >"$TMP/gow_n.out" 2>&1 \
+   && diff -q "$TMP/gow_i.out" "$TMP/gow_n.out" >/dev/null \
+   && grep -qF "total=5" "$TMP/gow_i.out"; then
+    pass "concurrency: go statement (fire-and-forget) interp==native"
+else
+    bad "concurrency: go statement (fire-and-forget) interp==native"
+    cat "$TMP/gow_i.out" "$TMP/gow_n.out" 2>/dev/null
+fi
+cat > "$TMP/map_main.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<map>
+stack->main() {
+    let m := make_map();
+    prt_("new={} len={}", map_put(m, "a", 41), map_len(m));
+    map_put(m, "a", 42);
+    map_put(m, "b", "text");
+    let n: i64 = map_get(m, "a");
+    let s: string = map_get(m, "b");
+    prt_("get a={} b={} or={} has={} len={}", n, map_get(m, "b"), map_get_or(m, "zz", -1), map_has(m, "b"), map_len(m));
+    prt_("keys={}", map_keys(m));
+    prt_("del={} has={}", map_delete(m, "a"), map_has(m, "a"));
+  }
+}
+EOF
+"$BIN" compile "$TMP/map_main.ro" -o "$TMP/map_main.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/map_main.ro" >"$TMP/mp_i.out" 2>&1 \
+   && timeout 20 "$TMP/map_main.bin" >"$TMP/mp_n.out" 2>&1 \
+   && diff -q "$TMP/mp_i.out" "$TMP/mp_n.out" >/dev/null \
+   && grep -qF "get a=42 b=text or=-1 has=true len=2" "$TMP/mp_i.out" \
+   && grep -qF "keys=[a, b]" "$TMP/mp_i.out"; then
+    pass "map: put/get/get_or/has/keys/delete/len interp==native"
+else
+    bad "map: put/get/get_or/has/keys/delete/len interp==native"
+    cat "$TMP/mp_i.out" "$TMP/mp_n.out" 2>/dev/null
+fi
+cat > "$TMP/map_bad.ro" <<'EOF'
+rolang::import::<quickprt>
+rolang::import::<map>
+stack->main() {
+    let m := make_map();
+    prt_("{}", map_get(m, "missing"));
+  }
+}
+EOF
+"$BIN" compile "$TMP/map_bad.ro" -o "$TMP/map_bad.bin" >/dev/null 2>&1
+"$BIN" run "$TMP/map_bad.ro" >"$TMP/mpb_i.out" 2>"$TMP/mpb_i.err"; brc_i=$?
+timeout 20 "$TMP/map_bad.bin" >"$TMP/mpb_n.out" 2>"$TMP/mpb_n.err"; brc_n=$?
+if [ "$brc_i" = 5 ] && [ "$brc_n" = 5 ] && diff -q "$TMP/mpb_i.err" "$TMP/mpb_n.err" >/dev/null \
+   && grep -qF "error[range]: map key not found" "$TMP/mpb_i.err"; then
+    pass "map: missing key is error[range] exit 5 in both engines"
+else
+    bad "map: missing key is error[range] exit 5 in both engines (i=$brc_i n=$brc_n)"
+    cat "$TMP/mpb_i.err" "$TMP/mpb_n.err" 2>/dev/null
+fi
+cat > "$TMP/map_noimport.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let m := make_map();
+    prt_("{}", map_len(m));
+  }
+}
+EOF
+expect_error "map: make_map without import is rejected" "$TMP/map_noimport.ro" \
+    "'make_map' needs the map import"
+cat > "$TMP/byte_main.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let s := "héllo";
+    let needle := "ll";
+    prt_("len={} blen={} at={} find={} findvar={} slice={} lit={}", s.len, s.byte_len(), s.byte_at(1), s.find_byte("l", 0), s.find_byte(needle, 0), s.byte_slice(1, 3), "abc".byte_at(2));
+    prt_("miss={} end_at={}", s.find_byte("z", 0), s.byte_len());
+  }
+}
+EOF
+"$BIN" compile "$TMP/byte_main.ro" -o "$TMP/byte_main.bin" >/dev/null 2>&1
+if "$BIN" run "$TMP/byte_main.ro" >"$TMP/bm_i.out" 2>&1 \
+   && timeout 20 "$TMP/byte_main.bin" >"$TMP/bm_n.out" 2>&1 \
+   && diff -q "$TMP/bm_i.out" "$TMP/bm_n.out" >/dev/null \
+   && grep -qF "len=5 blen=6 at=195 find=3 findvar=3 slice=" "$TMP/bm_i.out" \
+   && grep -qF "miss=-1 end_at=6" "$TMP/bm_i.out"; then
+    pass "byte methods: byte_len/byte_at/find_byte/byte_slice interp==native"
+else
+    bad "byte methods: byte_len/byte_at/find_byte/byte_slice interp==native"
+    cat "$TMP/bm_i.out" "$TMP/bm_n.out" 2>/dev/null
+fi
+cat > "$TMP/byte_bad.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let s := "hello";
+    prt_("{}", s.byte_at(99));
+  }
+}
+EOF
+"$BIN" compile "$TMP/byte_bad.ro" -o "$TMP/byte_bad.bin" >/dev/null 2>&1
+"$BIN" run "$TMP/byte_bad.ro" >"$TMP/bmb_i.out" 2>"$TMP/bmb_i.err"; brc_i=$?
+timeout 20 "$TMP/byte_bad.bin" >"$TMP/bmb_n.out" 2>"$TMP/bmb_n.err"; brc_n=$?
+cat > "$TMP/byte_bad2.ro" <<'EOF'
+rolang::import::<quickprt>
+stack->main() {
+    let s := "hello";
+    prt_("{}", s.find_byte("l", 99));
+  }
+}
+EOF
+"$BIN" compile "$TMP/byte_bad2.ro" -o "$TMP/byte_bad2.bin" >/dev/null 2>&1
+"$BIN" run "$TMP/byte_bad2.ro" >"$TMP/bmb2_i.out" 2>"$TMP/bmb2_i.err"; brc2_i=$?
+timeout 20 "$TMP/byte_bad2.bin" >"$TMP/bmb2_n.out" 2>"$TMP/bmb2_n.err"; brc2_n=$?
+if [ "$brc_i" = 5 ] && [ "$brc_n" = 5 ] && [ "$brc2_i" = 5 ] && [ "$brc2_n" = 5 ] \
+   && diff -q "$TMP/bmb_i.err" "$TMP/bmb_n.err" >/dev/null \
+   && diff -q "$TMP/bmb2_i.err" "$TMP/bmb2_n.err" >/dev/null \
+   && grep -qF "error[range]: byte index 99 out of bounds for string of length 5 bytes" "$TMP/bmb_i.err" \
+   && grep -qF "error[range]: byte index 99 out of bounds for string of length 5 bytes" "$TMP/bmb2_i.err"; then
+    pass "byte methods: out-of-range byte_at/find_byte error[range] exit 5 both engines"
+else
+    bad "byte methods: out-of-range byte_at/find_byte error[range] exit 5 both engines (i=$brc_i n=$brc_n i2=$brc2_i n2=$brc2_n)"
+    cat "$TMP/bmb_i.err" "$TMP/bmb_n.err" "$TMP/bmb2_i.err" "$TMP/bmb2_n.err" 2>/dev/null
+fi
 cat > "$TMP/sock_noimport.ro" <<'EOF'
 stack->main() {
     set_client("127.0.0.1:9000") {

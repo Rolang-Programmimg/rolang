@@ -207,7 +207,7 @@ static char *em_ctype_base(const char *t) {
     if (strcmp(t, "f32") == 0) return xstrdup("float");
     if (strcmp(t, "f64") == 0) return xstrdup("double");
     if (strcmp(t, "bool") == 0) return xstrdup("_Bool");
-    if (strcmp(t, "hasher") == 0 || strcmp(t, "json") == 0 || strcmp(t, "job") == 0 ||
+    if (strcmp(t, "hasher") == 0 || strcmp(t, "json") == 0 || strcmp(t, "map") == 0 || strcmp(t, "job") == 0 ||
         strcmp(t, "lock") == 0 || strcmp(t, "event") == 0 || strcmp(t, "semaphore") == 0 ||
         strcmp(t, "condition") == 0 || strcmp(t, "barrier") == 0 || strcmp(t, "queue") == 0 ||
         strcmp(t, "shared") == 0) return xstrdup("void*");
@@ -240,7 +240,7 @@ static char *em_ctype(const char *t) {
     if (strcmp(t, "f32") == 0) return xstrdup("float");
     if (strcmp(t, "f64") == 0) return xstrdup("double");
     if (strcmp(t, "bool") == 0) return xstrdup("_Bool");
-    if (strcmp(t, "hasher") == 0 || strcmp(t, "json") == 0 || strcmp(t, "job") == 0 ||
+    if (strcmp(t, "hasher") == 0 || strcmp(t, "json") == 0 || strcmp(t, "map") == 0 || strcmp(t, "job") == 0 ||
         strcmp(t, "lock") == 0 || strcmp(t, "event") == 0 || strcmp(t, "semaphore") == 0 ||
         strcmp(t, "condition") == 0 || strcmp(t, "barrier") == 0 || strcmp(t, "queue") == 0 ||
         strcmp(t, "shared") == 0) return xstrdup("void*");
@@ -675,6 +675,11 @@ static char *em_retain_call(const char *t, const char *expr) {
         free(s);
         return out;
     }
+    if (strcmp(t, "map") == 0) {
+        out = xmalloc(strlen(expr) * 2 + 24);
+        sprintf(out, "if (%s) ((RoMap *)(%s))->refcount++", expr, expr);
+        return out;
+    }
     if (strcmp(t, "json") == 0 || strcmp(t, "hasher") == 0 || strcmp(t, "job") == 0 ||
         strcmp(t, "lock") == 0 || strcmp(t, "event") == 0 || strcmp(t, "semaphore") == 0 ||
         strcmp(t, "condition") == 0 || strcmp(t, "barrier") == 0 || strcmp(t, "queue") == 0) {
@@ -717,6 +722,7 @@ static char *em_release_call(const char *t, const char *expr) {
     }
     if (em_is_array_type(t) || em_is_fn_type(t) || find_class(t) ||
         find_enum_fwd(t) || strcmp(t, "hasher") == 0 || strcmp(t, "json") == 0 ||
+        strcmp(t, "map") == 0 ||
         strcmp(t, "job") == 0 || strcmp(t, "lock") == 0 || strcmp(t, "event") == 0 ||
         strcmp(t, "semaphore") == 0 || strcmp(t, "condition") == 0 ||
         strcmp(t, "barrier") == 0 || strcmp(t, "queue") == 0 || strcmp(t, "shared") == 0) {
@@ -750,6 +756,7 @@ static char *em_release_name_for(const char *t) {
     if (strcmp(t, "string") == 0 || strcmp(t, "code") == 0) return xstrdup("ro_release_str");
     if (strcmp(t, "hasher") == 0) return xstrdup("ro_hash_release");
     if (strcmp(t, "json") == 0) return xstrdup("ro_json_release");
+    if (strcmp(t, "map") == 0) return xstrdup("ro_map_release");
     if (strcmp(t, "job") == 0) return xstrdup("ro_job_release");
     if (strcmp(t, "lock") == 0) return xstrdup("ro_lock_release");
     if (strcmp(t, "event") == 0) return xstrdup("ro_event_release");
@@ -815,15 +822,13 @@ static void em_emit_struct_for(const char *t) {
                   "    for (;;) {\n"
                   "        if (*p == '\\0') {\n"
                   "            if (a->count >= a->cap) { a->cap *= 2; a->elems = xrealloc(a->elems, (size_t)a->cap * sizeof(char *)); }\n"
-                  "            char *part = xmalloc((size_t)(p - start) + 1); memcpy(part, start, (size_t)(p - start)); part[p - start] = 0;\n"
-                  "            a->elems[a->count++] = ro_str_box_take(part);\n"
+                  "            { RoStrHdr *hdr = xmalloc(sizeof(RoStrHdr) + (size_t)(p - start) + 1); hdr->refcount = 1; hdr->len = (int64_t)(p - start); memcpy(hdr->data, start, (size_t)(p - start)); hdr->data[p - start] = 0; a->elems[a->count++] = hdr->data; }\n"
                   "            break;\n"
                   "        }\n"
                   "        size_t adv; int64_t cp = ro_utf8_decode(p, &adv);\n"
                   "        if (cp == sep) {\n"
                   "            if (a->count >= a->cap) { a->cap *= 2; a->elems = xrealloc(a->elems, (size_t)a->cap * sizeof(char *)); }\n"
-                  "            char *part = xmalloc((size_t)(p - start) + 1); memcpy(part, start, (size_t)(p - start)); part[p - start] = 0;\n"
-                  "            a->elems[a->count++] = ro_str_box_take(part);\n"
+                  "            { RoStrHdr *hdr = xmalloc(sizeof(RoStrHdr) + (size_t)(p - start) + 1); hdr->refcount = 1; hdr->len = (int64_t)(p - start); memcpy(hdr->data, start, (size_t)(p - start)); hdr->data[p - start] = 0; a->elems[a->count++] = hdr->data; }\n"
                   "            p += adv; start = p;\n"
                   "        } else p += adv;\n"
                   "    }\n"
@@ -1119,7 +1124,7 @@ static void em_var_pop_scope(void) {
 static int em_is_ref_type(const char *t) {
     return t && (em_is_array_type(t) || em_is_fn_type(t) || find_class(t) != NULL ||
                  find_enum_fwd(t) != NULL || strcmp(t, "hasher") == 0 ||
-                 strcmp(t, "json") == 0 || strcmp(t, "job") == 0 ||
+                 strcmp(t, "json") == 0 || strcmp(t, "map") == 0 || strcmp(t, "job") == 0 ||
                  strcmp(t, "lock") == 0 || strcmp(t, "event") == 0 ||
                  strcmp(t, "semaphore") == 0 || strcmp(t, "condition") == 0 ||
                  strcmp(t, "barrier") == 0 || strcmp(t, "queue") == 0);
@@ -1549,6 +1554,14 @@ static char *em_infer_call_type(Expr *e) {
     if (is_regex_builtin(e->name))
         return xstrdup(strcmp(e->name, "regex_match") == 0 ? "bool" : "[string]");
     if (is_uuid_builtin(e->name)) return xstrdup("string");
+    if (is_map_builtin(e->name)) {
+        if (strcmp(e->name, "make_map") == 0) return xstrdup("map");
+        if (strcmp(e->name, "map_keys") == 0) return xstrdup("[string]");
+        if (strcmp(e->name, "map_len") == 0) return xstrdup("i64");
+        if (strcmp(e->name, "map_put") == 0 || strcmp(e->name, "map_has") == 0 ||
+            strcmp(e->name, "map_delete") == 0) return xstrdup("bool");
+        return xstrdup("unknown");
+    }
     if (is_compress_builtin(e->name)) return xstrdup("string");
     if (is_http_builtin(e->name))
         return xstrdup(strcmp(e->name, "http_status") == 0 ? "i64" : "string");
@@ -1736,6 +1749,9 @@ static char *em_infer_type(Expr *e) {
                 return xstrdup("void");
             }
             if ((strcmp(bt, "string") == 0 || strcmp(bt, "code") == 0)) {
+                if (strcmp(e->name, "byte_len") == 0 || strcmp(e->name, "byte_at") == 0 ||
+                    strcmp(e->name, "find_byte") == 0) return xstrdup("i64");
+                if (strcmp(e->name, "byte_slice") == 0) return xstrdup("string");
                 if (strcmp(e->name, "contains") == 0 || strcmp(e->name, "starts_with") == 0 ||
                     strcmp(e->name, "ends_with") == 0) return xstrdup("bool");
                 if (strcmp(e->name, "split") == 0) return xstrdup("[string]");
@@ -1858,7 +1874,7 @@ static char *em_infer_type(Expr *e) {
             return r;
         }
         case EX_CALL: return em_infer_call_type(e);
-        case EX_PRINT: return xstrdup("void");
+        case EX_PRINT: return xstrdup(strcmp(e->name, "sprint") == 0 ? "string" : "void");
         case EX_TRY: {
             char *t = em_infer_type(e->left);
             char *vt = NULL, *ek = NULL;
@@ -2145,6 +2161,12 @@ static void em_emit_temp_release(const char *type, const char *temp_expr) {
 
 static void em_boxed(Expr *e) {
     char *t = em_infer_type(e);
+    if (e->kind == EX_CALL &&
+        (strcmp(e->name, "map_get") == 0 || strcmp(e->name, "map_get_or") == 0)) {
+        em_expr(e, "unknown");
+        free(t);
+        return;
+    }
     if (e->kind == EX_VAR && em_var_is_rowval(e->name)) {
         /* SQL row variables are already RoVal locals. */
         fprintf(g_em->out, "v_%s", e->name);
@@ -2195,6 +2217,10 @@ static void em_boxed(Expr *e) {
         em_expr(e, t);
         fputc(')', g_em->out);
         free(s);
+    } else if (strcmp(t, "map") == 0) {
+        fputs("ro_box_map((RoMap *)(", g_em->out);
+        em_expr(e, t);
+        fputs("))", g_em->out);
     } else if (strcmp(t, "json") == 0) {
         fputs("ro_box_json((", g_em->out);
         em_expr(e, t);
@@ -2734,6 +2760,10 @@ static void em_emit_box_c(const char *cexpr, const char *t) {
     }
     if (strcmp(t, "char") == 0) {
         fprintf(g_em->out, "ro_chr((int64_t)(%s))", cexpr);
+        return;
+    }
+    if (strcmp(t, "map") == 0) {
+        fprintf(g_em->out, "ro_box_map((RoMap *)(%s))", cexpr);
         return;
     }
     if (strcmp(t, "json") == 0) {
@@ -3680,6 +3710,62 @@ static void em_expr_raw(Expr *e, const char *expected) {
                 snprintf(sbuf, sizeof sbuf, "__sb%d", base);
                 snprintf(abuf, sizeof abuf, "__sa%d", base);
                 snprintf(bbuf, sizeof bbuf, "__sb2_%d", base);
+                if (strcmp(mname, "byte_len") == 0) {
+                    fprintf(g_em->out, "({ char *%s = ", sbuf);
+                    em_expr(e->left, "string");
+                    fprintf(g_em->out, "; (int64_t)strlen(%s); })", sbuf);
+                    return;
+                }
+                if (strcmp(mname, "byte_at") == 0) {
+                    fprintf(g_em->out, "({ char *%s = ", sbuf);
+                    em_expr(e->left, "string");
+                    fprintf(g_em->out, "; int64_t %s = ", abuf);
+                    if (e->argc > 0) em_expr(e->args[0], "i64");
+                    else fputs("0", g_em->out);
+                    fprintf(g_em->out, "; ({ int64_t __bl = ((RoStrHdr *)((char *)%s - sizeof(RoStrHdr)))->len; if (%s < 0 || %s >= __bl) { fprintf(stderr, \"error[range]: byte index %%lld out of bounds for string of length %%lld bytes\\n\", (long long)%s, (long long)__bl); exit(5); } (int64_t)(unsigned char)%s[%s]; }); })", sbuf, abuf, abuf, abuf, sbuf, abuf);
+                    return;
+                }
+                if (strcmp(mname, "find_byte") == 0) {
+                    if (e->argc > 0 && e->args[0]->kind == EX_STRING) {
+                        const char *lit = e->args[0]->str_val ? e->args[0]->str_val : "";
+                        size_t llen = strlen(lit);
+                        fprintf(g_em->out, "({ char *%s = ", sbuf);
+                        em_expr(e->left, "string");
+                        fprintf(g_em->out, "; int64_t %s = ", bbuf);
+                        if (e->argc > 1) em_expr(e->args[1], "i64");
+                        else fputs("0", g_em->out);
+                        if (llen == 1) {
+                            fprintf(g_em->out, "; ({ int64_t __bl = ((RoStrHdr *)((char *)%s - sizeof(RoStrHdr)))->len; if (%s < 0 || %s > __bl) { fprintf(stderr, \"error[range]: byte index %%lld out of bounds for string of length %%lld bytes\\n\", (long long)%s, (long long)__bl); exit(5); } const char *__hit = memchr(%s + %s, %u, (size_t)(__bl - %s)); __hit ? (int64_t)(__hit - %s) : -1; }); })", sbuf, bbuf, bbuf, bbuf, sbuf, bbuf, (unsigned)(unsigned char)lit[0], bbuf, sbuf);
+                        } else {
+                            fprintf(g_em->out, "; ({ int64_t __bl = ((RoStrHdr *)((char *)%s - sizeof(RoStrHdr)))->len; if (%s < 0 || %s > __bl) { fprintf(stderr, \"error[range]: byte index %%lld out of bounds for string of length %%lld bytes\\n\", (long long)%s, (long long)__bl); exit(5); } const char *__hit = strstr(%s + %s, ", sbuf, bbuf, bbuf, bbuf, sbuf, bbuf);
+                            em_c_string(lit);
+                            fprintf(g_em->out, "); __hit ? (int64_t)(__hit - %s) : -1; }); })", sbuf);
+                        }
+                        return;
+                    }
+                    fprintf(g_em->out, "({ char *%s = ", sbuf);
+                    em_expr(e->left, "string");
+                    fprintf(g_em->out, "; char *%s = ", abuf);
+                    if (e->argc > 0) em_expr(e->args[0], "string");
+                    else fputs("\"\"", g_em->out);
+                    fprintf(g_em->out, "; int64_t %s = ", bbuf);
+                    if (e->argc > 1) em_expr(e->args[1], "i64");
+                    else fputs("0", g_em->out);
+                    fprintf(g_em->out, "; ro_find_byte(%s, %s, %s); })", sbuf, abuf, bbuf);
+                    return;
+                }
+                if (strcmp(mname, "byte_slice") == 0) {
+                    fprintf(g_em->out, "({ char *%s = ", sbuf);
+                    em_expr(e->left, "string");
+                    fprintf(g_em->out, "; int64_t %s = ", abuf);
+                    if (e->argc > 0) em_expr(e->args[0], "i64");
+                    else fputs("0", g_em->out);
+                    fprintf(g_em->out, "; int64_t %s = ", bbuf);
+                    if (e->argc > 1) em_expr(e->args[1], "i64");
+                    else fputs("0", g_em->out);
+                    fprintf(g_em->out, "; ro_byte_slice(%s, %s, %s); })", sbuf, abuf, bbuf);
+                    return;
+                }
                 if (strcmp(mname, "trim") == 0 || strcmp(mname, "trim_start") == 0 ||
                     strcmp(mname, "trim_end") == 0) {
                     int mode = strcmp(mname, "trim_start") == 0 ? 1
@@ -4126,6 +4212,46 @@ static void em_expr_raw(Expr *e, const char *expected) {
                 fputs("ro_make_uuid()", g_em->out);
                 return;
             }
+            if (is_map_builtin(e->name)) {
+                if (strcmp(e->name, "make_map") == 0) {
+                    fputs("ro_make_map()", g_em->out);
+                    return;
+                }
+                if (strcmp(e->name, "map_keys") == 0) {
+                    em_emit_struct_for("[string]");
+                    int id = em_tmp();
+                    fprintf(g_em->out, "({ struct RoMapKeys __l%d = ro_map_keys((RoMap *)(", id);
+                    em_expr(e->args[0], "map");
+                    fprintf(g_em->out, ")); struct Arr_string *__a%d = xmalloc(sizeof(struct Arr_string)); __a%d->count = __l%d.count; __a%d->cap = __l%d.count; __a%d->refcount = 1; __a%d->elems = __l%d.items; __a%d; })",
+                            id, id, id, id, id, id, id, id, id);
+                    return;
+                }
+                {
+                    const char *conv = NULL;
+                    if ((strcmp(e->name, "map_get") == 0 || strcmp(e->name, "map_get_or") == 0) &&
+                        expected && strcmp(expected, "unknown") != 0 && strcmp(expected, "void") != 0) {
+                        if (ct_is_int_type(expected) || strcmp(expected, "char") == 0) conv = "ro_val_as_i64";
+                        else if (ct_is_float_type(expected)) conv = "ro_val_as_f64";
+                        else if (strcmp(expected, "bool") == 0) conv = "ro_val_as_bool";
+                        else if (strcmp(expected, "string") == 0 || strcmp(expected, "code") == 0) conv = "ro_val_as_string";
+                    }
+                    if (conv) fprintf(g_em->out, "%s(", conv);
+                    fprintf(g_em->out, "ro_%s((RoMap *)(", e->name);
+                    em_expr(e->args[0], "map");
+                    fputc(')', g_em->out);
+                    if (e->argc > 1) {
+                        fputs(", ", g_em->out);
+                        em_expr(e->args[1], "string");
+                    }
+                    if (e->argc > 2) {
+                        fputs(", ", g_em->out);
+                        em_boxed(e->args[2]);
+                    }
+                    fputc(')', g_em->out);
+                    if (conv) fputc(')', g_em->out);
+                }
+                return;
+            }
             if (is_compress_builtin(e->name)) {
                 fprintf(g_em->out, "ro_%s(", e->name);
                 em_expr(e->args[0], "string");
@@ -4375,6 +4501,8 @@ static void em_expr_raw(Expr *e, const char *expected) {
                 const char *fmt_handled = NULL;
                 int basetmp = em_tmp();
                 (void)fmt_handled;
+                if (strcmp(e->name, "sprint") == 0)
+                    fprintf(g_em->out, "char *__spr%d; ", basetmp);
                 for (int i = 1; i < e->argc; i++) {
                     char *at = em_infer_type(e->args[i]);
                     if (i > 1) fputs("; ", g_em->out);
@@ -4418,6 +4546,8 @@ static void em_expr_raw(Expr *e, const char *expected) {
                             free(s);
                         } else if (strcmp(at, "string") == 0 || strcmp(at, "code") == 0) {
                             fprintf(g_em->out, "ro_str(__a%d)", basetmp + i);
+                        } else if (strcmp(at, "map") == 0) {
+                            fprintf(g_em->out, "ro_box_map((RoMap*)__a%d)", basetmp + i);
                         } else if (strcmp(at, "json") == 0) {
                             fprintf(g_em->out, "ro_box_json((RoJson*)__a%d)", basetmp + i);
                         } else if (strcmp(at, "job") == 0) {
@@ -4456,6 +4586,8 @@ static void em_expr_raw(Expr *e, const char *expected) {
                     fprintf(g_em->out, "ro_eprt_%s(%s, %d, ", e->err_kind, out, newline);
                 else if (e->fatal)
                     fprintf(g_em->out, "ro_eprt_unknown_fatal(%s, %d, ", out, newline);
+                else if (strcmp(e->name, "sprint") == 0)
+                    fprintf(g_em->out, "__spr%d = ro_sprint(", basetmp);
                 else
                     fprintf(g_em->out, "ro_prt(%s, %d, ", out, newline);
                 em_c_string(g_entry_path ? g_entry_path : "");
@@ -4487,6 +4619,8 @@ static void em_expr_raw(Expr *e, const char *expected) {
                     }
                     free(at);
                 }
+                if (strcmp(e->name, "sprint") == 0)
+                    fprintf(g_em->out, "__spr%d; ", basetmp);
                 fputs("})", g_em->out);
             }
             return;
@@ -5716,14 +5850,16 @@ static void em_stmt(Stmt *s) {
                         em_ind(g_em->indent);
                         fprintf(g_em->out, "ro_job_start_thread(__box%d, ro_job_entry%d, __ja%d);\n", lid, entry, lid);
                     }
-                    em_ind(g_em->indent);
-                    fprintf(g_em->out, "%sv_%s = %s;\n", declpfx, s->name, boxbuf);
-                    em_var_declare_mut(s->name, "job", 1);
-                    em_var_mark_job(s->name, ret, s->conc_kind);
-                    {
-                        char vb[512];
-                        snprintf(vb, sizeof vb, "v_%s", s->name);
-                        em_owned_add_force(vb, "job", 1);
+                    if (s->name) {
+                        em_ind(g_em->indent);
+                        fprintf(g_em->out, "%sv_%s = %s;\n", declpfx, s->name, boxbuf);
+                        em_var_declare_mut(s->name, "job", 1);
+                        em_var_mark_job(s->name, ret, s->conc_kind);
+                        {
+                            char vb[512];
+                            snprintf(vb, sizeof vb, "v_%s", s->name);
+                            em_owned_add_force(vb, "job", 1);
+                        }
                     }
                     break;
                 }
@@ -9052,19 +9188,52 @@ static const char *EM_PRELUDE_HEAD =
 " * at the data of a RoStrHdr (refcount immediately before it), so\n"
 " * literals and computed strings share one retain/release discipline.\n"
 " * Internal scratch buffers (format temps, StrBuf) stay raw. */\n"
-"typedef struct RoStrHdr { int64_t refcount; char data[]; } RoStrHdr;\n"
-"static char *ro_str_box(const char *s) { size_t n = s ? strlen(s) : 0; RoStrHdr *b = xmalloc(sizeof(RoStrHdr) + n + 1); b->refcount = 1; if (s) memcpy(b->data, s, n); b->data[n] = 0; return b->data; }\n"
+"typedef struct RoStrHdr { int64_t refcount; int64_t len; char data[]; } RoStrHdr;\n"
+"static char *ro_str_box(const char *s) { size_t n = s ? strlen(s) : 0; RoStrHdr *b = xmalloc(sizeof(RoStrHdr) + n + 1); b->refcount = 1; b->len = (int64_t)n; if (s) memcpy(b->data, s, n); b->data[n] = 0; return b->data; }\n"
 "static char *ro_str_box_take(char *s) { char *r = ro_str_box(s); free(s); return r; }\n"
 "/* Interned literal boxes (refcount -1 = immortal): retain/release\n"
 " * are no-ops, so literals are safe in borrowed contexts. */\n"
 "static char **ro_str_interned; static size_t ro_str_interned_n, ro_str_interned_cap;\n"
+"static uint64_t ro_intern_hash(const char *s, size_t n) {\n"
+"    uint64_t h = 1469598103934665603ULL ^ (uint64_t)n;\n"
+"    for (size_t i = 0; i < n; i++) { h ^= (unsigned char)s[i]; h *= 1099511628211ULL; }\n"
+"    return h;\n"
+"}\n"
 "static char *ro_str_box_intern(const char *s) {\n"
 "    if (!s) s = \"\";\n"
-"    for (size_t i = 0; i < ro_str_interned_n; i++) if (!strcmp(ro_str_interned[i], s)) return ro_str_interned[i];\n"
+"    size_t n = strlen(s);\n"
+"    uint64_t h = ro_intern_hash(s, n);\n"
+"    if (!ro_str_interned_cap) {\n"
+"        ro_str_interned_cap = 512;\n"
+"        ro_str_interned = xmalloc(ro_str_interned_cap * sizeof(char *));\n"
+"        memset(ro_str_interned, 0, ro_str_interned_cap * sizeof(char *));\n"
+"    }\n"
+"    if ((ro_str_interned_n + 1) * 10 > ro_str_interned_cap * 7) {\n"
+"        size_t ncap = ro_str_interned_cap * 2;\n"
+"        char **nt = xmalloc(ncap * sizeof(char *));\n"
+"        memset(nt, 0, ncap * sizeof(char *));\n"
+"        for (size_t j = 0; j < ro_str_interned_cap; j++) {\n"
+"            char *b = ro_str_interned[j];\n"
+"            if (!b) continue;\n"
+"            RoStrHdr *bh = (RoStrHdr *)((char *)b - sizeof(RoStrHdr));\n"
+"            size_t k = (size_t)ro_intern_hash(b, (size_t)bh->len) & (ncap - 1);\n"
+"            while (nt[k]) k = (k + 1) & (ncap - 1);\n"
+"            nt[k] = b;\n"
+"        }\n"
+"        free(ro_str_interned);\n"
+"        ro_str_interned = nt; ro_str_interned_cap = ncap;\n"
+"    }\n"
+"    size_t mask = ro_str_interned_cap - 1;\n"
+"    size_t i = (size_t)h & mask;\n"
+"    while (ro_str_interned[i]) {\n"
+"        char *b = ro_str_interned[i];\n"
+"        RoStrHdr *bh = (RoStrHdr *)((char *)b - sizeof(RoStrHdr));\n"
+"        if (bh->len == (int64_t)n && !memcmp(b, s, n)) return b;\n"
+"        i = (i + 1) & mask;\n"
+"    }\n"
 "    char *r = ro_str_box(s);\n"
 "    ((RoStrHdr *)((char *)r - sizeof(RoStrHdr)))->refcount = -1;\n"
-"    if (ro_str_interned_n >= ro_str_interned_cap) { ro_str_interned_cap = ro_str_interned_cap ? ro_str_interned_cap * 2 : 32; ro_str_interned = xrealloc(ro_str_interned, ro_str_interned_cap * sizeof(char *)); }\n"
-"    ro_str_interned[ro_str_interned_n++] = r;\n"
+"    ro_str_interned[i] = r; ro_str_interned_n++;\n"
 "    return r;\n"
 "}\n"
 "static void ro_str_retain(char *s) { if (!s) return; RoStrHdr *b = (RoStrHdr *)((char *)s - sizeof(RoStrHdr)); if (b->refcount >= 0) b->refcount++; }\n"
@@ -13512,6 +13681,7 @@ static const char EM_REGEX_PRELUDE[] =
 "    int (*pattern_info)(void *, uint32_t, void *);\n"
 "    void (*code_free)(void *);\n"
 "    int (*get_error)(int, char *, size_t);\n"
+"    int (*jit_compile)(void *, int);\n"
 "} RoPcre2Api;\n"
 "static RoPcre2Api ro_pcre2;\n"
 "static int ro_pcre2_tried;\n"
@@ -13534,6 +13704,7 @@ static const char EM_REGEX_PRELUDE[] =
 "    ro_pcre2.pattern_info = (int (*)(void *, uint32_t, void *))dlsym(ro_pcre2.handle, \"pcre2_pattern_info_8\");\n"
 "    ro_pcre2.code_free = (void (*)(void *))dlsym(ro_pcre2.handle, \"pcre2_code_free_8\");\n"
 "    ro_pcre2.get_error = (int (*)(int, char *, size_t))dlsym(ro_pcre2.handle, \"pcre2_get_error_message_8\");\n"
+"    ro_pcre2.jit_compile = (int (*)(void *, int))dlsym(ro_pcre2.handle, \"pcre2_jit_compile_8\");\n"
 "    if (!ro_pcre2.compile || !ro_pcre2.match || !ro_pcre2.match_data_create ||\n"
 "        !ro_pcre2.match_data_free || !ro_pcre2.get_ovector || !ro_pcre2.pattern_info ||\n"
 "        !ro_pcre2.code_free || !ro_pcre2.get_error)\n"
@@ -13558,6 +13729,7 @@ static const char EM_REGEX_PRELUDE[] =
 "    if (ro_re_cache_code) ro_pcre2.match_data_free(ro_re_cache_md);\n"
 "    if (ro_re_cache_code) ro_pcre2.code_free(ro_re_cache_code);\n"
 "    free(ro_re_cache_pat);\n"
+"    if (ro_pcre2.jit_compile) (void)ro_pcre2.jit_compile(code, 1);\n"
 "    ro_re_cache_pat = xstrdup2(pat);\n"
 "    ro_re_cache_code = code;\n"
 "    ro_re_cache_md = ro_pcre2.match_data_create(code, NULL);\n"
@@ -13885,6 +14057,148 @@ static const char EM_HTTP_PRELUDE[] =
 "}\n"
 "\n";
 
+static const char EM_MAP_PRELUDE[] =
+"/* Map import (string-keyed hash map, open addressing). */\n"
+"static char *ro_format_default(RoVal v);\n"
+"typedef struct { char *key; RoVal v; int used; } RoMapEntry;\n"
+"typedef struct RoMap { RoMapEntry *entries; int64_t cap, count; int64_t refcount; } RoMap;\n"
+"typedef struct RoMapKeys { char **items; int64_t count; } RoMapKeys;\n"
+"static _Noreturn void ro_map_die(const char *kind, const char *msg) {\n"
+"    int code = strcmp(kind, \"range\") == 0 ? 5 : 10;\n"
+"    fprintf(stderr, \"error[%s]: %s\\n\", kind, msg);\n"
+"    exit(code);\n"
+"}\n"
+"static uint64_t ro_map_hash(const char *s) {\n"
+"    uint64_t h = 1469598103934665603ULL;\n"
+"    for (const unsigned char *p = (const unsigned char *)s; *p; p++) { h ^= *p; h *= 1099511628211ULL; }\n"
+"    return h;\n"
+"}\n"
+"static RoMapEntry *ro_map_find_slot(RoMap *m, const char *key) {\n"
+"    size_t mask = (size_t)m->cap - 1;\n"
+"    size_t i = (size_t)ro_map_hash(key) & mask;\n"
+"    while (m->entries[i].used) {\n"
+"        if (strcmp(m->entries[i].key, key) == 0) return &m->entries[i];\n"
+"        i = (i + 1) & mask;\n"
+"    }\n"
+"    return &m->entries[i];\n"
+"}\n"
+"static void ro_map_grow(RoMap *m) {\n"
+"    int64_t ncap = m->cap ? m->cap * 2 : 16;\n"
+"    RoMapEntry *ne = xmalloc(sizeof(RoMapEntry) * (size_t)ncap);\n"
+"    memset(ne, 0, sizeof(RoMapEntry) * (size_t)ncap);\n"
+"    RoMapEntry *old = m->entries;\n"
+"    int64_t ocap = m->cap;\n"
+"    m->entries = ne; m->cap = ncap; m->count = 0;\n"
+"    for (int64_t i = 0; i < ocap; i++) {\n"
+"        if (!old[i].used) continue;\n"
+"        RoMapEntry *slot = ro_map_find_slot(m, old[i].key);\n"
+"        *slot = old[i];\n"
+"        m->count++;\n"
+"    }\n"
+"    free(old);\n"
+"}\n"
+"static RoMap *ro_make_map(void) {\n"
+"    RoMap *m = xmalloc(sizeof(RoMap));\n"
+"    memset(m, 0, sizeof *m);\n"
+"    m->cap = 16;\n"
+"    m->entries = xmalloc(sizeof(RoMapEntry) * 16);\n"
+"    memset(m->entries, 0, sizeof(RoMapEntry) * 16);\n"
+"    m->refcount = 1;\n"
+"    return m;\n"
+"}\n"
+"static void ro_map_release(void *p) {\n"
+"    RoMap *m = (RoMap *)p;\n"
+"    if (!m || --m->refcount > 0) return;\n"
+"    for (int64_t i = 0; i < m->cap; i++) if (m->entries[i].used) free(m->entries[i].key);\n"
+"    free(m->entries);\n"
+"    free(m);\n"
+"}\n"
+"static _Bool ro_map_put(RoMap *m, const char *key, RoVal v) {\n"
+"    if ((m->count + 1) * 10 > m->cap * 7) ro_map_grow(m);\n"
+"    RoMapEntry *slot = ro_map_find_slot(m, key);\n"
+"    int is_new = !slot->used;\n"
+"    if (is_new) { slot->used = 1; slot->key = xstrdup2(key); m->count++; }\n"
+"    if (v.tag == 4 && v.s) ro_str_retain(v.s);\n"
+"    slot->v = v;\n"
+"    return is_new;\n"
+"}\n"
+"static RoVal ro_map_get(RoMap *m, const char *key) {\n"
+"    RoMapEntry *slot = ro_map_find_slot(m, key);\n"
+"    if (!slot->used) {\n"
+"        char buf[640];\n"
+"        snprintf(buf, sizeof buf, \"map key not found: '%s'\", key);\n"
+"        ro_map_die(\"range\", buf);\n"
+"    }\n"
+"    if (slot->v.tag == 4 && slot->v.s) ro_str_retain(slot->v.s);\n"
+"    return slot->v;\n"
+"}\n"
+"static RoVal ro_map_get_or(RoMap *m, const char *key, RoVal fallback) {\n"
+"    RoMapEntry *slot = ro_map_find_slot(m, key);\n"
+"    if (!slot->used) return fallback;\n"
+"    if (slot->v.tag == 4 && slot->v.s) ro_str_retain(slot->v.s);\n"
+"    return slot->v;\n"
+"}\n"
+"static _Bool ro_map_has(RoMap *m, const char *key) {\n"
+"    RoMapEntry *slot = ro_map_find_slot(m, key);\n"
+"    return slot->used != 0;\n"
+"}\n"
+"static _Bool ro_map_delete(RoMap *m, const char *key) {\n"
+"    RoMapEntry *slot = ro_map_find_slot(m, key);\n"
+"    if (!slot->used) return 0;\n"
+"    free(slot->key);\n"
+"    memset(slot, 0, sizeof *slot);\n"
+"    m->count--;\n"
+"    size_t mask = (size_t)m->cap - 1;\n"
+"    size_t i = (size_t)ro_map_hash(key) & mask;\n"
+"    for (;;) {\n"
+"        i = (i + 1) & mask;\n"
+"        if (!m->entries[i].used) break;\n"
+"        RoMapEntry tmp = m->entries[i];\n"
+"        memset(&m->entries[i], 0, sizeof(RoMapEntry));\n"
+"        m->count--;\n"
+"        RoMapEntry *ns = ro_map_find_slot(m, tmp.key);\n"
+"        *ns = tmp;\n"
+"        m->count++;\n"
+"    }\n"
+"    return 1;\n"
+"}\n"
+"static int64_t ro_map_len(RoMap *m) { return m->count; }\n"
+"static int ro_map_key_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }\n"
+"static RoMapKeys ro_map_keys(RoMap *m) {\n"
+"    RoMapKeys out; out.items = NULL; out.count = 0;\n"
+"    int64_t cap = 0;\n"
+"    for (int64_t i = 0; i < m->cap; i++) {\n"
+"        if (!m->entries[i].used) continue;\n"
+"        if (out.count >= cap) { cap = cap ? cap * 2 : 8; out.items = xrealloc(out.items, sizeof(char *) * (size_t)cap); }\n"
+"        out.items[out.count++] = ro_str_box_take(xstrdup2(m->entries[i].key));\n"
+"    }\n"
+"    if (out.count > 1) qsort(out.items, (size_t)out.count, sizeof(char *), ro_map_key_cmp);\n"
+"    return out;\n"
+"}\n"
+"static void ro_fmt_map(StrBuf *sb, const void *m) { (void)m; sb_puts(sb, \"map\"); }\n"
+"static RoVal ro_box_map(RoMap *m) {\n"
+"    RoVal v; v.tag = 5; v.i = 0; v.f = 0; v.s = NULL; v.tn = \"map\";\n"
+"    v.ptr = m; v.fmt = ro_fmt_map;\n"
+"    return v;\n"
+"}\n"
+"static int64_t ro_val_as_i64(RoVal v) {\n"
+"    switch (v.tag) { case 0: case 6: case 2: case 3: return v.i; case 1: return (int64_t)v.f;\n"
+"        case 4: return v.s ? strtoll(v.s, NULL, 10) : 0; default: return 0; }\n"
+"}\n"
+"static double ro_val_as_f64(RoVal v) {\n"
+"    switch (v.tag) { case 1: return v.f; case 0: case 6: case 2: case 3: return (double)v.i;\n"
+"        case 4: return v.s ? strtod(v.s, NULL) : 0; default: return 0; }\n"
+"}\n"
+"static _Bool ro_val_as_bool(RoVal v) {\n"
+"    switch (v.tag) { case 2: return v.i != 0; case 0: case 6: case 3: return v.i != 0;\n"
+"        case 1: return v.f != 0.0; case 4: return v.s && v.s[0] != 0; default: return v.ptr != NULL; }\n"
+"}\n"
+"static char *ro_val_as_string(RoVal v) {\n"
+"    if (v.tag == 4) { if (v.s) ro_str_retain(v.s); return v.s ? v.s : xstrdup2(\"\"); }\n"
+"    return ro_format_default(v);\n"
+"}\n"
+"\n";
+
 static void em_prelude(void) {
     FILE *prev = em_switch(g_em->f_prelude);
     fputs(EM_PRELUDE_HEAD, g_em->out);
@@ -13918,7 +14232,7 @@ static void em_prelude(void) {
           "static _Noreturn void ro_fmt_die(const char *msg) { fprintf(stderr, \"prt_: %s\\n\", msg); exit(1); }\n"
           "static _Noreturn void ro_fmt_die_at(const char *file, int line, const char *msg) { fprintf(stderr, \"%s:%d: error: prt_: %s\\n\", file, line, msg); exit(1); }\n"
           "static char *ro_strcat(const char *a, const char *b) {\n"
-          "    size_t na = strlen(a), nb = strlen(b); RoStrHdr *h = xmalloc(sizeof(RoStrHdr) + na + nb + 1); h->refcount = 1;\n"
+          "    size_t na = strlen(a), nb = strlen(b); RoStrHdr *h = xmalloc(sizeof(RoStrHdr) + na + nb + 1); h->refcount = 1; h->len = (int64_t)(na + nb);\n"
           "    memcpy(h->data, a, na); memcpy(h->data + na, b, nb + 1); return h->data;\n"
           "}\n"
           "static int ro_utf8_decode(const char *s, size_t *adv) {\n"
@@ -13929,7 +14243,7 @@ static void em_prelude(void) {
           "    else if ((c & 0xF8) == 0xF0 && c <= 0xF4) { unsigned char c1 = (unsigned char)s[1], c2 = (unsigned char)s[2], c3 = (unsigned char)s[3]; if ((c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80 && (c3 & 0xC0) == 0x80) { int cp = ((c & 0x07) << 18) | ((c1 & 0x3F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F); if (cp >= 0x10000 && cp <= 0x10FFFF) { *adv = 4; return cp; } } }\n"
           "    *adv = 1; return 0xFFFD;\n"
           "}\n"
-          "static int64_t ro_utf8_len(const char *s) { int64_t n = 0; if (!s) return 0; while (*s) { size_t a; ro_utf8_decode(s, &a); s += a; n++; } return n; }\n"
+          "static int64_t ro_utf8_len(const char *s) { if (!s) return 0; const unsigned char *p = (const unsigned char *)s; while (*p && *p < 0x80) p++; if (*p == 0) return (int64_t)(p - (const unsigned char *)s); int64_t n = (int64_t)(p - (const unsigned char *)s); while (*p) { size_t a; ro_utf8_decode((const char *)p, &a); p += a; n++; } return n; }\n"
           "static size_t ro_utf8_prefix(const char *s, int64_t n) { size_t b = 0; int64_t i = 0; while (s[b] && i < n) { size_t a; ro_utf8_decode(s + b, &a); b += a; i++; } return b; }\n"
           "static int64_t ro_utf8_at(const char *s, int64_t idx) { const char *p = s; size_t a; int cp = 0xFFFD; for (int64_t i = 0; i <= idx && *p; i++) { cp = ro_utf8_decode(p, &a); p += a; } return cp; }\n"
           "static void ro_slice_err(int64_t a, int64_t b, int64_t n, const char *what) { fprintf(stderr, \"error[range]: slice %lld..%lld out of bounds for %s of length %lld\\n\", (long long)a, (long long)b, what, (long long)n); exit(5); }\n"
@@ -13939,7 +14253,37 @@ static void em_prelude(void) {
           "    size_t b0 = ro_utf8_prefix(s, a), b1 = ro_utf8_prefix(s, b);\n"
           "    char *o = xmalloc(b1 - b0 + 1); memcpy(o, s + b0, b1 - b0); o[b1 - b0] = 0; return ro_str_box_take(o);\n"
           "}\n"
-          "static char *ro_str_trim(const char *s, int mode) {\n"
+          "static int64_t ro_byte_at(const char *s, int64_t idx) {\n"
+"    int64_t len = ((RoStrHdr *)((char *)s - sizeof(RoStrHdr)))->len;\n"
+"    if (idx < 0 || idx >= (int64_t)len) {\n"
+"        fprintf(stderr, \"error[range]: byte index %lld out of bounds for string of length %lld bytes\\n\", (long long)idx, (long long)len);\n"
+"        exit(5);\n"
+"    }\n"
+"    return (int64_t)(unsigned char)s[idx];\n"
+"}\n"
+"static int64_t ro_find_byte(const char *s, const char *sub, int64_t from) {\n"
+"    int64_t len = ((RoStrHdr *)((char *)s - sizeof(RoStrHdr)))->len;\n"
+"    if (from < 0 || from > (int64_t)len) {\n"
+"        fprintf(stderr, \"error[range]: byte index %lld out of bounds for string of length %lld bytes\\n\", (long long)from, (long long)len);\n"
+"        exit(5);\n"
+"    }\n"
+"    if (((RoStrHdr *)((char *)sub - sizeof(RoStrHdr)))->len == 1) {\n"
+"        const char *hit1 = memchr(s + from, (unsigned char)sub[0], (size_t)(len - from));\n"
+"        return hit1 ? (int64_t)(hit1 - s) : -1;\n"
+"    }\n"
+"    const char *hit = strstr(s + from, sub);\n"
+"    return hit ? (int64_t)(hit - s) : -1;\n"
+"}\n"
+"static char *ro_byte_slice(const char *s, int64_t a, int64_t b) {\n"
+"    int64_t len = ((RoStrHdr *)((char *)s - sizeof(RoStrHdr)))->len;\n"
+"    if (a < 0 || b < a || b > (int64_t)len) {\n"
+"        fprintf(stderr, \"error[range]: byte slice %lld..%lld out of bounds for string of byte length %lld\\n\", (long long)a, (long long)b, (long long)len);\n"
+"        exit(5);\n"
+"    }\n"
+"    RoStrHdr *oh = xmalloc(sizeof(RoStrHdr) + (size_t)(b - a) + 1); oh->refcount = 1; oh->len = b - a;\n"
+"    memcpy(oh->data, s + a, (size_t)(b - a)); oh->data[b - a] = 0; return oh->data;\n"
+"}\n"
+"static char *ro_str_trim(const char *s, int mode) {\n"
           "    const char *b0p = s;\n"
           "    if (mode != 2) while (*b0p) { size_t adv; int64_t cp = ro_utf8_decode(b0p, &adv); if (cp != ' ' && cp != 9 && cp != 10 && cp != 13) break; b0p += adv; }\n"
           "    const char *b1p = s + strlen(s);\n"
@@ -14054,6 +14398,7 @@ static void em_prelude(void) {
     if (g_em->prog && g_em->prog->imported_sql) fputs(EM_SQL_PRELUDE, g_em->out);
     if (g_em->prog && g_em->prog->imported_hashit) fputs(EM_HASHIT_PRELUDE, g_em->out);
     if (g_em->prog && (g_em->prog->imported_json || g_em->prog->imported_concurrency || g_em->prog->imported_time || em_prog_mentions_json())) fputs(EM_JSON_PRELUDE, g_em->out);
+    if (g_em->prog && g_em->prog->imported_map) fputs(EM_MAP_PRELUDE, g_em->out);
     if (g_em->prog && (g_em->prog->imported_concurrency || g_em->prog->imported_time || em_prog_mentions_conc())) fputs(EM_CONC_PRELUDE, g_em->out);
     if (g_em->prog && g_em->prog->imported_time) fputs(EM_TIME_PRELUDE, g_em->out);
     if (g_em->prog && (g_em->prog->imported_wifi || g_em->prog->imported_blues)) fputs(EM_WIRELESS_PRELUDE, g_em->out);
@@ -14186,6 +14531,14 @@ static void em_prelude(void) {
           "    char prefix[64]; snprintf(prefix, sizeof prefix, \"error[%s]: \", kind);\n"
           "    ro_prt_v(out, newline, prefix, file, line, fmt, nargs, ap);\n"
           "    if (fatal) exit(ro_err_code(kind));\n"
+          "}\n"
+          "static char *ro_sprint(const char *file, int line, const char *fmt, int nargs, ...) {\n"
+          "    char *buf = NULL; size_t sz = 0;\n"
+          "    FILE *ms = open_memstream(&buf, &sz);\n"
+          "    va_list ap; va_start(ap, nargs);\n"
+          "    ro_prt_v(ms, 0, NULL, file, line, fmt, nargs, ap);\n"
+          "    va_end(ap); fclose(ms);\n"
+          "    return ro_str_box_take(buf ? buf : xstrdup2(\"\"));\n"
           "}\n",
           g_em->out);
     /* Per-kind eprt wrappers. */
