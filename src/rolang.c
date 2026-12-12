@@ -316,7 +316,7 @@ static int win32_munmap(void *addr, size_t len) {
 #define munmap win32_munmap
 #endif
 
-#define ROLANG_VERSION "1.2.0"
+#define ROLANG_VERSION "1.2.1"
 
 /* REPL interrupt flag: SIGINT sets it; exec_stmt converts it into a
  * trapped "interrupted" error so the REPL can recover. */
@@ -16829,6 +16829,22 @@ static Value eval_expr(Expr *e, Frame *fr) {
             /* Import requirements are enforced by validate_expr. */
             Value *args = eval_args(e, fr);
             if (strcmp(e->name, "sprint") == 0) {
+#ifdef _WIN32
+                /* No open_memstream in MinGW: capture via tmpfile. */
+                FILE *ms = tmpfile();
+                prt_do("sprint", args, e->argc, e->line, ms, 0, NULL);
+                fflush(ms);
+                long nn = ftell(ms);
+                if (nn < 0) nn = 0;
+                char *buf = xmalloc((size_t)nn + 1);
+                rewind(ms);
+                if (nn && fread(buf, 1, (size_t)nn, ms) != (size_t)nn)
+                    memset(buf, 0, (size_t)nn + 1);
+                buf[nn] = 0;
+                fclose(ms);
+                free_args(args, e->argc);
+                return val_string_take(buf);
+#else
                 char *buf = NULL;
                 size_t sz = 0;
                 FILE *ms = open_memstream(&buf, &sz);
@@ -16836,6 +16852,7 @@ static Value eval_expr(Expr *e, Frame *fr) {
                 fclose(ms);
                 free_args(args, e->argc);
                 return val_string_take(buf ? buf : xstrdup(""));
+#endif
             }
             do_print_call(e->name, e->err_kind, e->fatal, args, e->argc, e->line);
             free_args(args, e->argc);

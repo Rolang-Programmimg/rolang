@@ -14533,12 +14533,25 @@ static void em_prelude(void) {
           "    if (fatal) exit(ro_err_code(kind));\n"
           "}\n"
           "static char *ro_sprint(const char *file, int line, const char *fmt, int nargs, ...) {\n"
+          "#ifdef _WIN32\n"
+          "    FILE *ms = tmpfile();\n"
+          "    if (!ms) return ro_str_box_take(xstrdup2(\"\"));\n"
+          "    va_list ap; va_start(ap, nargs);\n"
+          "    ro_prt_v(ms, 0, NULL, file, line, fmt, nargs, ap);\n"
+          "    va_end(ap); fflush(ms);\n"
+          "    long nn = ftell(ms); if (nn < 0) nn = 0;\n"
+          "    char *buf = xmalloc((size_t)nn + 1); rewind(ms);\n"
+          "    if (nn && fread(buf, 1, (size_t)nn, ms) != (size_t)nn) memset(buf, 0, (size_t)nn + 1);\n"
+          "    buf[nn] = 0; fclose(ms);\n"
+          "    return ro_str_box_take(buf);\n"
+          "#else\n"
           "    char *buf = NULL; size_t sz = 0;\n"
           "    FILE *ms = open_memstream(&buf, &sz);\n"
           "    va_list ap; va_start(ap, nargs);\n"
           "    ro_prt_v(ms, 0, NULL, file, line, fmt, nargs, ap);\n"
           "    va_end(ap); fclose(ms);\n"
           "    return ro_str_box_take(buf ? buf : xstrdup2(\"\"));\n"
+          "#endif\n"
           "}\n",
           g_em->out);
     /* Per-kind eprt wrappers. */
@@ -14614,7 +14627,7 @@ static void em_io_definitions(void) {
 /* Stream buffers: open_memstream where available (glibc); a tmpfile
  * backed fallback keeps the build working on platforms without it
  * (macOS/BSD), per SPEC §12 portability. */
-#if defined(EM_FORCE_TMPFILE) || defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+#if defined(EM_FORCE_TMPFILE) || defined(_WIN32) || defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
 typedef struct EmMemMap {
     FILE *f;
     char **buf;

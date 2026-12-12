@@ -2,7 +2,7 @@
 
 ### Learn RoLang by running it: core syntax, twenty-two imports, five mods, and one very large program
 
-*RoLang 1.2.0 — a tiny language built in C, mixing the best syntax of C, Rust and Go.*
+*RoLang 1.2.1 — a tiny language built in C, mixing the best syntax of C, Rust and Go.*
 
 ![RoLang at a glance: core, imports, mods](images/language-map.svg)
 
@@ -29,7 +29,7 @@ is one `rolang run` away.
 ```sh
 make -C ~/Projects/rolang        # builds ./rolang (single C11 file, src/rolang.c)
 make -C ~/Projects/rolang install # installs ~/.local/bin/rolang
-rolang --version                 # rolang 1.2.0
+rolang --version                 # rolang 1.2.1
 ```
 
 ---
@@ -5701,7 +5701,7 @@ rolang debug <file.ro>      run under the RoStudio debugger protocol
                              ROSTUDIO_DEBUG_BREAKPOINTS,
                              ROSTUDIO_DEBUG_STOP_ON_ENTRY=1,
                              ROSTUDIO_DEBUG_BREAK_ON_ERROR=1)
-rolang --version            print the version (1.2.0)
+rolang --version            print the version (1.2.1)
 rolang --help               the built-in help, including the import list
 ```
 
